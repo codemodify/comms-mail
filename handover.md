@@ -9,6 +9,14 @@ and what comes next. Read this first, then [README.md](README.md),
 `~/go/src/github.com/codemodify/CLAUDE.md` and its status in
 `suite-handover.md` beside it.
 
+> **Since 2026-11-09 goframework-gaps.md is retired** (its last version is at
+> bb1c695; a "goframework-gaps.md #N" in the code or the docs means that file).
+> What comms-mail needs from the framework, and what it still has to adopt,
+> is in the framework's one ledger, `/home/user/go/src/goframework.io/app-requests.md`.
+> New needs go by message to the framework session, with a row added
+> there (../CLAUDE.md, "The loop"). Read every "log a gap in
+> goframework-gaps.md" below that way.
+
 ## What it is
 
 A desktop mail client for Linux in Go, Thunderbird-shaped: folder tree,
