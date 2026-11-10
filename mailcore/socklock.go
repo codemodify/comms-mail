@@ -20,7 +20,8 @@ import (
 //   - the socket file is chmodded 0600 immediately after bind
 //   - a lock file keeps a second daemon from stealing the path from a
 //     running one (the old code unconditionally removed the socket)
-//   - every accepted connection must come from our own uid (SO_PEERCRED)
+//   - every accepted connection must come from our own uid (peerAllowed,
+//     peer.go)
 
 // socketLock is an advisory lock held for the lifetime of a listener.
 type socketLock struct {
@@ -122,34 +123,4 @@ func listenSocket(socket string) (net.Listener, *socketLock, error) {
 		return nil, nil, err
 	}
 	return ln, lock, nil
-}
-
-// peerAllowed reports whether conn's peer is the same uid as this process.
-// Root is allowed too (it can read the files anyway).
-func peerAllowed(conn net.Conn) (bool, error) {
-	uc, ok := conn.(*net.UnixConn)
-	if !ok {
-		// Not a unix socket (tests may use a pipe): nothing to check.
-		return true, nil
-	}
-	raw, err := uc.SyscallConn()
-	if err != nil {
-		return false, err
-	}
-	var cred *syscall.Ucred
-	var credErr error
-	err = raw.Control(func(fd uintptr) {
-		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	})
-	if err != nil {
-		return false, err
-	}
-	if credErr != nil {
-		return false, credErr
-	}
-	if cred == nil {
-		return false, fmt.Errorf("comms-maild: no peer credentials")
-	}
-	me := os.Getuid()
-	return int(cred.Uid) == me || cred.Uid == 0, nil
 }

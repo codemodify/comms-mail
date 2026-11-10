@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 )
 
-// Socket hardening fallback for platforms without SO_PEERCRED. The socket is
+// Socket hardening fallback for platforms other than Linux. The socket is
 // still confined to an owner-only directory and chmodded 0600, and the lock
-// file still prevents two daemons from fighting over the path; only the
-// per-connection uid check is unavailable.
+// file still prevents two daemons from fighting over the path; the
+// per-connection uid check is peerAllowed's (peer.go), as on Linux.
 
 type socketLock struct{ f *os.File }
 
@@ -64,7 +64,3 @@ func listenSocket(socket string) (net.Listener, *socketLock, error) {
 	}
 	return ln, lock, nil
 }
-
-// peerAllowed cannot be checked here; the 0600 socket in a 0700 directory is
-// the boundary.
-func peerAllowed(conn net.Conn) (bool, error) { return true, nil }

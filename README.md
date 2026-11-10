@@ -22,7 +22,8 @@ owns the mail, and a UI process draws it.
 They talk NDJSON [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over
 a Unix socket. The socket is the daemon's only authorisation boundary, so
 it is created `0600` inside a `0700` directory, every connection is checked
-against the caller's uid with `SO_PEERCRED`, and a lock file stops a second
+against the caller's uid (the kernel's record of the peer, through
+goframework's `connections.PeerOf`, on Linux, the BSDs, macOS and Windows), and a lock file stops a second
 daemon from quietly stealing the path.
 
 That split runs all the way down into the source. The daemon links no GUI

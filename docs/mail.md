@@ -37,7 +37,9 @@ Default socket:
 **The socket is the daemon's only authorisation boundary**, so it is locked
 down: the containing directory is created `0700`, the socket itself is
 `chmod 0600` immediately after bind, and every accepted connection must come
-from the same uid (`SO_PEERCRED`; root is also allowed). A `<socket>.lock`
+from the same uid (the kernel's peer credentials, through goframework's
+`connections.PeerOf`, on Linux, the BSDs, macOS and Windows; root is also
+allowed; a system that cannot say who is there lets nobody in). A `<socket>.lock`
 file means a second `comms-maild` refuses to start rather than silently
 stealing the path from the running one — if you see
 `another daemon is already serving …`, one is already up.

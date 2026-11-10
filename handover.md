@@ -25,7 +25,8 @@ SMTP out, OAuth for Google and Microsoft, an on-disk cache, an offline
 outbox, threading, tags, filters, smart folders, full-text search,
 calendar invitations, PGP and S/MIME, sender checks and a Security tab.
 It is split in two processes that talk NDJSON JSON-RPC 2.0 over a Unix
-socket (0600 in a 0700 folder, checked by `SO_PEERCRED`, with a lock file):
+socket (0600 in a 0700 folder, checked by the kernel's peer credentials
+through goframework's `connections.PeerOf`, with a lock file):
 
 - `comms-maild`, the daemon: the only process that speaks IMAP, POP3,
   SMTP or OAuth and touches the cache. It links no GUI code.
@@ -164,10 +165,26 @@ A real account lives in `~/.config/comms-mail/mail.json` (0600), the
 cache in `~/.data/comms-mail`: never point a test or a scratch run at
 them. Use temp XDG folders, as `IsolateTestEnv` does.
 
-## Where it stands (2026-11-09)
+## Where it stands (2026-11-10)
 
-- `dev`: bb1c695 (2026-11-09, the go.work wiring), one commit ahead of
-  origin/dev at 9a2fd82, not pushed. Untracked, ignored: go.work, go.work.sum, .vscode/, the
+- **Uncommitted (2026-11-10), for the coordinator to commit: R43, the
+  socket's peer check on goframework's `connections.PeerOf`.** The Linux
+  `peerAllowed` (SO_PEERCRED through syscall, socklock.go) and the
+  let-everyone-in one of every other system (socklock_other.go) are gone;
+  one `peerAllowed` in `mailcore/peer.go` compares `PeerOf`'s UID with
+  xtend-user's `Current().EffectiveID` (root's "0" still let in, a pipe
+  still unchecked). **New on macOS, the BSDs and Windows: the check is
+  enforced** (before, anyone who reached the socket got in); a system
+  PeerOf cannot read refuses every connection. Test:
+  `TestPeerAllowedOnASocketPairOfOurOwn` (both ends of a socket pair in
+  this process pass). Checked: build; vet on linux, windows, darwin,
+  freebsd, openbsd, netbsd; `go test -race ./mailcore` passes but for
+  `TestKeyringSecretService` (the fake's race, below, unchanged), with
+  TMPDIR and XDG under a temp folder. mailcore now imports two
+  goframework modules (networking-connections, xtend-user), through
+  go.work; go.mod still names none. The ledger row (R43) moves to Closed
+  once committed.
+- `dev`: 7f8bd5d (2026-11-09, goframework-gaps.md retired), not pushed. Untracked, ignored: go.work, go.work.sum, .vscode/, the
   old root binary.
 - Builds and vets on four systems against workspace 6227181 (through
   go.work). mailcore and internal/cms tests pass; mailcore fails under
@@ -197,7 +214,8 @@ them. Use temp XDG folders, as `IsolateTestEnv` does.
 **Used** (window side only): desktop-ui (style, widget, platform, layout,
 a11y, diag), desktop-ui-widgets, desktop-ui-richtext, desktop-ui-icons,
 desktop-ui-platform-all, desktop-ui-themes-all, desktop-ui-text-complex,
-graphics-paint2d. The daemon, `mailcore`, uses **no** goframework module.
+graphics-paint2d. The daemon, `mailcore`, uses networking-connections
+(`PeerOf`, the socket's peer check, since 2026-11-10) and xtend-user.
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
