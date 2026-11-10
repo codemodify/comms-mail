@@ -45,13 +45,16 @@ so the daemon needs no cgo; the window needs it on Linux (X11 and Wayland)
 and macOS, as desktop-ui does.
 
 Until goframework.io publishes desktop-ui, comms-mail builds against a
-checkout of the goframework.io workspace at `~/go/src/goframework.io`:
-`go.mod` replaces every goframework module with its folder there (`make
-replace` writes those lines again, from `GOFRAMEWORK=<folder>`).
+checkout of the goframework.io workspace at `~/go/src/goframework.io`,
+through a `go.work` that uses every module of it. `make workspace` writes it
+(from `GOFRAMEWORK=<folder>`), and you run it again when the workspace gains
+a module. It names this machine's folders, so it stays out of git. Build
+with `GOPROXY=off`.
 
 ```bash
 git clone https://github.com/codemodify/comms-mail
 cd comms-mail
+make workspace  # go.work, against ~/go/src/goframework.io
 make            # bin/comms-maild, bin/comms-mail, bin/comms-mail-demo
 ```
 
@@ -109,8 +112,7 @@ go install github.com/codemodify/comms-mail/cmd/comms-mail@latest
 ```
 
 `go install …@latest` works again once goframework.io publishes desktop-ui:
-until then go.mod's replace lines point at a local checkout, and the go
-command does not install a module that has them.
+until then comms-mail builds only through a local go.work.
 
 ### Useful flags and variables
 

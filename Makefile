@@ -13,9 +13,11 @@
 #
 # Until goframework.io publishes desktop-ui, comms-mail builds against a
 # local checkout of the goframework.io workspace, beside this one under
-# ~/go/src: go.mod replaces every module of it with its folder (`make
-# replace` writes those lines). Build offline (GOPROXY=off), so a module the
-# workspace lacks fails instead of coming from the last published release.
+# ~/go/src, through a go.work that uses every module of it (`make
+# workspace` writes it, with the workspace's tools/app-workspace.py; it is
+# this machine's, so it stays out of git). Build offline (GOPROXY=off), so a
+# module the workspace lacks fails instead of coming from the last
+# published release.
 #
 # The icon packs come from desktop-ui-icons and go beside the binaries, in
 # $(BIN)/../share/comms-mail/icons/<set>/, where comms-mail looks for them
@@ -29,7 +31,7 @@ ICON_SETS ?= heroicons lucide material-symbols phosphor tabler
 ICONS      = goframework.io/desktop-ui-icons
 GOFRAMEWORK ?= $(HOME)/go/src/goframework.io
 
-.PHONY: all build icons install test vet clean replace
+.PHONY: all build icons install test vet clean workspace
 
 all: build
 
@@ -65,19 +67,8 @@ clean:
 	rm -rf $(BIN)
 	chmod -R u+w '$(SHARE)' 2>/dev/null; rm -rf '$(SHARE)'
 
-# replace writes go.mod's replace block: every module of the goframework.io
-# workspace at $(GOFRAMEWORK) (desktop-ui-porting.md's list), each by its
-# folder, at any version. The modules require one another at versions not
-# published (v1.0.0) or no longer matching the folders (v0.0.3), so every
-# one is replaced, not only those comms-mail imports. Run it again when the
-# workspace gains a module.
-replace:
-	@W='$(GOFRAMEWORK)'; rel=$$(realpath --relative-to=. "$$W") || exit 1; \
-	awk '/^\/\/ goframework.io is not published yet/{skip=1} skip&&/^\)/{skip=0; next} !skip' go.mod | sed -e :a -e '/^\n*$$/{$$d;N;ba' -e '}' > go.mod.new && \
-	{ echo; echo '// goframework.io is not published yet: every module comes from the local'; \
-	  echo '// checkout of its workspace (make replace writes these lines).'; echo 'replace ('; \
-	  (cd "$$W" && for d in */; do d=$${d%/}; [ -f "$$d/go.mod" ] || continue; \
-	    case "$$d" in old-*|benchmarks|www-examples|tools|vfs-tests|desktop-ui-tests) continue;; esac; \
-	    printf '\t%s => %s/%s\n' "$$(awk '/^module /{print $$2; exit}' "$$d/go.mod")" "$$rel" "$$d"; done); \
-	  echo ')'; } >> go.mod.new && mv go.mod.new go.mod && \
-	echo "go.mod: $$(grep -c "=> $$rel/" go.mod) modules replaced from $$W"
+# workspace writes go.work: this module and every module of the goframework.io
+# workspace at $(GOFRAMEWORK), with the workspace's own replacements. Run it
+# again when the workspace gains a module.
+workspace:
+	python3 '$(GOFRAMEWORK)/tools/app-workspace.py' .

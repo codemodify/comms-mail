@@ -14,8 +14,10 @@ entries that cite "uitoolkit-gaps.md #N" mean that file.
 Last checked against the **goframework.io workspace at 065d26a**
 (2026-10-23), unpublished; its modules are repositories of their own, and
 the fixes below name their commits. comms-mail builds against a checkout at
-~/go/src/goframework.io, offline (`GOPROXY=off`), through go.mod replace
-lines that `make replace` writes (244 modules). It was ported against
+~/go/src/goframework.io, offline (`GOPROXY=off`), through the go.work that
+`make workspace` writes (tools/app-workspace.py; since 2026-11-09, when
+go.mod's replace block, 244 modules against the workspace's 341, had gone
+stale and the build stopped). It was ported against
 3248771. On 065d26a (todo.md alone after 20c5a06), with #2's fixes in desktop-ui and its modules,
 comms-mail builds, vets and passes all its tests (run uncached), and
 go.mod's replace block is unchanged.
@@ -68,10 +70,12 @@ Looked into while porting; working as documented.
   The guide's whole recipe, including the `go work edit` step, which
   copies the workspace's replacements (desktop-ui-porting.md:47, "setting
   up"), builds a module that imports desktop-ui and golang.org/x/text.
-  comms-mail uses go.mod replace lines instead, by choice. That route needs
-  every module of the workspace replaced, 244 of them, not only the six
-  comms-mail imports: the modules require one another at v1.0.0 (58
-  go.mod files) and v0.0.3 (151).
+  comms-mail used go.mod replace lines instead until 2026-11-09. That route
+  needs every module of the workspace replaced, not only the six comms-mail
+  imports, and went stale as the workspace gained modules; it now builds
+  through tools/app-workspace.py's go.work, with no goframework require
+  lines in go.mod (a require at tidy's v0.0.0-00010101000000-000000000000
+  matches none of go.work's versioned replacements).
 - **tools/rename writes `v1.0.0`, not v0.0.4.** On purpose: v1.0.0 is the
   placeholder every unreleased module is required at
   (tools/rename/maps/uitoolkit.map:11, the guide's "setting up").
@@ -89,4 +93,5 @@ Looked into while porting; working as documented.
   the portal working; on a desktop session both are already running.
 - **No printing** (uitoolkit-gaps.md #52): still none. desktop-ui.md
   lists printing among the things it does not do. comms-mail keeps
-  printing through the browser (mailui/print.go).
+  printing through the browser (mailui/print.go). The workspace has had
+  a desktop-ui-print module since: to check against it.
