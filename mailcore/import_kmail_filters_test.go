@@ -2,10 +2,12 @@ package mailcore
 
 import (
 	"database/sql"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A KMail config dir: two IMAP accounts and a POP one, the filters as
@@ -234,6 +236,42 @@ func TestKMailFiltersWithAkonadiMySQLDown(t *testing.T) {
 				t.Fatalf("Invoices: %+v", f)
 			}
 		}
+	}
+}
+
+// Akonadi's MySQL is reached through its Unix socket, by data-sql's
+// mysql://...?socket= URL and go-sql-driver/mysql behind it: a listener on
+// the socket sees the connection (it speaks no MySQL, so the open fails).
+func TestAkonadiMySQLThroughItsSocket(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "mysql.socket")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("no Unix sockets here: %v", err)
+	}
+	defer listener.Close()
+	connected := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+			_ = conn.Close()
+		}
+	}()
+	db, err := openAkonadiMySQL(akonadiSource{driver: "mysql", socket: socket, dbName: "akonadi"})
+	if err == nil {
+		_ = db.Close()
+		t.Fatal("opened a server that speaks no MySQL")
+	}
+	select {
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("nothing connected to the socket: %v", err)
 	}
 }
 

@@ -2,7 +2,6 @@ package mailcore
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,9 +9,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/go-sql-driver/mysql"
+	_ "github.com/go-sql-driver/mysql" // Akonadi's MySQL, through data-sql
+	datasql "goframework.io/data-sql"
 )
 
 // KMail's filters, imported as rules the way Thunderbird's are: read into
@@ -377,7 +376,7 @@ func kconfigList(v string) []string {
 // akonadiDB is Akonadi's SQLite database, read-only: its collections (the
 // folders) and tags.
 type akonadiDB struct {
-	db sqlReader
+	db *datasql.DB
 	// cast is the type a BLOB column is read as text with: TEXT in
 	// SQLite, CHAR in MySQL.
 	cast string
@@ -475,7 +474,7 @@ func defaultAkonadiSocket(data string) string {
 // or says why it cannot.
 func openAkonadiDB(configDir string) (*akonadiDB, string) {
 	src := akonadiSourceOf(configDir)
-	var db sqlReader
+	var db *datasql.DB
 	cast := "TEXT"
 	switch src.driver {
 	case "sqlite":
@@ -505,28 +504,20 @@ func openAkonadiDB(configDir string) (*akonadiDB, string) {
 	return a, ""
 }
 
-// openAkonadiMySQL connects to Akonadi's MySQL server over its socket,
-// with go-sql-driver/mysql directly: data-sql's mysql:// URL reaches a
-// server over TCP only (R82).
+// openAkonadiMySQL connects to Akonadi's MySQL server over its Unix
+// socket, through goframework's data-sql (go-sql-driver/mysql behind it).
 // The server runs with its grant tables off (any user is let in), and
 // nothing here writes: the session is made read-only too.
-func openAkonadiMySQL(src akonadiSource) (*sql.DB, error) { // R82
-	cfg := mysql.NewConfig()
-	cfg.Net, cfg.Addr, cfg.DBName = "unix", src.socket, src.dbName
-	cfg.User = firstNonEmpty(os.Getenv("USER"), "akonadi")
-	cfg.Timeout, cfg.ReadTimeout = 3*time.Second, 10*time.Second
-	conn, err := mysql.NewConnector(cfg)
-	if err != nil {
-		return nil, err
+func openAkonadiMySQL(src akonadiSource) (*datasql.DB, error) {
+	address := url.URL{
+		Scheme:   "mysql",
+		User:     url.User(firstNonEmpty(os.Getenv("USER"), "akonadi")),
+		Host:     "localhost",
+		Path:     "/" + src.dbName,
+		RawQuery: url.Values{"socket": {src.socket}, "timeout": {"3s"}, "readTimeout": {"10s"}}.Encode(),
 	}
-	db := sql.OpenDB(conn)
-	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	_, _ = db.Exec("SET SESSION TRANSACTION READ ONLY")
-	return db, nil
+	return datasql.Open(context.Background(), address.String(), datasql.Driver("mysql"),
+		datasql.Connections(1), datasql.Setup("SET SESSION TRANSACTION READ ONLY"))
 }
 
 // load reads the resources and collections.

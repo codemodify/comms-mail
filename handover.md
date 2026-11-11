@@ -405,3 +405,24 @@ the old modules).
   (OpenPGP, CMS, PKCS #12) waits for the owner. Each tagged in code where
   a workaround stays (`R80` mime.go, `R81` sqlstore.go, `R82`
   import_kmail_filters.go).
+
+## R81 and R82 fixed, 2026-11-11 (framework data-sql d4de26a, ad7e8e0)
+- **R81** (data-sql d4de26a): KindOf no longer looks methods up by a name
+  given at run time. Measured with this tree's code, the workspace of
+  the day, stripped, linux/amd64, CGO_ENABLED=0, -trimpath: comms-maild
+  20.79 -> 19.12 MB, comms-mail 45.72 -> 41.78. Before data-sql at all
+  (f9bc327^, same workspace): 18.90 and 41.68, so data-sql now costs
+  +0.22 and +0.10 MB (its code, resilience and the migrations), not
+  +1.89 and +4.05. The R81 tag in sqlstore.go is gone.
+- **R82** (data-sql ad7e8e0): mysql://user@localhost/name?socket=/path.
+  openAkonadiMySQL now opens Akonadi's MySQL through data-sql
+  (go-sql-driver/mysql stays the driver, imported blank), one connection,
+  `SET SESSION TRANSACTION READ ONLY` as data-sql's Setup on each
+  connection (before: run once, its error ignored; now a server refusing
+  it fails the open: MySQL 5.6.5+ and MariaDB 10.0+ take it). sqlReader
+  is gone: both importers' databases are *datasql.DB.
+  TestAkonadiMySQLThroughItsSocket: a listener on a Unix socket in a
+  temporary folder sees the driver connect. No real Akonadi server run.
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
+  whole (TMPDIR short: Unix socket paths); goframework's footprint.py
+  --check passes.

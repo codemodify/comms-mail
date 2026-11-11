@@ -43,14 +43,6 @@ func openReadOnlySQLite(path string) (*datasql.DB, error) {
 	return datasql.Open(context.Background(), sqliteURL(path, "?mode=ro&immutable=1"), datasql.Connections(1))
 }
 
-// sqlReader is what an importer reads another program's database with:
-// data-sql's DB (SQLite), or Akonadi's MySQL pool (*sql.DB).
-type sqlReader interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-	Close() error
-}
-
 func readTBAddressBook(path string) []Contact {
 	db, err := openReadOnlySQLite(path)
 	if err != nil {
