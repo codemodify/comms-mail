@@ -161,3 +161,26 @@ func TestFocusedFolderIsWatched(t *testing.T) {
 	}
 	t.Fatal("the focused folder was never opened")
 }
+
+// The first Focus after the watcher started wakes it too: it once waited on
+// a nil channel until its 30 s look, so the folder went unwatched.
+func TestFirstFocusAfterTheWatcherStarted(t *testing.T) {
+	fs := newFolderServer(t, "/", map[string][]uint32{"INBOX": {1}, "Projects": {4}})
+	st := newFolderStore(t, fs)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go st.idleAccount(ctx, "home")
+	proj, _ := folderByRemote(st, "Projects")
+	time.Sleep(300 * time.Millisecond) // the watcher is waiting by now
+	st.Focus(proj.ID)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, l := range fs.takeLog() {
+			if strings.HasSuffix(l, " Projects") && (strings.HasPrefix(l, "EXAMINE") || strings.HasPrefix(l, "SELECT")) {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the folder focused after the watcher started was never opened")
+}

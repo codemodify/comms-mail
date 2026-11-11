@@ -556,4 +556,11 @@ the old modules).
   not R85's: TestFocusedFolderIsWatched is flaky (it failed once in the
   whole run, and fails about one run in four of -count=5 at e42bfd0 too,
   before any of this): its 5 s wait for the fake server's EXAMINE of the
-  focused folder sometimes never sees it. Next: look at it.
+  focused folder sometimes never sees it. **Fixed (2026-11-12):** a real
+  bug, not the test: LocalStore.focusChanged started nil, so a watcher
+  that read it before the first Focus waited on a nil channel, and that
+  Focus woke nobody: the folder went unwatched until the 30 s look.
+  idleAccount now makes the channel (syncsup.go). New test
+  TestFirstFocusAfterTheWatcherStarted fails without the fix every time;
+  both tests passed 20 of 20 under -race; vet on four systems and
+  `go test -race ./...` whole pass.

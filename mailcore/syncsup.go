@@ -127,6 +127,11 @@ func (s *LocalStore) idleAccount(ctx context.Context, accountID string) {
 				want[f.ID] = f
 			}
 		}
+		// Made here when no Focus came yet: a nil channel would never wake,
+		// and the first Focus would wait for the 30 s look below.
+		if s.focusChanged == nil {
+			s.focusChanged = make(chan struct{})
+		}
 		changed := s.focusChanged
 		s.mu.Unlock()
 		for id, f := range want {
