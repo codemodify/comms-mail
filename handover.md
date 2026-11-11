@@ -219,7 +219,10 @@ graphics-paint2d, desktop-ui-print (Print, since 2026-11-11), system-dbus
 (`PeerOf`, the socket's peer check, since 2026-11-10), xtend-user, and
 since 2026-11-11 networking-smtp (sending), codecs-text-email (writing
 messages) and system-dbus (the Secret Service keyring); godbus is gone
-from go.mod.
+from go.mod. Since the third-party round (2026-11-11, below): data-sql
+(mail.db, the importers' SQLite reads), networking-dns (the sender-domain
+check), cryptography-kdf-argon2 (the vault's key), codecs-text-charsets
+(8-bit charsets); the window codecs-image-webp.
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
@@ -227,27 +230,22 @@ where it falls short):
 
 | Module | Would replace | Notes |
 | --- | --- | --- |
-| codecs-text-charsets | part of mime.go's golang.org/x/text decoding | 8-bit code pages only; multibyte charsets (ISO-2022-JP, GB18030, Big5) would be a gap |
 | codecs-text-icalendar | mailcore/ical.go (1,027 lines) | invitations, recurrence through xtend-time |
 | codecs-text-markdown | mailcore/markdown_render.go (Markdown to the rich-text subset) | markdown.go goes the other way (HTML to Markdown): no module for that |
 | codecs-text-unicode | NFC for addresses and search | |
 | auth-oauth2 (and auth-oidc) | mailcore/oauth.go (630 lines) | PKCE, refresh rotation, RFC 8414 metadata |
-| data-sql | sqlstore.go's direct database/sql and migrations | keeps modernc.org/sqlite as the driver |
 | data-search | search.go and the FTS5 table | from:, in:, has:, before: operators |
-| networking-dns | domaincheck.go's golang.org/x/net dnsmessage client | TLSA, DNSSEC flag, DoT/DoH |
-| cryptography-kdf-argon2 | vault.go's golang.org/x/crypto/argon2 | |
-| codecs-image-webp | mailui/htmlview.go's golang.org/x/image/webp | |
 | graphics-svg | BACKLOG's "SVG not drawn" in messages | |
 | config-json, vfs-statefile | config.go's own JSON load and save, UI prefs | |
 | app / app-as-service, cliflags, system-service-* | cmd/*'s signal handling, `flag`, `comms-maild install` | |
 | logging-*, xtend-errors | logfile.go | |
 
-**Not in goframework at all** (gaps to file before writing more of our
-own): an IMAP client, a POP3 client, an HTML engine for mail, IDNA
-(sender.go uses golang.org/x/net/idna), OpenPGP (ProtonMail go-crypto),
-S/MIME's CMS (internal/cms) and PKCS #12 (go-pkcs12). For PGP and S/MIME
-networking.md says they are "a mail client's"; argue it in a gap if the
-framework should still carry them.
+**Not in goframework at all**: an IMAP client, a POP3 client, an HTML
+engine for mail; and, filed 2026-11-11 (ledger rows): an HTML parser
+(x/net/html, R83), IDNA (x/net/idna, R84), multibyte charsets (x/text,
+R80), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
+R85, for the owner: comms-mail argues the formats pass the boundary and
+the MIME wrappings stay the app's).
 
 ## Checking for framework changes
 
@@ -281,7 +279,9 @@ framework session's job, not ours.
    networking-dns; desktop-ui-print; the smaller ones in the table.
 5. **File the missing-module gaps** (#4 onward): IMAP client, POP3
    client, reading messages in codecs-text-email, multibyte charsets, an
-   HTML view, IDNA.
+   HTML view, IDNA. (Multibyte charsets, the HTML parser, IDNA, OpenPGP/
+   CMS/PKCS #12 and data-sql's Unix-socket MySQL filed 2026-11-11 as
+   R80-R85.)
 6. **BACKLOG.md's items,** the owner's pick: a real attachment list in
    Write, the Undo move, toasts for status lines, icons still missing.
 7. At the end of the session: update this file and comms-mail's row in
@@ -337,7 +337,8 @@ framework session's job, not ours.
   TestBuiltMessagesAreSevenBit (through a server without 8BITMIME),
   `go test -race ./...`, vet on linux, windows, darwin, freebsd. The uitoolkit-gaps.md references are history, not
   workarounds.
-- Third-party modules still linked, and what should replace them:
+- Third-party modules still linked, and what should replace them (done or
+  filed since: see "Third-party round" below):
   golang.org/x/net/html (content.go, htmltext.go, markdown.go: no
   framework HTML parser yet), golang.org/x/net/dns/dnsmessage
   (domaincheck.go → networking-dns), golang.org/x/net/idna (sender.go: no
@@ -351,3 +352,56 @@ framework session's job, not ours.
   (S/MIME): no framework module (networking.md says they are a mail
   client's). go-text/typesetting comes in through desktop-ui-text-complex.
 
+## Third-party round, 2026-11-11 (ce8fe26..f9bc327; ledger R80-R85)
+The suite's rule: no third-party module for what a goframework module
+does. Each switch kept the formats on disk and was checked against what
+the old code made (mailcore/testdata/compat, written by 8261dd3 before
+any switch; the generator was a one-off test, not kept, since it needed
+the old modules).
+- **ce8fe26 vault.go → cryptography-kdf-argon2.** Keys byte for byte as
+  x/crypto's IDKey: 40 vectors over ten costs (TestVaultKeysAsXCryptoDerivedThem);
+  two old vaults (real cost and the tests') unlock, write, unlock again.
+  Memory under 8 KiB a lane (x/crypto took it, RFC 9106 does not; never
+  written by comms-mail) is refused as unreadable.
+- **1ae343d domaincheck.go → networking-dns's client** (udp://, the
+  caller's context, RD+AD+DO, EDNS 4096; TCP on truncation, tested).
+  Answers that are not to the query are now ignored, not fatal.
+- **28337ca htmlview.go → codecs-image-webp** (pixels as x/image's on a
+  lossy and a lossless image).
+- **b04052b mime.go's 8-bit charsets → codecs-text-charsets.** Same
+  output as x/text outside 0x80-0x9F (29 labels compared in the test);
+  inside it WHATWG's reading (ISO-8859-1 and ASCII aliases as
+  windows-1252, C1 controls not U+FFFD): a deliberate change, as
+  Thunderbird reads. Multibyte charsets and UTF-16 stay on x/text (`R80`).
+- **f9bc327 mail.db → data-sql** (WAL, NORMAL, busy 5 s, one writer, one
+  reader; migrations 0001/0002 embedded, old caches baselined from their
+  tables; user_version > 2 refused as before), and the importers'
+  read-only SQLite opens. data-sql is an API over database/sql with no
+  driver or engine (data.md): modernc.org/sqlite stays, behind it. A
+  file the new code touched gains only `schema_migrations`; the old
+  comms-maild still opens it (its CREATE ... IF NOT EXISTS and
+  user_version 2: read, not run). Akonadi's MySQL keeps
+  go-sql-driver/mysql directly (`R82`: data-sql's mysql:// is TCP only).
+  **Cost: R81**, a framework bug: data-sql's KindOf uses reflect's
+  MethodByName with a non-constant name, so the linker keeps every
+  exported method: comms-maild +1.89 MB, the window +4.05 MB from this
+  commit alone. Drop nothing when R81 is fixed; just measure again.
+- go.mod's direct requirements, before: ProtonMail/go-crypto,
+  go-sql-driver/mysql, x/crypto, x/image, x/net, x/text, modernc sqlite,
+  go-pkcs12. After: the same less x/crypto and x/image, now indirect
+  (go-crypto and go-pkcs12 link x/crypto; desktop-ui-text-complex's
+  go-text/typesetting links x/image). Linked modules unchanged per
+  binary; x/net/dns/dnsmessage, x/image/webp and x/crypto/argon2's
+  direct use gone (go-crypto's s2k still links argon2).
+- Sizes, stripped, linux/amd64, CGO_ENABLED=0, -trimpath: comms-maild
+  18.73 → 20.79 MB, comms-mail 41.49 → 45.72, comms-mail-demo 41.48 →
+  45.72; data-sql (R81) is +1.89 / +4.05 of it, networking-dns +0.10,
+  argon2 +0.05, charsets +0.02 (daemon, each change alone).
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
+  whole (mailui's included, under the safe prefix with a short TMPDIR);
+  goframework's footprint.py --check passes (no framework change).
+- Left: R80 (multibyte charsets), R81 (data-sql's size), R82 (MySQL over
+  a socket), R83 (HTML parser), R84 (IDNA) are framework work; R85
+  (OpenPGP, CMS, PKCS #12) waits for the owner. Each tagged in code where
+  a workaround stays (`R80` mime.go, `R81` sqlstore.go, `R82`
+  import_kmail_filters.go).
