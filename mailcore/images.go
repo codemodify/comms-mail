@@ -1,21 +1,20 @@
 package mailcore
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
-	"mime/multipart"
 	"net"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"goframework.io/codecs-text-email/reader"
 )
 
 // Images in HTML mail come two ways. An inline image is a part of the
@@ -45,48 +44,37 @@ const (
 // InlineImages returns a raw message's image parts that carry a
 // Content-ID, decoded, within the limits above.
 func InlineImages(raw []byte) []InlineImage {
-	m, err := mail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
+	root, _ := reader.Parse(raw, reader.DefaultLimits)
+	if root == nil || !strings.HasPrefix(root.Type, "multipart/") {
 		return nil
 	}
-	media, params, _ := mime.ParseMediaType(m.Header.Get("Content-Type"))
-	if !strings.HasPrefix(strings.ToLower(media), "multipart/") {
-		return nil
-	}
-	body, _ := io.ReadAll(io.LimitReader(m.Body, maxPartBytes))
 	var out []InlineImage
 	total := 0
-	var walk func(body []byte, boundary string, depth int)
-	walk = func(body []byte, boundary string, depth int) {
-		if boundary == "" || depth > 8 {
+	var walk func(parts []*reader.Entity, depth int)
+	walk = func(parts []*reader.Entity, depth int) {
+		if depth > 8 {
 			return
 		}
-		r := multipart.NewReader(bytes.NewReader(body), boundary)
-		for len(out) < maxInlineImages {
-			p, err := r.NextPart()
-			if err != nil {
+		for _, p := range parts {
+			if len(out) >= maxInlineImages {
 				return
 			}
-			pmedia, pparams, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-			pmedia = strings.ToLower(pmedia)
-			data, _ := io.ReadAll(io.LimitReader(p, maxPartBytes))
-			if strings.HasPrefix(pmedia, "multipart/") {
-				walk(data, pparams["boundary"], depth+1)
+			if strings.HasPrefix(p.Type, "multipart/") {
+				walk(p.Parts, depth+1)
 				continue
 			}
-			cid := strings.Trim(strings.TrimSpace(p.Header.Get("Content-Id")), "<>")
-			if cid == "" || !strings.HasPrefix(pmedia, "image/") {
+			if p.ID == "" || !strings.HasPrefix(p.Type, "image/") {
 				continue
 			}
-			dec := decodeTransfer(data, p.Header.Get("Content-Transfer-Encoding"))
+			dec := capped(p.Data())
 			if total+len(dec) > maxInlineImageBytes {
 				return
 			}
 			total += len(dec)
-			out = append(out, InlineImage{CID: cid, MIME: pmedia, Data: dec})
+			out = append(out, InlineImage{CID: p.ID, MIME: p.Type, Data: dec})
 		}
 	}
-	walk(body, params["boundary"], 0)
+	walk(root.Parts, 0)
 	return out
 }
 

@@ -7,30 +7,24 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"mime/multipart"
-	"mime/quotedprintable"
 	"net/mail"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	charsets "goframework.io/codecs-text-charsets"
+	_ "goframework.io/codecs-text-charsets/all" // the multibyte charsets and UTF-16, for Lookup
 	email "goframework.io/codecs-text-email"
-	"golang.org/x/text/encoding/htmlindex" // R80: multibyte charsets
-	"golang.org/x/text/encoding/ianaindex" // R80: multibyte charsets
+	"goframework.io/codecs-text-email/reader"
 )
 
-var wordDec = &mime.WordDecoder{
-	CharsetReader: charsetReader,
-}
-
-// charsetReader decodes a part's charset: the 8-bit pages through
-// goframework's codecs-text-charsets, as WHATWG's encoding standard reads
-// them (ISO-8859-1's and ASCII's labels as windows-1252, as browsers and
-// Thunderbird do); the multibyte ones (ISO-2022-JP, Shift_JIS, EUC-JP,
-// GBK, GB18030, Big5, EUC-KR) and UTF-16, which it lacks, through
-// golang.org/x/text (R80). codecs-text-email will read messages (R73).
+// charsetReader decodes a part's charset through goframework's
+// codecs-text-charsets, as WHATWG's encoding standard reads them: the
+// 8-bit pages (ISO-8859-1's and ASCII's labels as windows-1252, as browsers
+// and Thunderbird do), and the multibyte ones and UTF-16 (ISO-2022-JP,
+// Shift_JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR), through package all.
+// UTF-8's and US-ASCII's labels, and those of no charset it reads, give
+// input as it is.
 func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	charset = strings.TrimSpace(charset)
 	if charset == "" || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "us-ascii") {
@@ -39,25 +33,13 @@ func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	if page := charsets.Lookup(charset); page != nil {
 		return page.Reader(input), nil
 	}
-	if e, err := ianaindex.MIME.Encoding(charset); err == nil && e != nil { // R80
-		return e.NewDecoder().Reader(input), nil
-	}
-	if e, err := htmlindex.Get(charset); err == nil && e != nil { // R80
-		return e.NewDecoder().Reader(input), nil
-	}
 	return input, nil
 }
 
+// decodeRFC2047 is a header's value, its RFC 2047 encoded-words decoded
+// by codecs-text-email's reader (any charset codecs-text-charsets reads).
 func decodeRFC2047(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return s
-	}
-	out, err := wordDec.DecodeHeader(s)
-	if err != nil {
-		return s
-	}
-	return out
+	return reader.DecodeHeader(strings.TrimSpace(s))
 }
 
 // rawAsText is RFC822 bytes as a TextArea string (UTF-8, else Latin-1).
@@ -73,14 +55,17 @@ func rawAsText(raw []byte) string {
 }
 
 // ParseRFC822 fills a Message from a raw message. Attachments stay as Parts.
-// It reads with the standard library (net/mail, mime/multipart): goframework's
-// codecs-text-email writes messages but reads none yet. // R73
+// It reads with goframework's codecs-text-email/reader: its tree of parts,
+// numbered as IMAP numbers them, bounded by the reader's limits.
 func ParseRFC822(raw []byte, folder FolderID, accountID string) (Message, error) {
-	msg, err := mail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
+	root, err := reader.Parse(raw, reader.DefaultLimits)
+	if root == nil {
 		return Message{}, err
 	}
-	h := msg.Header
+	if len(root.Header) == 0 && !bytes.HasPrefix(raw, []byte("\n")) && !bytes.HasPrefix(raw, []byte("\r\n")) {
+		return Message{}, errNoHeader // as net/mail refused it: no field, and no empty header
+	}
+	h := root.Header.Map()
 	out := Message{
 		Folder:       folder,
 		AccountID:    accountID,
@@ -99,17 +84,14 @@ func ParseRFC822(raw []byte, folder FolderID, accountID string) (Message, error)
 	if t, err := mail.ParseDate(h.Get("Date")); err == nil {
 		out.Date = t
 	}
-	ct := h.Get("Content-Type")
-	media, params, _ := mime.ParseMediaType(ct)
-	if media == "" {
-		media = "text/plain"
-	}
-	body, _ := io.ReadAll(io.LimitReader(msg.Body, maxPartBytes))
-	if strings.HasPrefix(strings.ToLower(media), "multipart/") {
-		parseMultipart(&out, media, params["boundary"], body, "")
-	} else {
-		decoded := decodeTransfer(body, h.Get("Content-Transfer-Encoding"))
-		decoded = decodeCharset(decoded, params["charset"])
+	media, params := root.Type, root.Params
+	switch {
+	case root.Parts != nil:
+		parseMultipart(&out, root.Parts)
+	case strings.HasPrefix(media, "multipart/"): // no boundary
+		out.Body = string(capped(root.Raw()))
+	default:
+		decoded := decodeCharset(capped(root.Data()), params["charset"])
 		applyTextPart(&out, media, decoded, params["name"], false, "1")
 		out.Parts = append(out.Parts, Part{
 			ID: "1", MIMEType: media, Size: len(decoded), Charset: params["charset"],
@@ -137,65 +119,58 @@ func ParseRFC822(raw []byte, folder FolderID, accountID string) (Message, error)
 	return out, nil
 }
 
-// parseMultipart walks a multipart body. Part ids follow RFC 3501 section
-// numbering: top-level parts are "1", "2", … and nested parts are
-// "<parent>.<n>". The old code re-based the first nested multipart onto the
-// top level, so a mixed[alternative[plain,html], pdf] message produced the
-// ids 1, 2, 2 — the attachment collided with the HTML part.
-func parseMultipart(out *Message, media, boundary string, body []byte, prefix string) {
-	if boundary == "" {
-		out.Body = string(body)
-		return
-	}
-	r := multipart.NewReader(bytes.NewReader(body), boundary)
-	i := 0
-	for {
-		p, err := r.NextPart()
-		if err != nil {
-			break
-		}
-		i++
-		id := strconv.Itoa(i)
-		if prefix != "" {
-			id = prefix + "." + id
-		}
-		pct := p.Header.Get("Content-Type")
-		pmedia, params, _ := mime.ParseMediaType(pct)
-		if pmedia == "" {
-			pmedia = "text/plain"
-		}
-		raw, _ := io.ReadAll(io.LimitReader(p, maxPartBytes))
-		disp, dparams, _ := mime.ParseMediaType(p.Header.Get("Content-Disposition"))
-		filename := dparams["filename"]
-		if filename == "" {
-			filename = params["name"]
-		}
-		filename = decodeRFC2047(filename)
-		if strings.HasPrefix(strings.ToLower(pmedia), "multipart/") {
-			parseMultipart(out, pmedia, params["boundary"], raw, id)
+// errNoHeader is text without a header field or an empty line to end an
+// empty header: no message.
+var errNoHeader = errors.New("mail: not a message: no header field")
+
+// parseMultipart walks a multipart's parts. Part ids are the reader's
+// sections, RFC 3501's numbering: top-level parts are "1", "2", … and
+// nested parts are "<parent>.<n>". (The old code re-based the first nested
+// multipart onto the top level, so a mixed[alternative[plain,html], pdf]
+// message produced the ids 1, 2, 2 — the attachment collided with the
+// HTML part.)
+func parseMultipart(out *Message, parts []*reader.Entity) {
+	for _, p := range parts {
+		pmedia := p.Type
+		if strings.HasPrefix(pmedia, "multipart/") {
+			if p.Parts != nil {
+				parseMultipart(out, p.Parts)
+			} else { // no boundary
+				out.Body = string(capped(p.Raw()))
+			}
 			continue
 		}
-		decoded := decodeTransfer(raw, p.Header.Get("Content-Transfer-Encoding"))
-		inline := !strings.EqualFold(disp, "attachment")
-		if strings.HasPrefix(strings.ToLower(pmedia), "text/") && filename == "" {
-			decoded = decodeCharset(decoded, params["charset"])
-			applyTextPart(out, pmedia, decoded, filename, strings.EqualFold(disp, "attachment"), id)
-		} else if filename != "" || strings.EqualFold(disp, "attachment") {
+		filename, disp := p.Name, p.Disposition
+		decoded := capped(p.Data())
+		inline := disp != "attachment"
+		if strings.HasPrefix(pmedia, "text/") && filename == "" {
+			decoded = decodeCharset(decoded, p.Params["charset"])
+			applyTextPart(out, pmedia, decoded, filename, disp == "attachment", p.Section)
+		} else if filename != "" || disp == "attachment" {
 			out.HasAttach = true
 			if filename != "" && !containsStr(out.Attachments, filename) {
 				out.Attachments = append(out.Attachments, filename)
 			}
 		}
 		out.Parts = append(out.Parts, Part{
-			ID: id, MIMEType: pmedia, Filename: filename, Size: len(decoded),
-			Charset: params["charset"], Inline: inline && filename == "",
+			ID: p.Section, MIMEType: pmedia, Filename: filename, Size: len(decoded),
+			Charset: p.Params["charset"], Inline: inline && filename == "",
 		})
 	}
 }
 
 // maxPartBytes caps one decoded MIME part. A hostile message (or a zip-bomb
-// style nesting) cannot make the daemon allocate without bound.
+// style nesting) cannot make the daemon allocate without bound; the
+// reader's limits bound the nesting and the number of parts.
 const maxPartBytes = 64 << 20
+
+// capped is data, cut at maxPartBytes.
+func capped(data []byte) []byte {
+	if len(data) > maxPartBytes {
+		return data[:maxPartBytes]
+	}
+	return data
+}
 
 // PartFromRaw decodes one MIME section out of a complete RFC822 message.
 // partID uses the same numbering as Message.Parts ("1", "2.1", …); an empty
@@ -237,58 +212,24 @@ func PartFromRaw(raw []byte, partID string) (PartData, bool) {
 	return PartData{Part: want, Data: data}, true
 }
 
-// sectionBytes returns the decoded bytes of one numbered section.
+// sectionBytes returns the decoded bytes of one numbered section: a text
+// part of a multipart in UTF-8, a single-part message's body as its bytes.
 func sectionBytes(raw []byte, partID string) ([]byte, bool) {
-	m, err := mail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
+	root, _ := reader.Parse(raw, reader.DefaultLimits)
+	if root == nil {
 		return nil, false
 	}
-	media, params, _ := mime.ParseMediaType(m.Header.Get("Content-Type"))
-	body, _ := io.ReadAll(io.LimitReader(m.Body, maxPartBytes))
-	if !strings.HasPrefix(strings.ToLower(media), "multipart/") {
-		if partID != "1" {
-			return nil, false
-		}
-		dec := decodeTransfer(body, m.Header.Get("Content-Transfer-Encoding"))
-		return dec, true
+	p := root.Find(partID)
+	if p == nil || strings.HasPrefix(p.Type, "multipart/") {
+		return nil, false
 	}
-	return walkSection(body, params["boundary"], "", partID)
+	dec := capped(p.Data())
+	if p != root && strings.HasPrefix(p.Type, "text/") {
+		dec = decodeCharset(dec, p.Params["charset"])
+	}
+	return dec, true
 }
 
-func walkSection(body []byte, boundary, prefix, want string) ([]byte, bool) {
-	if boundary == "" {
-		return nil, false
-	}
-	r := multipart.NewReader(bytes.NewReader(body), boundary)
-	i := 0
-	for {
-		p, err := r.NextPart()
-		if err != nil {
-			return nil, false
-		}
-		i++
-		id := strconv.Itoa(i)
-		if prefix != "" {
-			id = prefix + "." + id
-		}
-		media, params, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
-		raw, _ := io.ReadAll(io.LimitReader(p, maxPartBytes))
-		if strings.HasPrefix(strings.ToLower(media), "multipart/") {
-			if b, ok := walkSection(raw, params["boundary"], id, want); ok {
-				return b, true
-			}
-			continue
-		}
-		if id != want {
-			continue
-		}
-		dec := decodeTransfer(raw, p.Header.Get("Content-Transfer-Encoding"))
-		if strings.HasPrefix(strings.ToLower(media), "text/") {
-			dec = decodeCharset(dec, params["charset"])
-		}
-		return dec, true
-	}
-}
 func applyTextPart(out *Message, media string, data []byte, filename string, attach bool, id string) {
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	low := strings.ToLower(media)
@@ -319,31 +260,6 @@ func applyTextPart(out *Message, media string, data []byte, filename string, att
 	}
 }
 
-func decodeTransfer(b []byte, enc string) []byte {
-	enc = strings.ToLower(strings.TrimSpace(enc))
-	switch enc {
-	case "base64":
-		s := bytes.Join(bytes.Fields(b), nil)
-		if dec, err := decodeBase64(s); err == nil {
-			return dec
-		}
-	case "quoted-printable":
-		if dec, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(b))); err == nil {
-			return dec
-		}
-	}
-	return b
-}
-
-func decodeBase64(s []byte) ([]byte, error) {
-	out := make([]byte, base64.StdEncoding.DecodedLen(len(s)))
-	n, err := base64.StdEncoding.Decode(out, s)
-	if err != nil && n > 0 {
-		// Truncated / padded-early payloads still yield the leading bytes.
-		return out[:n], nil
-	}
-	return out[:n], err
-}
 func decodeCharset(b []byte, charset string) []byte {
 	if utf8.Valid(b) && (charset == "" || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "us-ascii")) {
 		return b

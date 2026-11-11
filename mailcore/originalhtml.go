@@ -1,13 +1,9 @@
 package mailcore
 
 import (
-	"bytes"
-	"io"
-	"mime"
-	"mime/multipart"
-	"net/mail"
-	"net/textproto"
 	"strings"
+
+	"goframework.io/codecs-text-email/reader"
 )
 
 // OriginalHTML is a message's HTML part exactly as it was sent — only its
@@ -17,36 +13,23 @@ import (
 // a message with no HTML part. An attached .html file is not the message's
 // HTML and is not taken.
 func OriginalHTML(raw []byte) (html string, ok bool) {
-	msg, err := mail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
+	root, _ := reader.Parse(raw, reader.DefaultLimits)
+	if root == nil {
 		return "", false
 	}
-	body, _ := io.ReadAll(io.LimitReader(msg.Body, maxPartBytes))
-	return findHTMLPart(textproto.MIMEHeader(msg.Header), body, 0)
+	return findHTMLPart(root, 0)
 }
 
-func findHTMLPart(h textproto.MIMEHeader, body []byte, depth int) (string, bool) {
-	if depth > 20 {
-		return "", false
-	}
-	media, params, _ := mime.ParseMediaType(h.Get("Content-Type"))
-	media = strings.ToLower(media)
-	if disp, _, _ := mime.ParseMediaType(h.Get("Content-Disposition")); strings.EqualFold(disp, "attachment") {
+func findHTMLPart(p *reader.Entity, depth int) (string, bool) {
+	if depth > 20 || p.Disposition == "attachment" {
 		return "", false
 	}
 	switch {
-	case media == "text/html":
-		data := decodeCharset(decodeTransfer(body, h.Get("Content-Transfer-Encoding")), params["charset"])
-		return string(data), true
-	case strings.HasPrefix(media, "multipart/") && params["boundary"] != "":
-		r := multipart.NewReader(bytes.NewReader(body), params["boundary"])
-		for {
-			p, err := r.NextRawPart()
-			if err != nil {
-				return "", false
-			}
-			pb, _ := io.ReadAll(io.LimitReader(p, maxPartBytes))
-			if html, ok := findHTMLPart(p.Header, pb, depth+1); ok {
+	case p.Type == "text/html":
+		return string(decodeCharset(capped(p.Data()), p.Params["charset"])), true
+	case strings.HasPrefix(p.Type, "multipart/"):
+		for _, part := range p.Parts {
+			if html, ok := findHTMLPart(part, depth+1); ok {
 				return html, true
 			}
 		}

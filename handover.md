@@ -222,7 +222,10 @@ messages) and system-dbus (the Secret Service keyring); godbus is gone
 from go.mod. Since the third-party round (2026-11-11, below): data-sql
 (mail.db, the importers' SQLite reads), networking-dns (the sender-domain
 check), cryptography-kdf-argon2 (the vault's key), codecs-text-charsets
-(8-bit charsets); the window codecs-image-webp.
+(8-bit charsets; since R80 the multibyte ones and UTF-16 too, through its
+package all); the window codecs-image-webp. Since R73 (2026-11-11)
+messages are read by codecs-text-email/reader (mime.go, images.go,
+originalhtml.go).
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
@@ -242,8 +245,8 @@ where it falls short):
 
 **Not in goframework at all**: an IMAP client, a POP3 client, an HTML
 engine for mail; and, filed 2026-11-11 (ledger rows): an HTML parser
-(x/net/html, R83), IDNA (x/net/idna, R84), multibyte charsets (x/text,
-R80), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
+(x/net/html, R83), IDNA (x/net/idna, R84; it still brings
+golang.org/x/text in, indirect since R80), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
 R85, for the owner: comms-mail argues the formats pass the boundary and
 the MIME wrappings stay the app's).
 
@@ -426,3 +429,46 @@ the old modules).
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
   whole (TMPDIR short: Unix socket paths); goframework's footprint.py
   --check passes.
+
+## R80 and R73 adopted, 2026-11-11 (codecs-text-charsets 759ac3a, codecs-text-email 932fe7f)
+- **R80:** mime.go's charsetReader reads every charset through
+  codecs-text-charsets: the 8-bit pages as before, and the multibyte ones
+  (ISO-2022-JP, Shift_JIS, EUC-JP, GBK/GB2312, GB18030, Big5, EUC-KR) and
+  UTF-16 through `codecs-text-charsets/all`, as WHATWG's encoding standard
+  reads them. x/text's ianaindex and htmlindex are gone; golang.org/x/text
+  is now an indirect requirement in go.mod, there only because
+  x/net/idna (sender.go, R84) imports it (`go mod why -m`). charset_test.go
+  pins the 8-bit pages to what x/text read (0xA0 to 0xFF of 28 labels,
+  recorded before x/text left) and checks the multibyte ones, RFC 2047 in
+  ISO-2022-JP included.
+- **R73:** ParseRFC822, PartFromRaw's sectionBytes, InlineImages and
+  OriginalHTML walk codecs-text-email/reader's tree (reader.Parse, within
+  its DefaultLimits: 32 levels, 1,000 parts, 256 KiB a header) instead of
+  net/mail, mime/multipart and the app's own transfer decoding
+  (decodeTransfer and decodeBase64 are gone); part IDs are the reader's
+  sections, the same RFC 3501 numbers. decodeRFC2047 is reader.DecodeHeader.
+- Behaviour kept: a temporary differential test (not committed) ran the
+  old and the new ParseRFC822, PartFromRaw of every part, InlineImages and
+  OriginalHTML over 18 messages (comms-mail's own BuildRFC822Strict output
+  with attachments and an invitation; alternative, related, mixed with a
+  message/rfc822, signed, encrypted, LF-only with KOI8-R and Shift_JIS
+  parts, a multipart without a boundary, HTML alone, QP in Latin-1) and
+  3,000 mutations of them: the 18 identical; where the old code read a
+  mutation, 999 of 1,822 identical, the rest the reader's leniency
+  (base64 with stray characters decoded past them, parts after a broken
+  part header or boundary still read, a last part without its closing line
+  without its last line end); 853 mutations net/mail refused now read (a
+  header line that is no field is skipped). Text without a header field
+  and without an empty first line is still refused (errNoHeader), as
+  net/mail refused it. Changed on purpose: an encoded-word in a charset
+  nobody reads gives its bytes (as before) and RFC 2231 file names in
+  charsets other than UTF-8 are now decoded (mime.ParseMediaType dropped
+  them); maxPartBytes (64 MiB) now cuts a part after its transfer
+  decoding, not before.
+- Sizes, stripped, linux/amd64, CGO_ENABLED=0, -trimpath, the same
+  workspace: comms-maild 19,120,288 -> 18,391,200 bytes (-0.73 MB),
+  comms-mail 41,779,360 -> 41,054,368 (-0.72 MB): x/text's encoding
+  indexes (every charset it has) left; the CJK tables are 73 KB.
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
+  whole (mailui's included, under the safe prefix with a short TMPDIR).
+- Left: R83 (HTML parser), R84 (IDNA, which keeps x/text indirect), R85.
