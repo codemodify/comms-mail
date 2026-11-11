@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	_ "goframework.io/codecs-image-webp" // images in HTML mail
 	"goframework.io/desktop-ui-richtext"
 	"goframework.io/desktop-ui-widgets"
 	"goframework.io/graphics-paint2d"
-	_ "golang.org/x/image/webp" // images in HTML mail
 )
 
 // HTML mail is shown formatted, not stripped to text: comms-maild hands the
