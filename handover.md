@@ -126,15 +126,15 @@ $E go list -f '{{join .Imports "\n"}}' ./... | grep -c 'goframework.io/.*interna
 - mailcore's tests use fakes on 127.0.0.1 only (IMAP, POP3, SMTP, a UDP
   DNS resolver, an httptest OAuth server), `IsolateTestEnv` in TestMain
   (which also sets `COMMS_MAIL_DNS=127.0.0.1:1`, so the real resolver is
-  never used), and one private `dbus-daemon` of their own
-  (keyring_linux_test.go). internal/cms runs `openssl` locally.
-- **The race:** `TestKeyringSecretService` fails under `-race` every time
-  (twice today). The race is in the test's fake Secret Service: it calls
-  godbus's `Conn.Export` from inside a method handler
-  (keyring_linux_test.go:196) while the test goroutine exports too
-  (:102); godbus v5.1.0's default handler is not guarded. Without
-  `-race` it passes. Fix the fake (export everything up front) or move the
-  keyring to system-dbus (below).
+  never used), and, for the keyring, a bus in the test's own process
+  (system-dbus's dbustest; no dbus-daemon since 2026-11-11).
+  internal/cms runs `openssl` locally. Run them with a short TMPDIR
+  (`TMPDIR=$(mktemp -d /tmp/cm.XXXX)`): a Unix socket's path is at most
+  107 bytes, and a deep TMPDIR fails every socket test with "bind:
+  invalid argument".
+- **The race is gone (2026-11-11):** the keyring and its fake are on
+  system-dbus, every object exported up front; `go test -race ./...`
+  passes whole.
 - **mailui's tests were not run this session.** They build real widget
   trees headlessly against `StartDemo` and touch the tray's D-Bus path.
   The README and docs/testing.md say to run them as
@@ -165,7 +165,7 @@ A real account lives in `~/.config/comms-mail/mail.json` (0600), the
 cache in `~/.data/comms-mail`: never point a test or a scratch run at
 them. Use temp XDG folders, as `IsolateTestEnv` does.
 
-## Where it stands (2026-11-10)
+## Where it stands (2026-11-10; see the 2026-11-11 rounds at the end)
 
 - **Uncommitted (2026-11-10), for the coordinator to commit: R43, the
   socket's peer check on goframework's `connections.PeerOf`.** The Linux
@@ -214,8 +214,12 @@ them. Use temp XDG folders, as `IsolateTestEnv` does.
 **Used** (window side only): desktop-ui (style, widget, platform, layout,
 a11y, diag), desktop-ui-widgets, desktop-ui-richtext, desktop-ui-icons,
 desktop-ui-platform-all, desktop-ui-themes-all, desktop-ui-text-complex,
-graphics-paint2d. The daemon, `mailcore`, uses networking-connections
-(`PeerOf`, the socket's peer check, since 2026-11-10) and xtend-user.
+graphics-paint2d, desktop-ui-print (Print, since 2026-11-11), system-dbus
+(the tray test). The daemon, `mailcore`, uses networking-connections
+(`PeerOf`, the socket's peer check, since 2026-11-10), xtend-user, and
+since 2026-11-11 networking-smtp (sending), codecs-text-email (writing
+messages) and system-dbus (the Secret Service keyring); godbus is gone
+from go.mod.
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
@@ -223,8 +227,6 @@ where it falls short):
 
 | Module | Would replace | Notes |
 | --- | --- | --- |
-| networking-smtp | mailcore/smtp.go (net/smtp, own LOGIN and XOAUTH2 Auths), the outbox's sending | STARTTLS or implicit TLS, PLAIN, LOGIN, OAUTHBEARER, XOAUTH2, pipelining, a `Queue` on vfs |
-| codecs-text-email | message writing in mailcore (compose, reply, forward) | writes RFC 5322 and MIME. It does not read yet: ask for reading (its notes offer it), a gap |
 | codecs-text-charsets | part of mime.go's golang.org/x/text decoding | 8-bit code pages only; multibyte charsets (ISO-2022-JP, GB18030, Big5) would be a gap |
 | codecs-text-icalendar | mailcore/ical.go (1,027 lines) | invitations, recurrence through xtend-time |
 | codecs-text-markdown | mailcore/markdown_render.go (Markdown to the rich-text subset) | markdown.go goes the other way (HTML to Markdown): no module for that |
@@ -233,11 +235,9 @@ where it falls short):
 | data-sql | sqlstore.go's direct database/sql and migrations | keeps modernc.org/sqlite as the driver |
 | data-search | search.go and the FTS5 table | from:, in:, has:, before: operators |
 | networking-dns | domaincheck.go's golang.org/x/net dnsmessage client | TLSA, DNSSEC flag, DoT/DoH |
-| system-dbus | keyring_linux.go's godbus (Secret Service), and the tests' fakes | would drop github.com/godbus/dbus from go.mod |
 | cryptography-kdf-argon2 | vault.go's golang.org/x/crypto/argon2 | |
 | codecs-image-webp | mailui/htmlview.go's golang.org/x/image/webp | |
 | graphics-svg | BACKLOG's "SVG not drawn" in messages | |
-| desktop-ui-print | mailui/print.go (printing through the browser) | settles the old uitoolkit-gaps.md #52 |
 | config-json, vfs-statefile | config.go's own JSON load and save, UI prefs | |
 | app / app-as-service, cliflags, system-service-* | cmd/*'s signal handling, `flag`, `comms-maild install` | |
 | logging-*, xtend-errors | logfile.go | |
@@ -289,3 +289,50 @@ framework session's job, not ours.
 
 ## goframework round, 2026-11-11 (R65, R66, R68)
 - 2824905: mailui imports desktop-ui/fonts/jetbrainsmono for the raw source, since JetBrains Mono is opt-in by import (R66). The card list's title, subject, date and snippet are lifted to 4.5:1 on the field and on a selected card (R68).
+
+## goframework round, 2026-11-11 (R20, R33, R34; 92752dc)
+- **R20, adopted.** Sending is networking-smtp's (mailcore/smtp.go): TLS by
+  the account's mode, STARTTLS required, credentials in cleartext only to
+  loopback, PLAIN else LOGIN, XOAUTH2 with the token got at sign-in, CRLF
+  and dot-stuffing by the client; comms-mail's own words kept for a
+  stripped STARTTLS and for cleartext credentials. **Behaviour change:**
+  a server that refuses some recipients now gets the message for the
+  others (pipelined, as the module does): `SendSMTP` returns a
+  `*PartlySentError`, never retried; the message goes to Sent and the user
+  is told who did not get it. Before, one refused RCPT sent nothing.
+  Writing is codecs-text-email's (mime.go, `BuildRFC822Strict`): 7-bit
+  bodies (quoted-printable or base64), RFC 2047 Q or B headers, RFC 2231
+  file names. Kept of our own: a message with a calendar object
+  (rfc822legacy.go, `legacyRFC822`, ledger R72), and drafts whose
+  addresses are as typed (`BuildRFC822Draft`, app-only); that writer is
+  7-bit now too. Reading stays on the standard library (ledger R73). The
+  keyring is system-dbus (keyring_linux.go), its test on dbustest. Print
+  is desktop-ui-print (mailui/print.go): subject, headers, text, laid out
+  for A4 and shrunk on a smaller paper (ledger R74); inline images are
+  not printed (the browser page printed them). **Printing itself was not
+  run:** it needs a display and a print service (a VM: tools/print-e2e.sh
+  in goframework). Unit-tested: the layout, the pagination, and the job's
+  PDF read back on A4 and Letter (print_test.go). New tests:
+  smtp_test.go (partial delivery, AUTH PLAIN, XOAUTH2, 7-bit through a
+  server without 8BITMIME, drafts).
+- **R33:** the tray tests use `platform.EnvTray`. The docs keep the spelled
+  names in shell commands; sample.go's GOFRAMEWORK_DESKTOP_UI_SCENE is
+  sample text and has no constant.
+- **R34:** workarounds tagged: `// R72` (mime.go, rfc822legacy.go), `// R73`
+  (mime.go's reading), `// R74` (print.go), `// R28` (desktop.go,
+  themes-all). The uitoolkit-gaps.md references are history, not
+  workarounds.
+- Third-party modules still linked, and what should replace them:
+  golang.org/x/net/html (content.go, htmltext.go, markdown.go: no
+  framework HTML parser yet), golang.org/x/net/dns/dnsmessage
+  (domaincheck.go → networking-dns), golang.org/x/net/idna (sender.go: no
+  IDNA module; codecs-text-unicode is the place), golang.org/x/text
+  (mime.go's charsets → codecs-text-charsets, R73), golang.org/x/crypto
+  argon2 (vault.go → cryptography-kdf-argon2), golang.org/x/image/webp
+  (htmlview.go → codecs-image-webp), modernc.org/sqlite (sqlstore.go →
+  data-sql, the driver kept), github.com/go-sql-driver/mysql
+  (import_kmail_filters.go, Akonadi's database → data-sql if it has a
+  MySQL driver, else a gap), ProtonMail go-crypto (OpenPGP) and go-pkcs12
+  (S/MIME): no framework module (networking.md says they are a mail
+  client's). go-text/typesetting comes in through desktop-ui-text-complex.
+
