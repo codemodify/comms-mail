@@ -16,8 +16,8 @@ import (
 	"sort"
 	"strings"
 
-	datasql "goframework.io/data-sql" // R81: its KindOf costs this program every exported method (+1.9 MB)
-	_ "modernc.org/sqlite"            // data-sql's driver, pure Go: comms-maild stays cgo-free
+	datasql "goframework.io/data-sql"
+	_ "modernc.org/sqlite" // data-sql's driver, pure Go: comms-maild stays cgo-free
 )
 
 // The on-disk cache is one SQLite database, mail.db, beside the raw .eml
