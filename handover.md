@@ -245,8 +245,7 @@ where it falls short):
 
 **Not in goframework at all**: an IMAP client, a POP3 client, an HTML
 engine for mail; and, filed 2026-11-11 (ledger rows): an HTML parser
-(x/net/html, R83), IDNA (x/net/idna, R84; it still brings
-golang.org/x/text in, indirect since R80), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
+(x/net/html, R83), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
 R85, for the owner: comms-mail argues the formats pass the boundary and
 the MIME wrappings stay the app's).
 
@@ -344,8 +343,8 @@ framework session's job, not ours.
   filed since: see "Third-party round" below):
   golang.org/x/net/html (content.go, htmltext.go, markdown.go: no
   framework HTML parser yet), golang.org/x/net/dns/dnsmessage
-  (domaincheck.go → networking-dns), golang.org/x/net/idna (sender.go: no
-  IDNA module; codecs-text-unicode is the place), golang.org/x/text
+  (domaincheck.go → networking-dns), golang.org/x/net/idna (sender.go: done,
+  codecs-text-unicode/idna, R84), golang.org/x/text
   (mime.go's charsets → codecs-text-charsets, R73), golang.org/x/crypto
   argon2 (vault.go → cryptography-kdf-argon2), golang.org/x/image/webp
   (htmlview.go → codecs-image-webp), modernc.org/sqlite (sqlstore.go →
@@ -404,7 +403,7 @@ the old modules).
   whole (mailui's included, under the safe prefix with a short TMPDIR);
   goframework's footprint.py --check passes (no framework change).
 - Left: R80 (multibyte charsets), R81 (data-sql's size), R82 (MySQL over
-  a socket), R83 (HTML parser), R84 (IDNA) are framework work; R85
+  a socket), R83 (HTML parser), R84 (IDNA, done since) are framework work; R85
   (OpenPGP, CMS, PKCS #12) waits for the owner. Each tagged in code where
   a workaround stays (`R80` mime.go, `R81` sqlstore.go, `R82`
   import_kmail_filters.go).
@@ -471,4 +470,16 @@ the old modules).
   indexes (every charset it has) left; the CJK tables are 73 KB.
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
   whole (mailui's included, under the safe prefix with a short TMPDIR).
-- Left: R83 (HTML parser), R84 (IDNA, which keeps x/text indirect), R85.
+- Left: R83 (HTML parser), R85.
+- **R84 (2026-11-11):** sender.go's displayDomain (the sender checks' and
+  content.go's link checks' domain as a person reads it) on goframework's
+  codecs-text-unicode/idna (8cbab88, UTS #46's Lookup) in place of
+  x/net/idna. x/net's ToUnicode only decoded Punycode; Lookup also
+  checks the labels, so a domain it refuses (not Punycode, letters IDNA
+  does not allow, a broken bidi rule) is shown as it came, xn-- and all.
+  golang.org/x/text left go.mod (nothing imports it now; it stays in the
+  module graph through x/net's go.mod). x/net stays for html (R83).
+  Size (stripped, linux/amd64): comms-maild 18.44 -> 18.68 MB, comms-mail
+  41.35 -> 41.55: the module's NFC tables, made for speed, are larger than
+  x/text's norm that x/net/idna brought. Checked: vet on linux, windows,
+  darwin, freebsd; `go test -race ./...` whole.

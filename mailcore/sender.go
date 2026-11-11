@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/idna"
+	"goframework.io/codecs-text-unicode/idna"
 )
 
 // Sender checks: what the receiving server said of the sender's domain —
@@ -368,7 +368,9 @@ func checkSender(m Message, known knownPeople) SenderCheck {
 }
 
 // displayDomain is a domain as a person reads it: its international
-// letters, where it has them.
+// letters, where it has them. A domain UTS #46 refuses (a label that is
+// not Punycode, letters IDNA does not allow, a broken bidi rule) is shown
+// as it came.
 func displayDomain(d string) string {
 	if u, err := idna.ToUnicode(d); err == nil && u != "" {
 		return u
