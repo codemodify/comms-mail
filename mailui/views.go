@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	stdhtml "html"
+	"regexp"
 	"strings"
 
 	"github.com/codemodify/comms-mail/mailcore"
@@ -29,6 +30,9 @@ func browserPage(html string, images []mailcore.InlineImage) string {
 	return "<!doctype html>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"" + browserCSP + "\">\n" +
 		inlineCIDImages(html, images)
 }
+
+// remoteSrcRe finds an element's image sources: src, srcset, background.
+var remoteSrcRe = regexp.MustCompile(`(?i)\s(src|srcset|background)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
 
 // inlineCIDImages embeds the message's inline images (src="cid:…") as
 // data: URIs, which a browser can show from a file; every other source is

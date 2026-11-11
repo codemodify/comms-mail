@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/godbus/dbus/v5"
+	dbus "goframework.io/system-dbus"
 )
 
 // The desktop keyring on Linux: the freedesktop Secret Service over D-Bus
@@ -61,26 +61,16 @@ func ssOpen() (*ssConn, error) {
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" && os.Getenv("XDG_RUNTIME_DIR") == "" {
 		return nil, errors.New("no desktop session bus to reach a keyring on")
 	}
-	conn, err := dbus.SessionBusPrivate()
+	ctx, cancel := context.WithTimeout(context.Background(), ssCallTimeout)
+	defer cancel()
+	conn, err := dbus.ConnectSessionBus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the desktop session bus: %w", err)
 	}
 	c := &ssConn{conn: conn}
-	ctx, cancel := context.WithTimeout(context.Background(), ssCallTimeout)
-	defer cancel()
-	if err := conn.Auth(nil); err != nil {
-		c.close()
-		return nil, err
-	}
-	if err := conn.Hello(); err != nil {
-		c.close()
-		return nil, err
-	}
-	var owned bool
-	_ = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, ssName).Store(&owned)
+	owned, _ := conn.NameHasOwner(ctx, ssName)
 	if !owned {
-		var activatable []string
-		_ = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.ListActivatableNames", 0).Store(&activatable)
+		activatable, _ := conn.ListActivatableNames(ctx)
 		found := false
 		for _, n := range activatable {
 			found = found || n == ssName
@@ -91,7 +81,7 @@ func ssOpen() (*ssConn, error) {
 		}
 	}
 	var out dbus.Variant
-	if err := c.service().CallWithContext(ctx, ssService+".OpenSession", 0, "plain", dbus.MakeVariant("")).Store(&out, &c.session); err != nil {
+	if err := c.service().Call(ctx, ssService+".OpenSession", "plain", dbus.MakeVariant("")).Store(&out, &c.session); err != nil {
 		c.close()
 		return nil, fmt.Errorf("the keyring: %w", err)
 	}
@@ -100,17 +90,19 @@ func ssOpen() (*ssConn, error) {
 
 func (c *ssConn) close() {
 	if c.session != "" && c.session != "/" {
-		_ = c.conn.Object(ssName, c.session).Call("org.freedesktop.Secret.Session.Close", 0).Err
+		ctx, cancel := context.WithTimeout(context.Background(), ssCallTimeout)
+		_ = c.conn.Object(ssName, c.session).Call(ctx, "org.freedesktop.Secret.Session.Close").Err
+		cancel()
 	}
 	_ = c.conn.Close()
 }
 
-func (c *ssConn) service() dbus.BusObject { return c.conn.Object(ssName, ssPath) }
+func (c *ssConn) service() dbus.Object { return c.conn.Object(ssName, ssPath) }
 
-func (c *ssConn) call(path dbus.ObjectPath, method string, args ...any) *dbus.Call {
+func (c *ssConn) call(path dbus.ObjectPath, method string, args ...any) dbus.Reply {
 	ctx, cancel := context.WithTimeout(context.Background(), ssCallTimeout)
 	defer cancel()
-	return c.conn.Object(ssName, path).CallWithContext(ctx, method, 0, args...)
+	return c.conn.Object(ssName, path).Call(ctx, method, args...)
 }
 
 // collection is the default collection (the login keyring).
@@ -130,7 +122,8 @@ func (c *ssConn) locked(coll dbus.ObjectPath) (bool, error) {
 	if err := c.call(coll, ssProps+".Get", ssCollection, "Locked").Store(&v); err != nil {
 		return false, fmt.Errorf("the keyring: %w", err)
 	}
-	locked, _ := v.Value().(bool)
+	var locked bool
+	_ = v.Store(&locked)
 	return locked, nil
 }
 
@@ -262,7 +255,8 @@ func keyringNames() ([]string, error) {
 		if err := c.call(it, ssProps+".Get", ssItem, "Attributes").Store(&v); err != nil {
 			continue
 		}
-		if attrs, ok := v.Value().(map[string]string); ok && attrs["name"] != "" {
+		var attrs map[string]string
+		if v.Store(&attrs) == nil && attrs["name"] != "" {
 			names = append(names, attrs["name"])
 		}
 	}
@@ -292,26 +286,30 @@ func keyringUnlock() error {
 	if prompt == "/" || prompt == "" {
 		return nil
 	}
-	signals := make(chan *dbus.Signal, 4)
-	c.conn.Signal(signals)
-	defer c.conn.RemoveSignal(signals)
-	if err := c.conn.AddMatchSignal(dbus.WithMatchObjectPath(prompt), dbus.WithMatchInterface(ssPrompt), dbus.WithMatchMember("Completed")); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute+ssCallTimeout)
+	defer cancel()
+	sub, err := c.conn.Subscribe(ctx, dbus.Match{Path: prompt, Interface: ssPrompt, Member: "Completed"})
+	if err != nil {
 		return err
 	}
+	defer sub.Close()
 	if err := c.call(prompt, ssPrompt+".Prompt", "").Err; err != nil {
 		return fmt.Errorf("the keyring: %w", err)
 	}
 	timeout := time.After(2 * time.Minute)
 	for {
 		select {
-		case sig := <-signals:
-			if sig == nil || sig.Path != prompt || sig.Name != ssPrompt+".Completed" {
+		case sig, ok := <-sub.C:
+			if !ok {
+				return errors.New("the keyring went away while unlocking")
+			}
+			if sig.Path != prompt || sig.Name() != ssPrompt+".Completed" {
 				continue
 			}
-			if len(sig.Body) > 0 {
-				if dismissed, _ := sig.Body[0].(bool); dismissed {
-					return errors.New("the keyring stayed locked (the prompt was dismissed)")
-				}
+			var dismissed bool
+			var result dbus.Variant
+			if sig.Store(&dismissed, &result) == nil && dismissed {
+				return errors.New("the keyring stayed locked (the prompt was dismissed)")
 			}
 			return nil
 		case <-timeout:

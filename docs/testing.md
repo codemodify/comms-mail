@@ -36,8 +36,10 @@ tools/testenv.sh go test ./...
 `WAYLAND_SOCKET`, a private D-Bus session bus with no service directory
 (so nothing can be auto-started), and its own `XDG_RUNTIME_DIR`,
 `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. Unsetting
-`DBUS_SESSION_BUS_ADDRESS` alone is not enough — both godbus and
-desktop-ui's freedesktop services fall back to `$XDG_RUNTIME_DIR/bus`.
+`DBUS_SESSION_BUS_ADDRESS` alone is not enough — goframework's system-dbus
+(the keyring, desktop-ui's freedesktop services) falls back to
+`$XDG_RUNTIME_DIR/bus`. The keyring's tests need no `dbus-daemon`: they
+run a bus in their own process (system-dbus's dbustest).
 
 The equivalent without the script, if you have no `dbus-daemon`:
 

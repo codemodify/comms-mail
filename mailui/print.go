@@ -1,125 +1,204 @@
 package mailui
 
 import (
-	"encoding/base64"
-	"fmt"
-	"html"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	printing "goframework.io/desktop-ui-print"
 	"goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/style"
+	"goframework.io/graphics-paint2d"
 )
 
-// Print and Save As. There is no print path in the toolkit, so Print writes
-// the message as a page — its headers, then its HTML (inline images
-// embedded) or its text — and opens it in the browser, which prints it or
-// saves it as PDF. The page may not load anything: a Content-Security-Policy
-// forbids every request and every script, so a remote image or style in
-// the message cannot tell the sender it was printed. Save As writes the
-// message exactly as stored, as .eml.
+// Print and Save As. Print goes through goframework's desktop-ui-print:
+// the system's print dialog (the print portal on Linux, else CUPS; the
+// Print dialog on Windows; the print panel on macOS), the message drawn as
+// pages of text — its subject, its headers, then its text (an HTML message
+// as text) — kept as text in the PDF the printer gets, so a page printed
+// to a file can be searched. Nothing is loaded: no remote image, no style,
+// no browser. Save As writes the message exactly as stored, as .eml.
 
-// printCSP allows nothing but the page itself, its inline styles and its
-// embedded (data:) images.
-// printPattern names the pages handed to the browser to print.
+// printPattern named the pages an earlier comms-mail handed to the browser
+// to print; newSession still removes those left behind, once old.
 const printPattern = "comms-mail-print-*.html"
 
-const printCSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; base-uri 'none'"
+// The sizes of the printed message, in points.
+const (
+	printTitleSize = 14
+	printHeadSize  = 9.5
+	printBodySize  = 10.5
+	printGap       = 6 // between the headers and the text
+)
 
-var remoteSrcRe = regexp.MustCompile(`(?i)\s(src|srcset|background)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+// printLine is one line of a printed message.
+type printLine struct {
+	text string
+	font *style.Font
+	tint paint2d.Color
+	rule bool    // a rule across the column, in place of text
+	gap  float32 // room above the line
+}
 
-// printablePage is the page Print opens: headers, then the body. images
-// are the message's inline images by Content-ID.
-func printablePage(m mailcore.Message, images []mailcore.InlineImage) string {
-	var b strings.Builder
-	esc := html.EscapeString
-	fmt.Fprintf(&b, "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n", printCSP)
-	fmt.Fprintf(&b, "<title>%s</title>\n", esc(m.Subject))
-	b.WriteString(`<style>
-body{font-family:sans-serif;font-size:11pt;max-width:48em;margin:1.5em auto;padding:0 1em}
-table.h{border-collapse:collapse;margin-bottom:.5em} table.h td{padding:1px 10px 1px 0;vertical-align:top}
-table.h td:first-child{color:#555;white-space:nowrap} h1{font-size:14pt;margin:0 0 .4em}
-pre{white-space:pre-wrap;font-family:inherit} hr{border:0;border-top:1px solid #aaa}
-</style></head><body>
-`)
-	fmt.Fprintf(&b, "<h1>%s</h1>\n<table class=\"h\">\n", esc(m.Subject))
-	for _, row := range [][2]string{{"From", m.From}, {"To", m.To}, {"Cc", m.Cc}, {"Date", m.Date.Format("Monday, 2 January 2006 15:04 MST")}} {
-		if strings.TrimSpace(row[1]) != "" {
-			fmt.Fprintf(&b, "<tr><td>%s</td><td>%s</td></tr>\n", row[0], esc(row[1]))
+// height is the room the line takes on the page.
+func (l printLine) height() float32 {
+	if l.rule {
+		return l.gap + 1
+	}
+	return l.gap + l.font.Height()
+}
+
+// printFonts are the faces a printed message is drawn in.
+type printFonts struct{ title, head, body *style.Font }
+
+func bakePrintFonts() printFonts {
+	return printFonts{
+		title: style.BakeTitleFont(printTitleSize, paint2d.Black),
+		head:  style.BakeFont(printHeadSize, paint2d.Black),
+		body:  style.BakeFont(printBodySize, paint2d.Black),
+	}
+}
+
+// printLines are m's lines wrapped to width: the subject, the headers, a
+// rule, then the text.
+func printLines(m mailcore.Message, fonts printFonts, width float32) []printLine {
+	var out []printLine
+	wrap := func(text string, font *style.Font, tint paint2d.Color, gap float32) {
+		for i, line := range font.Wrap(text, width) {
+			l := printLine{text: line, font: font, tint: tint}
+			if i == 0 {
+				l.gap = gap
+			}
+			out = append(out, l)
 		}
+	}
+	if subject := strings.TrimSpace(m.Subject); subject != "" {
+		wrap(subject, fonts.title, paint2d.Black, 0)
+	}
+	headGray := paint2d.Gray(0.25)
+	rows := [][2]string{{"From", m.From}, {"To", m.To}, {"Cc", m.Cc}}
+	if !m.Date.IsZero() {
+		rows = append(rows, [2]string{"Date", m.Date.Format("Monday, 2 January 2006 15:04 MST")})
 	}
 	if len(m.Attachments) > 0 {
-		fmt.Fprintf(&b, "<tr><td>Attachments</td><td>%s</td></tr>\n", esc(strings.Join(m.Attachments, ", ")))
+		rows = append(rows, [2]string{"Attachments", strings.Join(m.Attachments, ", ")})
 	}
-	b.WriteString("</table><hr>\n")
-	if strings.TrimSpace(m.HTML) != "" {
-		b.WriteString(printableHTML(m.HTML, images))
-	} else {
-		fmt.Fprintf(&b, "<pre>%s</pre>\n", esc(mailcore.DisplayBody(m)))
-	}
-	b.WriteString("\n</body></html>\n")
-	return b.String()
-}
-
-// printableHTML is the message's (already sanitised) HTML with its inline
-// images embedded and every other image source taken out — the page's
-// policy would block them anyway; without the attribute the browser does
-// not even try.
-func printableHTML(body string, images []mailcore.InlineImage) string {
-	byCID := map[string]mailcore.InlineImage{}
-	for _, im := range images {
-		byCID[strings.ToLower(im.CID)] = im
-	}
-	return remoteSrcRe.ReplaceAllStringFunc(body, func(attr string) string {
-		m := remoteSrcRe.FindStringSubmatch(attr)
-		name, val := strings.ToLower(m[1]), strings.Trim(m[2], `"'`)
-		val = html.UnescapeString(val)
-		if name == "src" {
-			if rest, ok := cutFold(strings.TrimSpace(val), "cid:"); ok {
-				if im, ok := byCID[strings.ToLower(strings.Trim(rest, "<>"))]; ok {
-					return fmt.Sprintf(` src="data:%s;base64,%s"`, im.MIME, base64.StdEncoding.EncodeToString(im.Data))
-				}
+	for i, row := range rows {
+		if v := strings.TrimSpace(row[1]); v != "" {
+			gap := float32(0)
+			if i == 0 && len(out) > 0 {
+				gap = printGap / 2
 			}
-			if strings.HasPrefix(strings.TrimSpace(val), "data:") {
-				return attr
-			}
+			wrap(row[0]+":  "+v, fonts.head, headGray, gap)
 		}
-		return ""
-	})
+	}
+	out = append(out, printLine{rule: true, gap: printGap, tint: paint2d.Gray(0.6)})
+	body := strings.ReplaceAll(mailcore.DisplayBody(m), "\r\n", "\n")
+	for i, para := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		gap := float32(0)
+		if i == 0 {
+			gap = printGap
+		}
+		para = strings.ReplaceAll(para, "\t", "    ")
+		if strings.TrimSpace(para) == "" {
+			out = append(out, printLine{text: "", font: fonts.body, tint: paint2d.Black, gap: gap})
+			continue
+		}
+		wrap(para, fonts.body, paint2d.Black, gap)
+	}
+	return out
 }
 
-// printMessage opens the primary message as a page to print.
+// paginate splits lines into pages of height; a line taller than a page
+// gets a page of its own.
+func paginate(lines []printLine, height float32) [][]printLine {
+	var pages [][]printLine
+	var page []printLine
+	used := float32(0)
+	for _, l := range lines {
+		h := l.height()
+		if len(page) > 0 && used+h > height {
+			pages = append(pages, page)
+			page, used = nil, 0
+			l.gap, h = 0, l.height()-l.gap // a page starts with no room above
+		}
+		page = append(page, l)
+		used += h
+	}
+	if len(page) > 0 {
+		pages = append(pages, page)
+	}
+	return pages
+}
+
+// messagePrintJob is the job Print hands desktop-ui-print: m laid out for
+// start (the page setup the dialog starts from).
+//
+// The pages are counted before the dialog, which is told how many there
+// are, and the dialog may choose another paper or turn it. desktop-ui-print
+// has no way to count them again for the paper chosen, so the column laid
+// out for start is drawn on the page chosen, shrunk where it does not fit
+// (never grown). // R74
+func messagePrintJob(m mailcore.Message, start platform.PageSetup) printing.Job {
+	fonts := bakePrintFonts()
+	width := float32(start.Width - start.Left - start.Right)
+	height := float32(start.Height - start.Top - start.Bottom)
+	pages := paginate(printLines(m, fonts, width), height)
+	title := strings.TrimSpace(m.Subject)
+	if title == "" {
+		title = "Message"
+	}
+	return printing.Job{
+		Title: title,
+		Setup: start,
+		Pages: len(pages),
+		Draw: func(page int, ctx *paint2d.Context, setup platform.PageSetup) error {
+			if page < 0 || page >= len(pages) {
+				return nil
+			}
+			availW := float32(setup.Width - setup.Left - setup.Right)
+			availH := float32(setup.Height - setup.Top - setup.Bottom)
+			scale := min(1, availW/width, availH/height)
+			ctx.Save()
+			defer ctx.Restore()
+			ctx.Translate(float32(setup.Left), float32(setup.Top))
+			if scale < 1 {
+				ctx.Scale(scale, scale)
+			}
+			y := float32(0)
+			for _, l := range pages[page] {
+				y += l.gap
+				if l.rule {
+					ctx.DrawLine(paint2d.Pt(0, y+0.5), paint2d.Pt(width, y+0.5), paint2d.StrokePaint(l.tint, 0.75))
+					y++
+					continue
+				}
+				l.font.Draw(ctx, l.text, paint2d.Pt(0, y), l.tint)
+				y += l.font.Height()
+			}
+			return nil
+		},
+	}
+}
+
+// printMessage prints the primary message through the system's print
+// dialog.
 func (s *session) printMessage() {
 	s.withFull("Print", func(m mailcore.Message) {
-		// The page the browser prints is removed once old, the next time
-		// one is made (the browser reads it when it gets round to it).
-		id := m.ID
-		s.async(func() (any, error) {
-			var imgs []mailcore.InlineImage
-			if strings.Contains(strings.ToLower(m.HTML), "cid:") {
-				imgs, _ = s.cli.InlineImages(id)
-			}
-			mailcore.RemoveOld(filepath.Join(os.TempDir(), printPattern), mailcore.PrintedKeep)
-			f, err := os.CreateTemp("", printPattern)
-			if err != nil {
-				return nil, err
-			}
-			defer f.Close()
-			if _, err := f.WriteString(printablePage(m, imgs)); err != nil {
-				return nil, err
-			}
-			if !mailcore.OpenWithDesktop(f.Name()) {
-				return f.Name(), fmt.Errorf("no browser to open it with — the page is %s", f.Name())
-			}
-			return f.Name(), nil
-		}, func(_ any, err error) {
-			if err != nil {
+		printing.Print(s.win, messagePrintJob(m, printing.A4), func(err error) {
+			switch {
+			case err == nil:
+				s.mark("Sent to the printer")
+			case errors.Is(err, printing.ErrCancelled):
+			case errors.Is(err, printing.ErrNoPrinting):
+				widgets.Warn(s.win.Content(), "Print", "Nothing to print with: no printer or print service answers on this system.", nil)
+			default:
 				widgets.Warn(s.win.Content(), "Print", err.Error(), nil)
-				return
 			}
-			s.mark("Opened in your browser — print it, or save it as PDF, from there")
 		})
 	})
 }

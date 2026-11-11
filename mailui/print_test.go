@@ -1,45 +1,142 @@
 package mailui
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	pdf "goframework.io/codecs-document-pdf"
+	printing "goframework.io/desktop-ui-print"
+	"goframework.io/desktop-ui/style"
 )
 
-// The page Print opens can load nothing: its policy blocks every request,
-// remote image sources are taken out, and inline images are embedded.
-func TestPrintablePage(t *testing.T) {
-	m := mailcore.Message{
+func printTestMessage(paragraphs int) mailcore.Message {
+	var body strings.Builder
+	for i := 0; i < paragraphs; i++ {
+		body.WriteString("Paragraph of the weekly letter, long enough to wrap across the column more than once, so the layout has to break it.\n\n")
+	}
+	return mailcore.Message{
 		From: "News <n@example.com>", To: "ada@example.com", Subject: "Weekly <b>&</b>",
-		Date: time.Date(2026, 9, 10, 8, 0, 0, 0, time.UTC),
-		HTML: `<p>Hi</p><img src="cid:logo@x" alt="logo"><img alt=pixel src="https://track.example/p.gif">` +
-			`<img srcset="https://a.example/x.png 2x"><div background='http://b.example/bg.png'>x</div><img src="data:image/png;base64,AA">`,
+		Date:        time.Date(2026, 9, 10, 8, 0, 0, 0, time.UTC),
+		Body:        body.String(),
 		Attachments: []string{"a.pdf"},
 	}
-	page := printablePage(m, []mailcore.InlineImage{{CID: "logo@x", MIME: "image/png", Data: []byte{1, 2, 3}}})
-	for _, want := range []string{
-		`content="default-src 'none'; img-src data:;`,
-		`<title>Weekly &lt;b&gt;&amp;&lt;/b&gt;</title>`,
-		`<td>From</td><td>News &lt;n@example.com&gt;</td>`,
-		`src="data:image/png;base64,AQID"`,
-		`<img alt=pixel>`,
-		`src="data:image/png;base64,AA"`,
-		`<td>Attachments</td><td>a.pdf</td>`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("page lacks %q:\n%s", want, page)
+}
+
+// The message is laid out as its subject, its headers, a rule, then its
+// text, every line within the column; a long one runs to several pages,
+// each within the page's height.
+func TestPrintLayout(t *testing.T) {
+	if err := style.LoadEmbeddedFonts(); err != nil {
+		t.Skip(err)
+	}
+	fonts := bakePrintFonts()
+	setup := printing.A4
+	width := float32(setup.Width - setup.Left - setup.Right)
+	height := float32(setup.Height - setup.Top - setup.Bottom)
+	lines := printLines(printTestMessage(3), fonts, width)
+	var texts []string
+	rules := 0
+	for _, l := range lines {
+		if l.rule {
+			rules++
+			continue
+		}
+		if w := l.font.Advance(l.text); w > width+0.5 {
+			t.Fatalf("line %q is %.1f wide, the column %.1f", l.text, w, width)
+		}
+		texts = append(texts, l.text)
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{"Weekly <b>&</b>", "From:  News <n@example.com>", "To:  ada@example.com", "Attachments:  a.pdf", "Date:  Thursday, 10 September 2026 08:00 UTC", "Paragraph of the weekly letter"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("the printed lines lack %q:\n%s", want, all)
 		}
 	}
-	for _, bad := range []string{"track.example", "a.example", "b.example", "<script"} {
-		if strings.Contains(page, bad) {
-			t.Fatalf("page still has %q", bad)
-		}
+	if rules != 1 {
+		t.Fatalf("%d rules", rules)
 	}
-	plain := printablePage(mailcore.Message{Subject: "s", Body: "line <1>\nline 2"}, nil)
-	if !strings.Contains(plain, "<pre>line &lt;1&gt;\nline 2</pre>") {
-		t.Fatalf("plain page:\n%s", plain)
+	if pages := paginate(lines, height); len(pages) != 1 {
+		t.Fatalf("a short message on %d pages", len(pages))
+	}
+
+	long := printLines(printTestMessage(80), fonts, width)
+	pages := paginate(long, height)
+	if len(pages) < 2 {
+		t.Fatalf("a long message on %d page", len(pages))
+	}
+	n := 0
+	for i, page := range pages {
+		used := float32(0)
+		for j, l := range page {
+			if j == 0 && l.gap != 0 {
+				t.Fatalf("page %d starts with room above", i)
+			}
+			used += l.height()
+		}
+		if used > height+0.5 {
+			t.Fatalf("page %d holds %.1f of %.1f", i, used, height)
+		}
+		n += len(page)
+	}
+	if n != len(long) {
+		t.Fatalf("%d lines on the pages of %d", n, len(long))
+	}
+}
+
+// The job desktop-ui-print gets draws the message as text: a PDF of it
+// reads back the subject, the headers and the text, on every page asked;
+// on a paper smaller than the one it was laid out for (Letter is shorter
+// than A4) it still draws, shrunk.
+func TestPrintJobWritesTheMessage(t *testing.T) {
+	if err := style.LoadEmbeddedFonts(); err != nil {
+		t.Skip(err)
+	}
+	m := printTestMessage(80)
+	job := messagePrintJob(m, printing.A4)
+	if job.Pages < 2 || job.Title != m.Subject {
+		t.Fatalf("job of %d pages, title %q", job.Pages, job.Title)
+	}
+	for _, setup := range []struct {
+		name string
+		page printing.Job
+	}{{"A4", job}, {"Letter", job}} {
+		paper := printing.A4
+		if setup.name == "Letter" {
+			paper = printing.Letter
+		}
+		var out bytes.Buffer
+		if err := printing.WritePDF(&out, setup.page, paper); err != nil {
+			t.Fatalf("%s: %v", setup.name, err)
+		}
+		document, err := pdf.Open(bytes.NewReader(out.Bytes()), int64(out.Len()), pdf.Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", setup.name, err)
+		}
+		first, err := document.Page(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := first.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The PDF's text comes back with a space wherever glyphs stand apart.
+		got := strings.ReplaceAll(text.String(), " ", "")
+		for _, want := range []string{"Weekly<b>&</b>", "From:News<n@example.com>", "Attachments:a.pdf", "Paragraphoftheweeklyletter"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("%s: page 1 lacks %q: %q", setup.name, want, got)
+			}
+		}
+		last, err := document.Page(job.Pages - 1)
+		if err != nil {
+			t.Fatalf("%s: no page %d: %v", setup.name, job.Pages, err)
+		}
+		if text, _ := last.Text(); !strings.Contains(strings.ReplaceAll(text.String(), " ", ""), "Paragraph") {
+			t.Fatalf("%s: the last page is empty", setup.name)
+		}
 	}
 }
 

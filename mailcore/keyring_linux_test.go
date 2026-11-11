@@ -3,23 +3,21 @@
 package mailcore
 
 import (
-	"bufio"
+	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
-	"github.com/godbus/dbus/v5"
+	dbus "goframework.io/system-dbus"
+	"goframework.io/system-dbus/dbustest"
 )
 
-// A private D-Bus with a fake Secret Service on it, so the keyring code
-// runs against the real protocol without going near the user's keyring.
-// The bus has no service directories: nothing on it can be activated, so
-// no real keyring daemon can be started on it by accident.
+// A bus in the test's own process (system-dbus's dbustest) with a fake
+// Secret Service on it, so the keyring code runs against the real protocol
+// without going near the user's keyring. The bus starts no services:
+// nothing on it can be activated, so no real keyring daemon can be started
+// on it by accident.
 
 type fakeSS struct {
 	conn    *dbus.Conn
@@ -42,64 +40,44 @@ const (
 )
 
 // withFakeKeyring starts the bus and the fake, and points this process's
-// session bus at it.
+// session bus at it. Every object is exported up front: the items live in
+// a subtree below the collection, so nothing is exported from inside a
+// method call.
 func withFakeKeyring(t *testing.T) *fakeSS {
 	t.Helper()
-	if _, err := exec.LookPath("dbus-daemon"); err != nil {
-		t.Skip("no dbus-daemon")
-	}
-	dir := t.TempDir()
-	cfg := filepath.Join(dir, "bus.conf")
-	if err := os.WriteFile(cfg, []byte(`<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:path=`+filepath.Join(dir, "bus")+`</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("dbus-daemon", "--config-file="+cfg, "--nofork", "--print-address")
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	addr, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr = strings.TrimSpace(addr)
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
+	bus := dbustest.New(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", bus.Address())
 
-	conn, err := dbus.Connect(addr)
+	ctx := context.Background()
+	conn, err := dbus.Connect(ctx, bus.Address())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	if reply, err := conn.RequestName(ssName, dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
+	if reply, err := conn.RequestName(ctx, ssName, dbus.NameDoNotQueue); err != nil || reply != dbus.RequestNamePrimaryOwner {
 		t.Fatalf("name: %v %v", reply, err)
 	}
 	f := &fakeSS{conn: conn, items: map[dbus.ObjectPath]*fakeItem{}}
 	must := func(err error) {
+		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	must(conn.Export(fakeService{f}, ssPath, ssService))
-	must(conn.Export(fakeCollection{f}, fakeColl, ssCollection))
-	must(conn.Export(fakeProps{f, fakeColl}, fakeColl, ssProps))
-	must(conn.Export(fakeSessionObj{}, fakeSession, "org.freedesktop.Secret.Session"))
-	must(conn.Export(fakePromptObj{f}, fakePrompt, ssPrompt))
+	must(conn.Export(ssPath, dbus.Interface{Name: ssService, Methods: map[string]any{
+		"OpenSession": f.openSession, "ReadAlias": f.readAlias, "Unlock": f.unlock,
+	}}))
+	must(conn.Export(fakeColl, dbus.Interface{Name: ssCollection, Methods: map[string]any{
+		"SearchItems": f.searchItems, "CreateItem": f.createItem,
+	}}))
+	must(conn.ExportSubtree(fakeColl, dbus.Interface{Name: ssItem, Methods: map[string]any{
+		"GetSecret": f.getSecret, "Delete": f.deleteItem,
+	}}))
+	must(conn.ExportSubtree(fakeColl, dbus.Interface{Name: ssProps, Methods: map[string]any{"Get": f.get}}))
+	must(conn.Export(fakeSession, dbus.Interface{Name: "org.freedesktop.Secret.Session", Methods: map[string]any{
+		"Close": func() error { return nil },
+	}}))
+	must(conn.Export(fakePrompt, dbus.Interface{Name: ssPrompt, Methods: map[string]any{"Prompt": f.prompt}}))
 	theKeyring.known, theKeyring.none = map[string]string{}, map[string]bool{}
 	t.Cleanup(func() { theKeyring.known, theKeyring.none = map[string]string{}, map[string]bool{} })
 	return f
@@ -115,52 +93,42 @@ func (f *fakeSS) values() map[string]string {
 	return out
 }
 
-type fakeService struct{ f *fakeSS }
-
-func (s fakeService) OpenSession(alg string, _ dbus.Variant) (dbus.Variant, dbus.ObjectPath, *dbus.Error) {
+func (f *fakeSS) openSession(alg string, _ dbus.Variant) (dbus.Variant, dbus.ObjectPath, error) {
 	if alg != "plain" {
-		return dbus.Variant{}, "/", dbus.MakeFailedError(errors.New("only plain"))
+		return dbus.MakeVariant(""), "/", errors.New("only plain")
 	}
 	return dbus.MakeVariant(""), fakeSession, nil
 }
 
-func (s fakeService) ReadAlias(name string) (dbus.ObjectPath, *dbus.Error) {
+func (f *fakeSS) readAlias(name string) (dbus.ObjectPath, error) {
 	if name != "default" {
 		return "/", nil
 	}
 	return fakeColl, nil
 }
 
-func (s fakeService) Unlock(objs []dbus.ObjectPath) ([]dbus.ObjectPath, dbus.ObjectPath, *dbus.Error) {
-	return nil, fakePrompt, nil
+func (f *fakeSS) unlock(objs []dbus.ObjectPath) ([]dbus.ObjectPath, dbus.ObjectPath, error) {
+	return []dbus.ObjectPath{}, fakePrompt, nil
 }
 
-type fakeSessionObj struct{}
-
-func (fakeSessionObj) Close() *dbus.Error { return nil }
-
-type fakePromptObj struct{ f *fakeSS }
-
-func (p fakePromptObj) Prompt(string) *dbus.Error {
+func (f *fakeSS) prompt(string) error {
 	go func() {
-		p.f.mu.Lock()
-		dismissed := p.f.dismiss
+		f.mu.Lock()
+		dismissed := f.dismiss
 		if !dismissed {
-			p.f.locked = false
+			f.locked = false
 		}
-		p.f.mu.Unlock()
-		_ = p.f.conn.Emit(fakePrompt, ssPrompt+".Completed", dismissed, dbus.MakeVariant(""))
+		f.mu.Unlock()
+		_ = f.conn.Emit(fakePrompt, ssPrompt+".Completed", dismissed, dbus.MakeVariant(""))
 	}()
 	return nil
 }
 
-type fakeCollection struct{ f *fakeSS }
-
-func (c fakeCollection) SearchItems(attrs map[string]string) ([]dbus.ObjectPath, *dbus.Error) {
-	c.f.mu.Lock()
-	defer c.f.mu.Unlock()
-	var out []dbus.ObjectPath
-	for p, it := range c.f.items {
+func (f *fakeSS) searchItems(attrs map[string]string) ([]dbus.ObjectPath, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []dbus.ObjectPath{}
+	for p, it := range f.items {
 		match := true
 		for k, v := range attrs {
 			match = match && it.attrs[k] == v
@@ -172,71 +140,62 @@ func (c fakeCollection) SearchItems(attrs map[string]string) ([]dbus.ObjectPath,
 	return out, nil
 }
 
-func (c fakeCollection) CreateItem(props map[string]dbus.Variant, sec ssSecret, replace bool) (dbus.ObjectPath, dbus.ObjectPath, *dbus.Error) {
-	c.f.mu.Lock()
-	defer c.f.mu.Unlock()
-	if c.f.locked {
+func (f *fakeSS) createItem(props map[string]dbus.Variant, sec ssSecret, replace bool) (dbus.ObjectPath, dbus.ObjectPath, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.locked {
 		return "/", fakePrompt, nil
 	}
-	attrs, _ := props["org.freedesktop.Secret.Item.Attributes"].Value().(map[string]string)
+	var attrs map[string]string
+	if v, ok := props["org.freedesktop.Secret.Item.Attributes"]; ok {
+		_ = v.Store(&attrs)
+	}
 	if sec.Session != fakeSession {
-		return "/", "/", dbus.MakeFailedError(fmt.Errorf("unknown session %s", sec.Session))
+		return "/", "/", fmt.Errorf("unknown session %s", sec.Session)
 	}
 	if replace {
-		for p, it := range c.f.items {
+		for p, it := range f.items {
 			if it.attrs["application"] == attrs["application"] && it.attrs["name"] == attrs["name"] {
 				it.value = append([]byte(nil), sec.Value...)
 				return p, "/", nil
 			}
 		}
 	}
-	c.f.next++
-	p := dbus.ObjectPath(fmt.Sprintf("%s/%d", fakeColl, c.f.next))
-	c.f.items[p] = &fakeItem{attrs: attrs, value: append([]byte(nil), sec.Value...)}
-	_ = c.f.conn.Export(fakeItemObj{c.f, p}, p, ssItem)
-	_ = c.f.conn.Export(fakeProps{c.f, p}, p, ssProps)
+	f.next++
+	p := dbus.ObjectPath(fmt.Sprintf("%s/%d", fakeColl, f.next))
+	f.items[p] = &fakeItem{attrs: attrs, value: append([]byte(nil), sec.Value...)}
 	return p, "/", nil
 }
 
-type fakeItemObj struct {
-	f    *fakeSS
-	path dbus.ObjectPath
-}
-
-func (i fakeItemObj) GetSecret(session dbus.ObjectPath) (ssSecret, *dbus.Error) {
-	i.f.mu.Lock()
-	defer i.f.mu.Unlock()
-	it := i.f.items[i.path]
-	if it == nil || i.f.locked {
-		return ssSecret{}, dbus.MakeFailedError(errors.New("no such item, or locked"))
+func (f *fakeSS) getSecret(call *dbus.Message, session dbus.ObjectPath) (ssSecret, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	it := f.items[call.Path]
+	if it == nil || f.locked {
+		return ssSecret{Session: "/", Parameters: []byte{}, Value: []byte{}}, errors.New("no such item, or locked")
 	}
 	return ssSecret{Session: session, Parameters: []byte{}, Value: it.value, ContentType: "text/plain"}, nil
 }
 
-func (i fakeItemObj) Delete() (dbus.ObjectPath, *dbus.Error) {
-	i.f.mu.Lock()
-	defer i.f.mu.Unlock()
-	delete(i.f.items, i.path)
+func (f *fakeSS) deleteItem(call *dbus.Message) (dbus.ObjectPath, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.items, call.Path)
 	return "/", nil
 }
 
-type fakeProps struct {
-	f    *fakeSS
-	path dbus.ObjectPath
-}
-
-func (p fakeProps) Get(iface, name string) (dbus.Variant, *dbus.Error) {
-	p.f.mu.Lock()
-	defer p.f.mu.Unlock()
+func (f *fakeSS) get(call *dbus.Message, iface, name string) (dbus.Variant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	switch {
-	case iface == ssCollection && name == "Locked":
-		return dbus.MakeVariant(p.f.locked), nil
+	case call.Path == fakeColl && iface == ssCollection && name == "Locked":
+		return dbus.MakeVariant(f.locked), nil
 	case iface == ssItem && name == "Attributes":
-		if it := p.f.items[p.path]; it != nil {
+		if it := f.items[call.Path]; it != nil {
 			return dbus.MakeVariant(it.attrs), nil
 		}
 	}
-	return dbus.Variant{}, dbus.MakeFailedError(fmt.Errorf("no property %s.%s", iface, name))
+	return dbus.MakeVariant(""), fmt.Errorf("no property %s.%s", iface, name)
 }
 
 func TestKeyringSecretService(t *testing.T) {

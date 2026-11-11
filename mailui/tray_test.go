@@ -16,7 +16,7 @@ import (
 
 func TestMailTrayFakeClickRaises(t *testing.T) {
 	mailcore.IsolateTestEnvTB(t)
-	t.Setenv("GOFRAMEWORK_DESKTOP_UI_TRAY", "fake")
+	t.Setenv(platform.EnvTray, "fake")
 	sock, stop, err := mailcore.StartDemo(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestMailTrayFakeClickRaises(t *testing.T) {
 
 func TestMailNotifyEventSendsNotification(t *testing.T) {
 	mailcore.IsolateTestEnvTB(t)
-	t.Setenv("GOFRAMEWORK_DESKTOP_UI_TRAY", "fake")
+	t.Setenv(platform.EnvTray, "fake")
 	sock, stop, err := mailcore.StartDemo(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestMailNotifyEventSendsNotification(t *testing.T) {
 
 func TestMailTrayNativeNeverPanics(t *testing.T) {
 	mailcore.IsolateTestEnvTB(t)
-	os.Unsetenv("GOFRAMEWORK_DESKTOP_UI_TRAY")
+	os.Unsetenv(platform.EnvTray)
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("Mail StatusItem panicked: %v", r)
@@ -209,7 +209,7 @@ func TestFormatNewMailNoticeUsesSender(t *testing.T) {
 // at: it takes the focus, or is opened from the tray or the notification.
 // A repaint without the focus is not looking at it.
 func TestTrayShowsNewMailUntilSeen(t *testing.T) {
-	t.Setenv("GOFRAMEWORK_DESKTOP_UI_TRAY", "fake")
+	t.Setenv(platform.EnvTray, "fake")
 	item, err := platform.NewStatusItem(platform.StatusItemOptions{Icon: trayIcon(false)})
 	tray, _ := item.(*platform.FakeStatusItem)
 	if err != nil || tray == nil {

@@ -5,7 +5,6 @@ go 1.27
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/go-sql-driver/mysql v1.10.1
-	github.com/godbus/dbus/v5 v5.1.0
 	golang.org/x/crypto v0.57.0
 	golang.org/x/image v0.23.0
 	golang.org/x/net v0.59.0

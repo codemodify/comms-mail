@@ -3,6 +3,7 @@ package mailcore
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -12,9 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	email "goframework.io/codecs-text-email"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/ianaindex"
 )
@@ -23,6 +24,8 @@ var wordDec = &mime.WordDecoder{
 	CharsetReader: charsetReader,
 }
 
+// charsetReader decodes a part's charset through golang.org/x/text until
+// codecs-text-email reads messages, with codecs-text-charsets. // R73
 func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	charset = strings.TrimSpace(charset)
 	if charset == "" || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "us-ascii") {
@@ -62,6 +65,8 @@ func rawAsText(raw []byte) string {
 }
 
 // ParseRFC822 fills a Message from a raw message. Attachments stay as Parts.
+// It reads with the standard library (net/mail, mime/multipart): goframework's
+// codecs-text-email writes messages but reads none yet. // R73
 func ParseRFC822(raw []byte, folder FolderID, accountID string) (Message, error) {
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
@@ -529,12 +534,12 @@ func stripEventAttrs(tag string) string {
 }
 
 // BuildRFC822 writes a text or multipart message for SMTP / IMAP APPEND.
-// BuildRFC822 writes a text or multipart message for SMTP / IMAP APPEND.
-// It never fails: values that cannot be represented are sanitised. Prefer
-// BuildRFC822Strict on the send path so a bad address is reported instead
-// of silently rewritten.
+// It never fails: values that cannot be represented are sanitised, and a
+// message codecs-text-email will not write (addresses as typed, no From)
+// is written by comms-mail's own writer. Prefer BuildRFC822Strict on the
+// send path so a bad address is reported instead of silently rewritten.
 func BuildRFC822(msg Message, ident Identity, files []AttachedFile) []byte {
-	raw, err := BuildRFC822Strict(msg, ident, files)
+	raw, err := BuildRFC822Draft(msg, ident, files)
 	if err != nil {
 		msg.To = sanitizeHeaderValue(msg.To)
 		msg.Cc = sanitizeHeaderValue(msg.Cc)
@@ -544,7 +549,7 @@ func BuildRFC822(msg Message, ident Identity, files []AttachedFile) []byte {
 		msg.RFCMessageID = sanitizeHeaderValue(msg.RFCMessageID)
 		msg.InReplyTo = sanitizeHeaderValue(msg.InReplyTo)
 		msg.References = sanitizeHeaderValue(msg.References)
-		raw, err = BuildRFC822Strict(msg, ident, files)
+		raw, err = BuildRFC822Draft(msg, ident, files)
 		if err != nil {
 			return nil
 		}
@@ -552,15 +557,30 @@ func BuildRFC822(msg Message, ident Identity, files []AttachedFile) []byte {
 	return raw
 }
 
-// BuildRFC822Strict serialises msg for the wire.
+// BuildRFC822Draft is BuildRFC822Strict for a message that is kept, not
+// sent: a draft's addresses may be half typed ("bob"), and its From
+// empty. What codecs-text-email refuses as an address is then written by
+// comms-mail's own writer (app-only: a mail client's drafts), which still
+// refuses CR/LF in any header.
+func BuildRFC822Draft(msg Message, ident Identity, files []AttachedFile) ([]byte, error) {
+	raw, err := BuildRFC822Strict(msg, ident, files)
+	if errors.Is(err, email.ErrAddress) {
+		return legacyRFC822(msg, ident, files)
+	}
+	return raw, err
+}
+
+// BuildRFC822Strict serialises msg for the wire, through goframework's
+// codecs-text-email: RFC 2047 headers, RFC 2231 file names, 7-bit bodies
+// (quoted-printable or base64 as the text asks), CRLF lines.
 //
 // Two things it deliberately does NOT do:
 //
 //   - It never emits a Bcc header. Bcc recipients are passed to SMTP as
 //     RCPT TO only; writing the header disclosed the blind list to every
 //     recipient (and to the Sent copy on the server).
-//   - It never copies a raw header value through. Every value is validated
-//     for CR/LF (ErrHeaderInjection) and RFC 2047-encoded, so a To: field
+//   - It never copies a raw header value through. Every value is checked
+//     for CR/LF (ErrHeaderInjection) and encoded, so a To: field
 //     containing "\r\nX-Evil: 1" cannot inject a header or a body.
 func BuildRFC822Strict(msg Message, ident Identity, files []AttachedFile) ([]byte, error) {
 	from := strings.TrimSpace(msg.From)
@@ -570,62 +590,6 @@ func BuildRFC822Strict(msg Message, ident Identity, files []AttachedFile) ([]byt
 	body := msg.Body
 	if ident.Signature != "" && !msg.SignatureInBody && !strings.Contains(body, ident.Signature) {
 		body = strings.TrimRight(body, "\n") + "\n\n-- \n" + ident.Signature + "\n"
-	}
-
-	type field struct {
-		name  string
-		value string
-	}
-	var fields []field
-	add := func(name, v string, enc func(string, string) (string, error)) error {
-		out, err := enc(name, v)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(out) == "" {
-			return nil
-		}
-		fields = append(fields, field{name, out})
-		return nil
-	}
-	if err := add("From", from, encodeAddressList); err != nil {
-		return nil, err
-	}
-	if err := add("To", msg.To, encodeAddressList); err != nil {
-		return nil, err
-	}
-	if err := add("Cc", msg.Cc, encodeAddressList); err != nil {
-		return nil, err
-	}
-	// Bcc is intentionally absent — see the doc comment.
-	if err := add("Subject", msg.Subject, encodeUnstructured); err != nil {
-		return nil, err
-	}
-	date := msg.Date
-	if date.IsZero() {
-		date = time.Now()
-	}
-	fields = append(fields, field{"Date", date.Format(time.RFC1123Z)})
-	mid := strings.TrimSpace(msg.RFCMessageID)
-	if mid == "" {
-		mid = newMessageID(firstNonEmpty(ident.Address, from))
-	}
-	if err := add("Message-ID", mid, encodeMsgIDList); err != nil {
-		return nil, err
-	}
-	if err := add("In-Reply-To", msg.InReplyTo, encodeMsgIDList); err != nil {
-		return nil, err
-	}
-	if err := add("References", msg.References, encodeMsgIDList); err != nil {
-		return nil, err
-	}
-	fields = append(fields, field{"MIME-Version", "1.0"})
-
-	var b bytes.Buffer
-	writeFields := func(extra ...field) {
-		for _, f := range append(fields, extra...) {
-			fmt.Fprintf(&b, "%s: %s\r\n", f.name, f.value)
-		}
 	}
 	// An iTIP object rides as an alternative to the text; the rest are
 	// attachments.
@@ -638,81 +602,120 @@ func BuildRFC822Strict(msg Message, ident Identity, files []AttachedFile) ([]byt
 		}
 		attach = append(attach, f)
 	}
-	if cal != nil && !validICSMethod(cal.Method) {
-		return nil, fmt.Errorf("mail: bad calendar method %q", cal.Method)
-	}
-	if len(attach) == 0 && cal == nil {
-		writeFields(
-			field{"Content-Type", `text/plain; charset="utf-8"`},
-			field{"Content-Transfer-Encoding", "8bit"},
-		)
-		b.WriteString("\r\n")
-		b.WriteString(toCRLF(body))
-		if !strings.HasSuffix(body, "\n") {
-			b.WriteString("\r\n")
+	if cal != nil {
+		if !validICSMethod(cal.Method) {
+			return nil, fmt.Errorf("mail: bad calendar method %q", cal.Method)
 		}
-		return b.Bytes(), nil
+		// codecs-text-email has no alternative but Text and HTML. // R72
+		return legacyRFC822(msg, ident, files)
 	}
-	// writeText is the body part: the text alone, or the text and the
-	// calendar object as alternatives.
-	writeText := func(alt string) {
-		if cal == nil {
-			fmt.Fprintf(&b, "Content-Type: text/plain; charset=\"utf-8\"\r\n")
-			fmt.Fprintf(&b, "Content-Transfer-Encoding: 8bit\r\n\r\n")
-			b.WriteString(toCRLF(body))
-			b.WriteString("\r\n")
-			return
-		}
-		fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", alt)
-		fmt.Fprintf(&b, "--%s\r\n", alt)
-		fmt.Fprintf(&b, "Content-Type: text/plain; charset=\"utf-8\"\r\n")
-		fmt.Fprintf(&b, "Content-Transfer-Encoding: 8bit\r\n\r\n")
-		b.WriteString(toCRLF(body))
-		b.WriteString("\r\n")
-		fmt.Fprintf(&b, "--%s\r\n", alt)
-		fmt.Fprintf(&b, "Content-Type: %s\r\n", calendarContentType(strings.ToUpper(cal.Method)))
-		fmt.Fprintf(&b, "Content-Transfer-Encoding: base64\r\n\r\n")
-		writeBase64(&b, cal.Data)
-		fmt.Fprintf(&b, "--%s--\r\n", alt)
+
+	m := &email.Message{Text: body, Date: msg.Date}
+	var err error
+	if m.From, err = oneAddress("From", from); err != nil {
+		return nil, err
 	}
-	boundary := fmt.Sprintf("uitk-%d-%s", date.UnixNano(), randID(6))
-	alt := boundary + "-alt"
-	if len(attach) == 0 {
-		// Just the text and the calendar object: the message itself is the
-		// multipart/alternative.
-		writeFields()
-		writeText(alt)
-		return b.Bytes(), nil
+	if m.To, err = addressList("To", msg.To); err != nil {
+		return nil, err
 	}
-	writeFields(field{"Content-Type", `multipart/mixed; boundary="` + boundary + `"`})
-	b.WriteString("\r\n")
-	fmt.Fprintf(&b, "--%s\r\n", boundary)
-	writeText(alt)
+	if m.Cc, err = addressList("Cc", msg.Cc); err != nil {
+		return nil, err
+	}
+	if m.Bcc, err = addressList("Bcc", msg.Bcc); err != nil { // checked, never written
+		return nil, err
+	}
+	if hasCTL(msg.Subject) {
+		return nil, ErrHeaderInjection{Field: "Subject", Value: msg.Subject}
+	}
+	m.Subject = strings.TrimSpace(msg.Subject)
+	mid := strings.TrimSpace(msg.RFCMessageID)
+	if mid == "" {
+		mid = newMessageID(firstNonEmpty(ident.Address, from))
+	}
+	ids, err := messageIDs("Message-ID", mid)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		m.ID = ids[0]
+	}
+	if ids, err = messageIDs("In-Reply-To", msg.InReplyTo); err != nil {
+		return nil, err
+	} else if len(ids) > 0 {
+		m.InReplyTo = ids[0]
+	}
+	if m.References, err = messageIDs("References", msg.References); err != nil {
+		return nil, err
+	}
 	for _, f := range attach {
 		ct := f.MIME
-		if ct == "" {
+		if _, _, perr := mime.ParseMediaType(ct); ct == "" || hasCTL(ct) || perr != nil {
 			ct = "application/octet-stream"
 		}
-		if hasCTL(ct) {
-			ct = "application/octet-stream"
-		}
-		base := AttachFileName(f.Name)
-		name, err := paramValue("filename", base)
+		name, err := paramValue("filename", AttachFileName(f.Name))
 		if err != nil {
 			return nil, err
 		}
-		encName, err := encodeUnstructured("filename", name)
-		if err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&b, "--%s\r\n", boundary)
-		fmt.Fprintf(&b, "Content-Type: %s; name=\"%s\"\r\n", ct, encName)
-		fmt.Fprintf(&b, "Content-Disposition: attachment; filename=\"%s\"\r\n", encName)
-		fmt.Fprintf(&b, "Content-Transfer-Encoding: base64\r\n\r\n")
-		writeBase64(&b, f.Data)
+		m.Attachments = append(m.Attachments, email.Part{Name: name, Type: ct, Data: f.Data})
 	}
-	fmt.Fprintf(&b, "--%s--\r\n", boundary)
+	var b bytes.Buffer
+	if _, err := m.WriteTo(&b); err != nil {
+		return nil, err
+	}
 	return b.Bytes(), nil
+}
+
+// oneAddress is a header's single address ("Ada <ada@example.com>").
+func oneAddress(field, v string) (email.Address, error) {
+	list, err := addressList(field, v)
+	if err != nil {
+		return email.Address{}, err
+	}
+	if len(list) != 1 {
+		return email.Address{}, fmt.Errorf("%w: %s needs one address, not %q", email.ErrAddress, field, v)
+	}
+	return list[0], nil
+}
+
+// addressList parses a header's address list; a value with CR or LF is
+// ErrHeaderInjection, one that does not parse is email.ErrAddress.
+func addressList(field, v string) ([]email.Address, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil, nil
+	}
+	if hasCTL(v) {
+		return nil, ErrHeaderInjection{Field: field, Value: v}
+	}
+	list, err := email.ParseAddressList(v)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %q: %v", email.ErrAddress, field, v, err)
+	}
+	out := make([]email.Address, 0, len(list))
+	for _, a := range list {
+		if a.Address != "" {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+
+// messageIDs are the IDs of Message-ID, In-Reply-To or References,
+// without their brackets. Only angle-addr tokens survive; anything else is
+// dropped rather than guessed.
+func messageIDs(field, v string) ([]string, error) {
+	if hasCTL(v) {
+		return nil, ErrHeaderInjection{Field: field, Value: v}
+	}
+	var out []string
+	for _, f := range strings.Fields(v) {
+		id := strings.Trim(f, "<>")
+		if id == "" || strings.ContainsAny(id, "<> \t\"") {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // writeBase64 writes data base64-encoded in 76-column lines.

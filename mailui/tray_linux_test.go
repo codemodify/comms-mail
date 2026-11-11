@@ -8,12 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/godbus/dbus/v5"
-
 	"github.com/codemodify/comms-mail/mailcore"
 	"goframework.io/desktop-ui"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
+	dbus "goframework.io/system-dbus"
 )
 
 const (
@@ -26,10 +25,14 @@ const (
 // TestMailUIStartsWithStatusNotifierWatcher opens Mail on a session bus
 // that has org.kde.StatusNotifierWatcher (real Plasma, or a fake that
 // immediately calls GetLayout — the v0.16.0 panic). The UI process must
-// keep its window.
+// keep its window. It needs a display and a session bus: run it in a VM.
 func TestMailUIStartsWithStatusNotifierWatcher(t *testing.T) {
-	os.Unsetenv("GOFRAMEWORK_DESKTOP_UI_TRAY")
-	conn, err := dbus.ConnectSessionBus()
+	os.Unsetenv(platform.EnvTray)
+	address, err := dbus.SessionBusAddress()
+	if err != nil {
+		t.Skipf("no session bus: %v", err)
+	}
+	conn, err := dbus.Connect(context.Background(), address)
 	if err != nil {
 		t.Skipf("no session bus: %v", err)
 	}
@@ -47,8 +50,8 @@ func TestMailUIStartsWithStatusNotifierWatcher(t *testing.T) {
 
 	mailcore.IsolateTestEnvTB(t)
 	// Keep the session bus after isolate rewrites XDG_RUNTIME_DIR.
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "autolaunch:")
-	t.Setenv("GOFRAMEWORK_DESKTOP_UI_TRAY", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	t.Setenv(platform.EnvTray, "")
 
 	sock, stopDemo, err := mailcore.StartDemo(context.Background())
 	if err != nil {
@@ -102,57 +105,49 @@ func TestMailUIStartsWithStatusNotifierWatcher(t *testing.T) {
 }
 
 func nameHasOwner(conn *dbus.Conn, name string) bool {
-	var owner bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, name).Store(&owner); err != nil {
-		return false
-	}
-	return owner
+	owner, err := conn.NameHasOwner(context.Background(), name)
+	return err == nil && owner
 }
 
 type fakeSNIWatcher struct {
 	conn *dbus.Conn
 }
 
-func (w *fakeSNIWatcher) RegisterStatusNotifierItem(service string) *dbus.Error {
+func (w *fakeSNIWatcher) RegisterStatusNotifierItem(call *dbus.Message, service string) error {
 	go func() {
 		dest, path := service, dbus.ObjectPath(dbusMenuPath)
 		if len(service) > 0 && service[0] == '/' {
 			path = dbus.ObjectPath(service)
-			if names := w.conn.Names(); len(names) > 0 {
-				dest = names[0]
-			}
+			dest = call.Sender
 		}
-		var rev uint32
-		var layout struct {
-			ID         int32
-			Properties map[string]dbus.Variant
-			Children   []dbus.Variant
-		}
-		_ = w.conn.Object(dest, path).Call(
-			dbusMenuIface+".GetLayout", 0, int32(0), int32(-1), []string{},
-		).Store(&rev, &layout)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = w.conn.Object(dest, path).Call(ctx,
+			dbusMenuIface+".GetLayout", int32(0), int32(-1), []string{},
+		).Values()
 	}()
 	return nil
 }
 
 func startFakeSNIWatcher(conn *dbus.Conn) (func(), error) {
-	reply, err := conn.RequestName(sniWatcher, dbus.NameFlagDoNotQueue)
+	ctx := context.Background()
+	reply, err := conn.RequestName(ctx, sniWatcher, dbus.NameDoNotQueue)
 	if err != nil {
 		return func() {}, err
 	}
-	if reply != dbus.RequestNameReplyPrimaryOwner {
+	if reply != dbus.RequestNamePrimaryOwner {
 		return func() {}, errString("StatusNotifierWatcher already owned")
 	}
 	w := &fakeSNIWatcher{conn: conn}
-	if err := conn.ExportMethodTable(map[string]interface{}{
+	if err := conn.Export(sniWatcherPath, dbus.Interface{Name: sniWatcher, Methods: map[string]any{
 		"RegisterStatusNotifierItem": w.RegisterStatusNotifierItem,
-	}, sniWatcherPath, sniWatcher); err != nil {
-		_, _ = conn.ReleaseName(sniWatcher)
+	}}); err != nil {
+		_, _ = conn.ReleaseName(ctx, sniWatcher)
 		return func() {}, err
 	}
 	return func() {
-		_ = conn.Export(nil, sniWatcherPath, sniWatcher)
-		_, _ = conn.ReleaseName(sniWatcher)
+		conn.Unexport(sniWatcherPath, sniWatcher)
+		_, _ = conn.ReleaseName(ctx, sniWatcher)
 	}, nil
 }
 

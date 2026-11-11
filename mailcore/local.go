@@ -1403,7 +1403,7 @@ func (s *LocalStore) appendWith(folder FolderID, msg Message, raw []byte) (Messa
 		msg.RFCMessageID = newMessageID(ident.Address)
 	}
 	if raw == nil {
-		built, buildErr := BuildRFC822Strict(msg, ident, nil)
+		built, buildErr := BuildRFC822Draft(msg, ident, nil)
 		if buildErr != nil {
 			s.mu.Unlock()
 			return "", buildErr
@@ -1604,7 +1604,7 @@ func (s *LocalStore) update(id MessageID, msg Message) (MessageID, error) {
 	msg.UID = keep.UID
 	applyAutomaticTags(&msg)
 	ident := s.defaultIdentLocked(msg.AccountID)
-	raw, buildErr := BuildRFC822Strict(msg, ident, nil)
+	raw, buildErr := BuildRFC822Draft(msg, ident, nil)
 	if buildErr != nil {
 		s.mu.Unlock()
 		return "", buildErr
@@ -3541,6 +3541,21 @@ func (s *LocalStore) sendViaSMTP(accountID, identityID string, msg Message, file
 		// Signed and encrypted, as asked, by secretvault (sendprotect.go);
 		// a locked secretvault is ErrLocked, and the message waits.
 		err = SendSMTP(cfg.SMTP, ExtractAddr(msg.From), rcpts, raw)
+	}
+	var partly *PartlySentError
+	if errors.As(err, &partly) {
+		// It went to some recipients: it belongs in Sent, and the user is
+		// told who did not get it. It is never queued again.
+		Logf("send from %s: %v", accountID, err)
+		var id MessageID
+		if sent, ok := specialFolder(s, accountID, FolderSent); ok {
+			if msg.Protect.any() {
+				id, _ = s.appendWith(sent.ID, msg, raw)
+			} else {
+				id, _ = s.Append(sent.ID, msg)
+			}
+		}
+		return id, err
 	}
 	if err != nil {
 		if !transientSendError(err) || retry {

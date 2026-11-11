@@ -3,11 +3,13 @@ package mailcore
 import (
 	"context"
 	"errors"
-	"net/textproto"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	smtp "goframework.io/networking-smtp"
 )
 
 func demoInviteClient(t *testing.T) *Client {
@@ -119,11 +121,14 @@ func TestTransientSendErrors(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{&textproto.Error{Code: 451, Msg: "try later"}, true},
-		{&textproto.Error{Code: 421, Msg: "closing"}, true},
-		{&textproto.Error{Code: 550, Msg: "no such user"}, false},
-		{&textproto.Error{Code: 535, Msg: "bad login"}, false},
+		{&smtp.Error{Command: "MAIL", Code: 451, Message: "try later"}, true},
+		{&smtp.Error{Command: "RCPT", Code: 421, Message: "closing"}, true},
+		{&smtp.Error{Command: "RCPT", Code: 550, Message: "no such user"}, false},
+		{&smtp.Error{Command: "AUTH", Code: 535, Message: "bad login"}, false},
 		{errors.New("smtp: refusing to send credentials over an unencrypted connection"), false},
+		{&smtp.RecipientsError{Refused: []*smtp.Error{{Command: "RCPT", Code: 452}}}, true},
+		{&PartlySentError{Accepted: []string{"a@example.com"}, Err: &smtp.RecipientsError{Refused: []*smtp.Error{{Command: "RCPT", Code: 452}}}}, false},
+		{io.EOF, true},
 	} {
 		if got := transientSendError(c.err); got != c.want {
 			t.Fatalf("%v: transient=%v", c.err, got)

@@ -765,7 +765,7 @@ func TestBuildRFC822EncodesUnicodeHeaders(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(s, "=?utf-8?q?") && !strings.Contains(s, "=?utf-8?Q?") {
+	if !strings.Contains(strings.ToLower(s), "subject: =?utf-8?") { // Q or B, whichever is shorter
 		t.Fatalf("subject was not RFC 2047 encoded:\n%s", s)
 	}
 }

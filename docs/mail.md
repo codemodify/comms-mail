@@ -320,14 +320,15 @@ A link is followed on a click, after a confirmation showing the real target
 so link text cannot disguise where it goes; a `mailto:` opens a
 pre-addressed Write window instead.
 
-**Print…** (Ctrl+P, or the message's context menu) opens the message in
-your browser as a page — headers, then the HTML with its inline images, or
-the text — to print or save as PDF from there. The page cannot load
-anything: a Content-Security-Policy blocks every request and script, and
-remote image sources are taken out, so printing is not a read receipt.
-The page is a temporary file, removed after an hour (the next time you
-print, and when the window starts); attachments dragged out to another
-window go after a day the same way.
+**Print…** (Ctrl+P, or the message's context menu) prints the message
+through the system's print dialog (goframework's desktop-ui-print: the
+print portal on Linux, else CUPS; the Print dialog on Windows): its
+subject, headers, then its text (an HTML message as text; inline images
+are not printed), drawn as pages and kept as text in the PDF the printer
+gets. Nothing is loaded, so printing is not a read receipt. The pages are
+laid out for A4; on a smaller paper or turned, the column is shrunk to fit
+(goframework R74). Attachments dragged out to another window are removed
+after a day.
 **Save As…** writes the message exactly as stored, as a `.eml`
 (`messages.getRaw`).
 

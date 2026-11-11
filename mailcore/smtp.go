@@ -1,135 +1,117 @@
 package mailcore
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/smtp"
-	"net/textproto"
 	"strings"
 	"time"
+
+	smtp "goframework.io/networking-smtp"
 )
 
-// SendSMTP submits RFC822 on the account's SMTP server.
+// smtpDialTimeout bounds the TCP connect; each wait for the server after
+// it is bounded as RFC 5321 4.5.3.2 says (networking-smtp's defaults).
+var smtpDialTimeout = 20 * time.Second
+
+// SendSMTP submits RFC822 on the account's SMTP server, through
+// goframework's networking-smtp: TLS by the account's mode (implicit TLS,
+// or STARTTLS required: a stripped offer is refused, never sent in the
+// clear), credentials never in cleartext but to this machine, PLAIN else
+// LOGIN, XOAUTH2 with a token got at sign-in, every line sent with CRLF.
+//
+// A server may take the message for some recipients and refuse others:
+// then it went to those, and the error is a *PartlySentError naming the
+// refused, which is never retried (that would send it twice).
 func SendSMTP(cfg ServerConfig, from string, to []string, raw []byte) error {
 	if strings.TrimSpace(cfg.Host) == "" {
 		return fmt.Errorf("smtp: empty host")
 	}
 	host := cfg.HostPort(smtpPorts)
-	mode := cfg.Mode(smtpPorts)
 	user := cfg.Username(from)
 	pass := cfg.Password()
-	authName := strings.ToLower(strings.TrimSpace(cfg.Auth))
-	name := serverName(host)
 
-	conn, err := dialMode(host, mode, 20*time.Second)
-	if err != nil {
-		return fmt.Errorf("smtp: connect %s: %w", host, err)
+	settings := smtp.Settings{
+		TLS: tlsClientConfig(host),
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := net.Dialer{Timeout: smtpDialTimeout}
+			return d.DialContext(ctx, network, address)
+		},
 	}
-	client, err := smtp.NewClient(conn, name)
-	if err != nil {
-		_ = conn.Close()
-		return err
+	switch cfg.Mode(smtpPorts) {
+	case TLSImplicit:
+		settings.Security = smtp.ImplicitTLS
+	case TLSStartTLS:
+		settings.Security = smtp.StartTLS
+	default:
+		settings.Security = smtp.NoTLS
 	}
-	defer client.Close()
-
-	if mode == TLSStartTLS {
-		if ok, _ := client.Extension("STARTTLS"); !ok {
-			// Fail closed: a stripped 250-STARTTLS used to fall through to
-			// a cleartext AUTH, which handed the password to the attacker.
-			return errNoSTARTTLS("smtp", host)
-		}
-		if err := client.StartTLS(tlsClientConfig(host)); err != nil {
-			return fmt.Errorf("smtp: STARTTLS: %w", err)
-		}
-	}
-	encrypted := mode.Encrypted()
-
-	if authName == "xoauth2" {
-		if !encrypted && !isLoopbackHost(host) {
-			return fmt.Errorf("smtp: refusing to send a bearer token to %s in the clear", host)
-		}
-		token, err := resolveAccessToken(cfg, user)
-		if err != nil {
-			return err
-		}
-		if err := client.Auth(smtpXOAuth2{user: user, token: token}); err != nil {
-			return fmt.Errorf("smtp: AUTH XOAUTH2: %w", err)
-		}
+	if strings.EqualFold(strings.TrimSpace(cfg.Auth), "xoauth2") {
+		settings.Auth = smtp.XOAuth2(user, func(context.Context) (string, error) {
+			return resolveAccessToken(cfg, user)
+		})
 	} else if user != "" && pass != "" {
-		if !encrypted && !isLoopbackHost(host) {
-			return fmt.Errorf("smtp: refusing to send credentials to %s over an unencrypted connection "+
-				`(use "tlsMode":"ssl" or "starttls")`, host)
-		}
-		if err := client.Auth(smtp.PlainAuth("", user, pass, name)); err != nil {
-			// AUTH LOGIN is only tried on a connection we know is encrypted
-			// (or loopback); it has no TLS check of its own.
-			if err2 := client.Auth(smtpLogin{user, pass}); err2 != nil {
-				return fmt.Errorf("smtp: AUTH: %v / %v", err, err2)
-			}
-		}
+		settings.Auth = smtp.Password(user, pass) // PLAIN, else LOGIN
 	}
-	if err := client.Mail(ExtractAddr(from)); err != nil {
-		return fmt.Errorf("smtp: MAIL FROM: %w", err)
-	}
-	sent := 0
+
+	envelope := smtp.Envelope{From: ExtractAddr(from), Size: int64(len(raw))}
 	for _, rcpt := range to {
-		rcpt = ExtractAddr(rcpt)
-		if rcpt == "" {
-			continue
+		if rcpt = ExtractAddr(rcpt); rcpt != "" {
+			envelope.To = append(envelope.To, rcpt)
 		}
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp: RCPT %s: %w", rcpt, err)
-		}
-		sent++
 	}
-	if sent == 0 {
+	if len(envelope.To) == 0 {
 		return fmt.Errorf("smtp: no usable recipient in To/Cc/Bcc")
 	}
-	w, err := client.Data()
+	envelope.UTF8 = !isASCII(envelope.From)
+	for _, rcpt := range envelope.To {
+		envelope.UTF8 = envelope.UTF8 || !isASCII(rcpt)
+	}
+
+	ctx := context.Background()
+	client, err := smtp.Dial(ctx, host, settings)
 	if err != nil {
-		return err
+		return smtpError(host, err)
 	}
-	if _, err := w.Write(raw); err != nil {
-		return err
+	defer client.Close()
+	delivery, err := client.SendRaw(ctx, envelope, bytes.NewReader(raw))
+	var refused *smtp.RecipientsError
+	if errors.As(err, &refused) && len(delivery.Accepted) > 0 {
+		return &PartlySentError{Accepted: delivery.Accepted, Err: refused}
 	}
-	if err := w.Close(); err != nil {
-		return err
+	if err != nil {
+		return smtpError(host, err)
 	}
-	return client.Quit()
+	return nil
 }
 
-type smtpXOAuth2 struct{ user, token string }
-
-func (a smtpXOAuth2) Start(server *smtp.ServerInfo) (string, []byte, error) {
-	raw := "user=" + a.user + "\x01auth=Bearer " + a.token + "\x01\x01"
-	return "XOAUTH2", []byte(raw), nil
-}
-
-func (a smtpXOAuth2) Next(fromServer []byte, more bool) ([]byte, error) {
-	if more {
-		return []byte{}, fmt.Errorf("smtp: XOAUTH2 rejected: %s", string(fromServer))
+// smtpError keeps comms-mail's own words for the refusals that need the
+// account changed, so the user knows what to change.
+func smtpError(host string, err error) error {
+	switch {
+	case errors.Is(err, smtp.ErrNoStartTLS):
+		return fmt.Errorf("%w (%w)", errNoSTARTTLS("smtp", host), err)
+	case errors.Is(err, smtp.ErrCleartext):
+		return fmt.Errorf("smtp: refusing to send credentials to %s over an unencrypted connection "+
+			`(use "tlsMode":"ssl" or "starttls"): %w`, host, err)
 	}
-	return nil, nil
+	return err
 }
 
-type smtpLogin struct{ user, pass string }
-
-func (a smtpLogin) Start(server *smtp.ServerInfo) (string, []byte, error) {
-	return "LOGIN", []byte(a.user), nil
+// PartlySentError is a message the server took for some recipients and
+// refused for others: it went to Accepted. It is not retried.
+type PartlySentError struct {
+	Accepted []string
+	Err      *smtp.RecipientsError
 }
 
-func (a smtpLogin) Next(fromServer []byte, more bool) ([]byte, error) {
-	if !more {
-		return nil, nil
-	}
-	s := strings.ToLower(string(fromServer))
-	if strings.Contains(s, "user") {
-		return []byte(a.user), nil
-	}
-	return []byte(a.pass), nil
+func (e *PartlySentError) Error() string {
+	return "sent to " + strings.Join(e.Accepted, ", ") + ", but not to every recipient: " + e.Err.Error()
 }
+
+func (e *PartlySentError) Unwrap() error { return e.Err }
 
 // ExtractAddr is the bare address inside a header value, so
 // "Ada <ada@example.com>" gives "ada@example.com".
@@ -167,16 +149,16 @@ func (e *QueuedError) Error() string {
 }
 
 // transientSendError reports whether an SMTP failure may pass by itself:
-// the network, or a 4xx reply. A 5xx (a rejected address, a refused login)
-// or a configuration problem will not, and retrying it only repeats it.
+// the network, or a 4xx reply (networking-smtp's Temporary). A 5xx (a
+// rejected address, a refused login), a message partly sent, or a
+// configuration problem will not, and retrying it only repeats it.
 func transientSendError(err error) bool {
 	if errors.Is(err, ErrLocked) {
 		return true // it goes once comms-mail is unlocked
 	}
-	var te *textproto.Error
-	if errors.As(err, &te) {
-		return te.Code >= 400 && te.Code < 500
+	var partly *PartlySentError
+	if errors.As(err, &partly) {
+		return false
 	}
-	var ne net.Error
-	return errors.As(err, &ne) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	return smtp.Temporary(err)
 }
