@@ -286,3 +286,6 @@ framework session's job, not ours.
    Write, the Undo move, toasts for status lines, icons still missing.
 7. At the end of the session: update this file and comms-mail's row in
    `../suite-handover.md` (it already says "handover: yes").
+
+## goframework round, 2026-11-11 (R65, R66, R68)
+- 2824905: mailui imports desktop-ui/fonts/jetbrainsmono for the raw source, since JetBrains Mono is opt-in by import (R66). The card list's title, subject, date and snippet are lifted to 4.5:1 on the field and on a selected card (R68).
