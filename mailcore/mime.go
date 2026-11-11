@@ -602,15 +602,15 @@ func BuildRFC822Strict(msg Message, ident Identity, files []AttachedFile) ([]byt
 		}
 		attach = append(attach, f)
 	}
+	m := &email.Message{Text: body, Date: msg.Date}
 	if cal != nil {
 		if !validICSMethod(cal.Method) {
 			return nil, fmt.Errorf("mail: bad calendar method %q", cal.Method)
 		}
-		// codecs-text-email has no alternative but Text and HTML. // R72
-		return legacyRFC822(msg, ident, files)
+		// RFC 6047: text/calendar beside the text, which Outlook and
+		// Gmail act on (as an attachment they do not)
+		m.Alternatives = []email.Part{{Type: calendarContentType(strings.ToUpper(cal.Method)), Data: cal.Data}}
 	}
-
-	m := &email.Message{Text: body, Date: msg.Date}
 	var err error
 	if m.From, err = oneAddress("From", from); err != nil {
 		return nil, err

@@ -187,7 +187,7 @@ func TestSendSMTPXOAuth2(t *testing.T) {
 }
 
 // What comms-mail writes is 7-bit, so a server without 8BITMIME takes it:
-// the text, and an invitation's answer (its own writer, R72).
+// the text, and an invitation's answer (codecs-text-email's Alternatives).
 func TestBuiltMessagesAreSevenBit(t *testing.T) {
 	f := startScriptSMTP(t, nil)
 	msg := Message{From: "Zoë <ada@example.com>", To: "bob@example.org", Subject: "Grüße", Body: "Grüße aus Köln — bis bald\n"}

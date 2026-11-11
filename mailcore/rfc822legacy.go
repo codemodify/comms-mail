@@ -41,9 +41,10 @@ func sevenBitText(body string) (string, string) {
 }
 
 // legacyRFC822 is comms-mail's own writer, kept for what
-// codecs-text-email does not write (see BuildRFC822Strict):
-//   - an iTIP object as an alternative to the text (RFC 6047). // R72
-//   - a draft whose addresses are as typed, not yet valid ones (app-only).
+// codecs-text-email does not write (see BuildRFC822Draft): a draft whose
+// addresses are as typed, not yet valid ones (app-only), an iTIP object
+// in it as an alternative to the text (RFC 6047), as BuildRFC822Strict
+// writes it.
 //
 // Its text is quoted-printable when it is not ASCII, so the message is
 // 7-bit and any SMTP server takes it.

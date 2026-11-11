@@ -302,13 +302,12 @@ framework session's job, not ours.
   is told who did not get it. Before, one refused RCPT sent nothing.
   Writing is codecs-text-email's (mime.go, `BuildRFC822Strict`): 7-bit
   bodies (quoted-printable or base64), RFC 2047 Q or B headers, RFC 2231
-  file names. Kept of our own: a message with a calendar object
-  (rfc822legacy.go, `legacyRFC822`, ledger R72), and drafts whose
+  file names. Kept of our own: drafts whose
   addresses are as typed (`BuildRFC822Draft`, app-only); that writer is
   7-bit now too. Reading stays on the standard library (ledger R73). The
   keyring is system-dbus (keyring_linux.go), its test on dbustest. Print
   is desktop-ui-print (mailui/print.go): subject, headers, text, laid out
-  for A4 and shrunk on a smaller paper (ledger R74); inline images are
+  for the paper the dialog chose (R74, below); inline images are
   not printed (the browser page printed them). **Printing itself was not
   run:** it needs a display and a print service (a VM: tools/print-e2e.sh
   in goframework). Unit-tested: the layout, the pagination, and the job's
@@ -320,7 +319,23 @@ framework session's job, not ours.
   sample text and has no constant.
 - **R34:** workarounds tagged: `// R72` (mime.go, rfc822legacy.go), `// R73`
   (mime.go's reading), `// R74` (print.go), `// R28` (desktop.go,
-  themes-all). The uitoolkit-gaps.md references are history, not
+  themes-all). R72 and R74 adopted since (below): their tags are gone.
+- **R74 adopted (2026-11-11):** mailui/print.go's job paginates for the
+  page setup the dialog chose (desktop-ui-print's `Job.Paginate`): the
+  message is laid out again for that paper, turned, with its margins, the
+  dialog told the A4 count as an estimate; the shrinking of an A4 column
+  is gone. Checked: print_test.go (A4, Letter and A4 turned each written
+  as as many pages as laid out for it, every page's text read back; A4
+  turned has more pages than A4); printing itself not run (a VM).
+- **R72 adopted (2026-11-11):** a message with a calendar object is
+  written by codecs-text-email (`Message.Alternatives`: text/plain, then
+  `text/calendar; charset=utf-8; method=...`), in BuildRFC822Strict.
+  legacyRFC822 stays for drafts whose addresses are as typed (app-only),
+  calendar or not. Checked: TestBuildRFC822WithCalendar (alternative at
+  the top, mixed with an attachment, FindInvite reads it back, the
+  method's CRLF refused, not the old writer's boundaries),
+  TestBuiltMessagesAreSevenBit (through a server without 8BITMIME),
+  `go test -race ./...`, vet on linux, windows, darwin, freebsd. The uitoolkit-gaps.md references are history, not
   workarounds.
 - Third-party modules still linked, and what should replace them:
   golang.org/x/net/html (content.go, htmltext.go, markdown.go: no

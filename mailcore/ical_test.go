@@ -185,7 +185,8 @@ func TestBuildInviteReply(t *testing.T) {
 }
 
 // The reply goes out as text and text/calendar;method=REPLY alternatives,
-// which FindInvite (and the organizer's calendar) reads back.
+// written by codecs-text-email (its Alternatives, R72), which FindInvite
+// (and the organizer's calendar) reads back.
 func TestBuildRFC822WithCalendar(t *testing.T) {
 	ics, _ := BuildInviteReply([]byte(demoInviteICS), "ada@codemodify.com", PartStatTentative, DemoNow)
 	msg := Message{From: "ada@codemodify.com", To: "remy@clients.example", Subject: "Tentatively accepted: x", Body: "maybe\n", Date: DemoNow}
@@ -197,6 +198,9 @@ func TestBuildRFC822WithCalendar(t *testing.T) {
 	head := string(raw[:bytes.Index(raw, []byte("\r\n\r\n"))])
 	if !strings.Contains(head, "Content-Type: multipart/alternative") {
 		t.Fatalf("top level is not alternative:\n%s", head)
+	}
+	if strings.Contains(string(raw), "uitk-") { // the draft writer's boundaries
+		t.Fatalf("written by comms-mail's own writer, not codecs-text-email:\n%s", raw)
 	}
 	if !strings.Contains(string(raw), "Content-Type: text/calendar; charset=utf-8; method=REPLY") {
 		t.Fatalf("no calendar part:\n%s", raw)
