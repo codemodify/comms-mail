@@ -1,23 +1,57 @@
 package mailcore
 
 import (
+	"encoding/binary"
+	"io"
 	"net"
 	"strings"
 	"testing"
 
-	"golang.org/x/net/dns/dnsmessage"
+	dns "goframework.io/networking-dns"
 )
 
 // fakeResolver answers DNS questions over UDP from answers (name and
 // type → the records), with the DNSSEC flag set when signed; a name it
-// has nothing for does not exist.
-func fakeResolver(t *testing.T, signed bool, answers map[string][]dnsmessage.ResourceBody) string {
+// has nothing for does not exist. Each query it takes is checked for what
+// ask sends: recursion, the AD and DO bits, EDNS of 4096 bytes. With
+// truncate, it answers over UDP with TC set and no records, and the whole
+// answer over TCP on the same port.
+func fakeResolver(t *testing.T, signed bool, answers map[string][]dns.Data, truncate ...bool) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pc.Close() })
+	answer := func(packet []byte, viaTCP bool) []byte {
+		var q dns.Message
+		if q.Unpack(packet) != nil || len(q.Questions) != 1 {
+			return nil
+		}
+		if !q.RecursionDesired || !q.AuthenticData || q.EDNS == nil || !q.EDNS.DNSSECOK || q.EDNS.UDPSize != 4096 {
+			t.Errorf("the query is not what ask sends: %+v %+v", q, q.EDNS)
+		}
+		qq := q.Questions[0]
+		key := strings.TrimSuffix(qq.Name.String(), ".") + "/" + qq.Type.String()
+		datas := answers[key]
+		reply := dns.Message{ID: q.ID, Response: true, RecursionAvailable: true, AuthenticData: signed, Questions: q.Questions}
+		if datas == nil {
+			reply.RCode = dns.RCodeNXDomain
+		}
+		if len(truncate) > 0 && truncate[0] && !viaTCP {
+			reply.Truncated = true
+		} else {
+			for _, data := range datas {
+				reply.Answers = append(reply.Answers, dns.Record{Name: qq.Name, Class: dns.ClassINET, TTL: 60, Data: data})
+			}
+		}
+		out, err := reply.Pack()
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		return out
+	}
 	go func() {
 		buf := make([]byte, 4096)
 		for {
@@ -25,64 +59,81 @@ func fakeResolver(t *testing.T, signed bool, answers map[string][]dnsmessage.Res
 			if err != nil {
 				return
 			}
-			var q dnsmessage.Message
-			if q.Unpack(buf[:n]) != nil || len(q.Questions) != 1 {
-				continue
-			}
-			qq := q.Questions[0]
-			key := strings.TrimSuffix(qq.Name.String(), ".") + "/" + qq.Type.String()
-			bodies := answers[key]
-			h := dnsmessage.Header{ID: q.Header.ID, Response: true, RecursionAvailable: true, AuthenticData: signed}
-			if bodies == nil {
-				h.RCode = dnsmessage.RCodeNameError
-			}
-			b := dnsmessage.NewBuilder(nil, h)
-			_ = b.StartQuestions()
-			_ = b.Question(qq)
-			_ = b.StartAnswers()
-			for _, body := range bodies {
-				rh := dnsmessage.ResourceHeader{Name: qq.Name, Class: dnsmessage.ClassINET, TTL: 60}
-				switch v := body.(type) {
-				case *dnsmessage.TXTResource:
-					_ = b.TXTResource(rh, *v)
-				case *dnsmessage.MXResource:
-					_ = b.MXResource(rh, *v)
-				case *dnsmessage.UnknownResource:
-					rh.Type = v.Type
-					_ = b.UnknownResource(rh, *v)
-				}
-			}
-			out, err := b.Finish()
-			if err == nil {
+			if out := answer(buf[:n], false); out != nil {
 				_, _ = pc.WriteTo(out, from)
 			}
 		}
 	}()
+	if len(truncate) > 0 && truncate[0] {
+		ln, err := net.Listen("tcp", pc.LocalAddr().String())
+		if err != nil {
+			t.Skipf("TCP on the UDP port: %v", err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					for {
+						var l [2]byte
+						if _, err := io.ReadFull(c, l[:]); err != nil {
+							return
+						}
+						packet := make([]byte, binary.BigEndian.Uint16(l[:]))
+						if _, err := io.ReadFull(c, packet); err != nil {
+							return
+						}
+						out := answer(packet, true)
+						if out == nil {
+							return
+						}
+						msg := binary.BigEndian.AppendUint16(nil, uint16(len(out)))
+						if _, err := c.Write(append(msg, out...)); err != nil {
+							return
+						}
+					}
+				}()
+			}
+		}()
+	}
 	return pc.LocalAddr().String()
 }
 
-func txtRec(s string) dnsmessage.ResourceBody { return &dnsmessage.TXTResource{TXT: []string{s}} }
+func txtRec(s string) dns.Data { return dns.TXT{Strings: []string{s}} }
 
 // A domain that publishes everything: its mail servers by preference,
 // SPF that refuses the rest, DMARC that rejects (found at the
 // organisation for a subdomain), MTA-STS, TLS-RPT, a BIMI logo with its
 // certificate, DANE for its first mail server — signed, as the resolver
 // says.
-func TestCheckDomain(t *testing.T) {
-	mx := func(host string, pref uint16) dnsmessage.ResourceBody {
-		return &dnsmessage.MXResource{Pref: pref, MX: dnsmessage.MustNewName(host + ".")}
+func TestCheckDomain(t *testing.T) { checkDomainFully(t, false) }
+
+// The same when every answer comes truncated over UDP: asked again over
+// TCP.
+func TestCheckDomainOverTCP(t *testing.T) { checkDomainFully(t, true) }
+
+func checkDomainFully(t *testing.T, truncate bool) {
+	mx := func(host string, pref uint16) dns.Data {
+		return dns.MX{Preference: pref, Exchange: dns.MustName(host + ".")}
 	}
-	addr := fakeResolver(t, true, map[string][]dnsmessage.ResourceBody{
-		"mail.example.com/TypeMX":                {mx("mx2.example.com", 20), mx("mx1.example.com", 10)},
-		"mail.example.com/TypeTXT":               {txtRec("google-site-verification=x"), txtRec("v=spf1 include:_spf.example.com -all")},
-		"_dmarc.example.com/TypeTXT":             {txtRec("v=DMARC1; p=reject; sp=quarantine; pct=50; rua=mailto:d@example.com")},
-		"_mta-sts.mail.example.com/TypeTXT":      {txtRec("v=STSv1; id=20261005")},
-		"_smtp._tls.mail.example.com/TypeTXT":    {txtRec("v=TLSRPTv1; rua=mailto:tls@example.com")},
-		"default._bimi.mail.example.com/TypeTXT": {txtRec("v=BIMI1; l=https://example.com/logo.svg; a=https://example.com/vmc.pem")},
-		"_25._tcp.mx1.example.com/52": {&dnsmessage.UnknownResource{Type: typeTLSA, Data: []byte{3, 1, 1, 0xAB}},
-			&dnsmessage.UnknownResource{Type: typeTLSA, Data: []byte{3, 1, 1, 0xCD}}},
-		"_25._tcp.mx2.example.com/52": {},
-	})
+	domainCache.mu.Lock()
+	clear(domainCache.of)
+	domainCache.mu.Unlock()
+	addr := fakeResolver(t, true, map[string][]dns.Data{
+		"mail.example.com/MX":                {mx("mx2.example.com", 20), mx("mx1.example.com", 10)},
+		"mail.example.com/TXT":               {txtRec("google-site-verification=x"), txtRec("v=spf1 include:_spf.example.com -all")},
+		"_dmarc.example.com/TXT":             {txtRec("v=DMARC1; p=reject; sp=quarantine; pct=50; rua=mailto:d@example.com")},
+		"_mta-sts.mail.example.com/TXT":      {txtRec("v=STSv1; id=20261005")},
+		"_smtp._tls.mail.example.com/TXT":    {txtRec("v=TLSRPTv1; rua=mailto:tls@example.com")},
+		"default._bimi.mail.example.com/TXT": {txtRec("v=BIMI1; l=https://example.com/logo.svg; a=https://example.com/vmc.pem")},
+		"_25._tcp.mx1.example.com/TLSA": {dns.TLSA{Usage: 3, Selector: 1, MatchingType: 1, Data: []byte{0xAB}},
+			dns.TLSA{Usage: 3, Selector: 1, MatchingType: 1, Data: []byte{0xCD}}},
+		"_25._tcp.mx2.example.com/TLSA": {},
+	}, truncate)
 	was := resolverAddr
 	resolverAddr = func() string { return addr }
 	t.Cleanup(func() { resolverAddr = was })
@@ -113,7 +164,7 @@ func TestCheckDomain(t *testing.T) {
 
 // A domain that publishes nothing, unsigned: none of it, and no DNSSEC.
 func TestCheckDomainWithNothing(t *testing.T) {
-	addr := fakeResolver(t, false, map[string][]dnsmessage.ResourceBody{})
+	addr := fakeResolver(t, false, map[string][]dns.Data{})
 	was := resolverAddr
 	resolverAddr = func() string { return addr }
 	t.Cleanup(func() { resolverAddr = was })

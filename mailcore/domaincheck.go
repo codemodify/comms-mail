@@ -3,11 +3,8 @@ package mailcore
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"sort"
@@ -16,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
+	dns "goframework.io/networking-dns"
 )
 
 // What a sender's domain publishes about its mail, looked up in DNS when
@@ -244,17 +241,15 @@ func (q *dnsAsker) txt(ctx context.Context, name string) ([]string, bool, error)
 		recs, err := net.DefaultResolver.LookupTXT(ctx, name)
 		return recs, false, notFound(err)
 	}
-	m, err := q.ask(ctx, name, dnsmessage.TypeTXT)
+	m, err := q.ask(ctx, name, dns.TypeTXT)
 	if err != nil {
 		return nil, false, err
 	}
 	var out []string
-	for _, a := range m.Answers {
-		if t, ok := a.Body.(*dnsmessage.TXTResource); ok {
-			out = append(out, strings.Join(t.TXT, ""))
-		}
+	for _, t := range dns.DataOf[dns.TXT](m.Answers) {
+		out = append(out, strings.Join(t.Strings, ""))
 	}
-	return out, m.Header.AuthenticData, nil
+	return out, m.AuthenticData, nil
 }
 
 func (q *dnsAsker) mx(ctx context.Context, name string) ([]string, bool, error) {
@@ -266,7 +261,7 @@ func (q *dnsAsker) mx(ctx context.Context, name string) ([]string, bool, error) 
 		}
 		return out, false, notFound(err)
 	}
-	m, err := q.ask(ctx, name, dnsmessage.TypeMX)
+	m, err := q.ask(ctx, name, dns.TypeMX)
 	if err != nil {
 		return nil, false, err
 	}
@@ -275,30 +270,26 @@ func (q *dnsAsker) mx(ctx context.Context, name string) ([]string, bool, error) 
 		p    uint16
 	}
 	var all []pref
-	for _, a := range m.Answers {
-		if mx, ok := a.Body.(*dnsmessage.MXResource); ok {
-			all = append(all, pref{strings.TrimSuffix(mx.MX.String(), "."), mx.Pref})
-		}
+	for _, mx := range dns.DataOf[dns.MX](m.Answers) {
+		all = append(all, pref{strings.TrimSuffix(mx.Exchange.String(), "."), mx.Preference})
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].p < all[j].p })
 	var out []string
 	for _, p := range all {
 		out = append(out, p.host)
 	}
-	return out, m.Header.AuthenticData, nil
+	return out, m.AuthenticData, nil
 }
 
-// typeTLSA is DANE's record type (RFC 6698).
-const typeTLSA dnsmessage.Type = 52
-
 func (q *dnsAsker) tlsa(ctx context.Context, name string) (int, error) {
-	m, err := q.ask(ctx, name, typeTLSA)
+	// DANE's records (RFC 6698), counted.
+	m, err := q.ask(ctx, name, dns.TypeTLSA)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, a := range m.Answers {
-		if a.Header.Type == typeTLSA {
+		if a.Type() == dns.TypeTLSA {
 			n++
 		}
 	}
@@ -313,94 +304,36 @@ func notFound(err error) error {
 	return err
 }
 
-// ask sends one question and reads the answer.
-func (q *dnsAsker) ask(ctx context.Context, name string, t dnsmessage.Type) (*dnsmessage.Message, error) {
-	fqdn, err := dnsmessage.NewName(strings.TrimSuffix(name, ".") + ".")
+// ask sends one question and reads the answer, through networking-dns's
+// client: over UDP, again over TCP when the answer comes truncated, the
+// answer taken only with the query's ID and question. The query asks for
+// recursion and DNSSEC (AD and DO set, EDNS of 4096 bytes); a name that
+// does not exist is an empty answer.
+func (q *dnsAsker) ask(ctx context.Context, name string, t dns.Type) (*dns.Message, error) {
+	fqdn, err := dns.ParseName(strings.TrimSuffix(name, ".") + ".")
 	if err != nil {
 		return nil, err
 	}
-	var idb [2]byte
-	_, _ = rand.Read(idb[:])
-	id := binary.BigEndian.Uint16(idb[:])
-	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, RecursionDesired: true, AuthenticData: true})
-	b.EnableCompression()
-	if err := b.StartQuestions(); err != nil {
-		return nil, err
-	}
-	if err := b.Question(dnsmessage.Question{Name: fqdn, Type: t, Class: dnsmessage.ClassINET}); err != nil {
-		return nil, err
-	}
-	if err := b.StartAdditionals(); err != nil {
-		return nil, err
-	}
-	var opt dnsmessage.ResourceHeader
-	if err := opt.SetEDNS0(4096, dnsmessage.RCodeSuccess, true); err != nil {
-		return nil, err
-	}
-	if err := b.OPTResource(opt, dnsmessage.OPTResource{}); err != nil {
-		return nil, err
-	}
-	query, err := b.Finish()
+	// Timeout(0): the caller's context bounds the exchange, as it did.
+	client, err := dns.NewClient("udp://"+q.server, dns.Timeout(0))
 	if err != nil {
 		return nil, err
 	}
-	answer, err := q.exchange(ctx, "udp", query)
+	defer client.Close()
+	m, err := client.Exchange(ctx, &dns.Message{
+		RecursionDesired: true,
+		AuthenticData:    true,
+		Questions:        []dns.Question{{Name: fqdn, Type: t, Class: dns.ClassINET}},
+		EDNS:             &dns.EDNS{UDPSize: 4096, DNSSECOK: true},
+	})
 	if err != nil {
 		return nil, err
 	}
-	var m dnsmessage.Message
-	if err := m.Unpack(answer); err != nil {
-		return nil, err
+	switch m.RCode {
+	case dns.RCodeNoError:
+		return m, nil
+	case dns.RCodeNXDomain:
+		return &dns.Message{AuthenticData: m.AuthenticData}, nil
 	}
-	if m.Header.Truncated {
-		if answer, err = q.exchange(ctx, "tcp", query); err != nil {
-			return nil, err
-		}
-		if err := m.Unpack(answer); err != nil {
-			return nil, err
-		}
-	}
-	if m.Header.ID != id {
-		return nil, errors.New("the answer is not to the question")
-	}
-	switch m.Header.RCode {
-	case dnsmessage.RCodeSuccess:
-		return &m, nil
-	case dnsmessage.RCodeNameError:
-		return &dnsmessage.Message{Header: m.Header}, nil
-	}
-	return nil, fmt.Errorf("the resolver answered %v", m.Header.RCode)
-}
-
-func (q *dnsAsker) exchange(ctx context.Context, network string, query []byte) ([]byte, error) {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, network, q.server)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = c.SetDeadline(dl)
-	}
-	if network == "tcp" {
-		msg := make([]byte, 2+len(query))
-		binary.BigEndian.PutUint16(msg, uint16(len(query)))
-		copy(msg[2:], query)
-		if _, err := c.Write(msg); err != nil {
-			return nil, err
-		}
-		var l [2]byte
-		if _, err := io.ReadFull(c, l[:]); err != nil {
-			return nil, err
-		}
-		out := make([]byte, binary.BigEndian.Uint16(l[:]))
-		_, err := io.ReadFull(c, out)
-		return out, err
-	}
-	if _, err := c.Write(query); err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 4096)
-	n, err := c.Read(buf)
-	return buf[:n], err
+	return nil, fmt.Errorf("the resolver answered %v", m.RCode)
 }
