@@ -5,7 +5,6 @@ go 1.27
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/go-sql-driver/mysql v1.10.1
-	golang.org/x/net v0.59.0
 	modernc.org/sqlite v1.59.0
 	software.sslmate.com/src/go-pkcs12 v0.7.3
 )

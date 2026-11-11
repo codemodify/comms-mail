@@ -1,14 +1,14 @@
 package mailcore
 
 import (
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
+	"goframework.io/codecs-text-html/dom"
 )
 
 // A message as Markdown text: the reading pane's Markdown view, to read
@@ -62,9 +62,16 @@ func BodyMarkdown(m Message) string {
 	return strings.TrimSpace(strings.ReplaceAll(m.Body, "\r\n", "\n"))
 }
 
+// parseHTML reads an HTML document as a browser does (goframework's
+// codecs-text-html), with scripting on: a <noscript>'s content is text, as
+// a browser that runs scripts reads it, and so neither shown nor checked.
+func parseHTML(r io.Reader) (*dom.Node, error) {
+	return (&dom.Parser{Scripting: true}).Parse(r)
+}
+
 // HTMLToMarkdown converts an HTML document or fragment to Markdown.
 func HTMLToMarkdown(src string) string {
-	doc, err := html.Parse(strings.NewReader(src))
+	doc, err := parseHTML(strings.NewReader(src))
 	if err != nil {
 		return strings.TrimSpace(HTMLToText(src))
 	}
@@ -82,25 +89,25 @@ const hardBreak = "\x00br\x00"
 type mdConv struct{}
 
 // skipped are elements with nothing to read in them.
-func skipped(n *html.Node) bool {
-	switch n.DataAtom {
-	case atom.Head, atom.Script, atom.Style, atom.Title, atom.Meta, atom.Link, atom.Noscript,
-		atom.Template, atom.Iframe, atom.Object, atom.Embed, atom.Svg, atom.Button, atom.Input,
-		atom.Select, atom.Textarea:
+func skipped(n *dom.Node) bool {
+	switch n.Data {
+	case "head", "script", "style", "title", "meta", "link", "noscript",
+		"template", "iframe", "object", "embed", "svg", "button", "input",
+		"select", "textarea":
 		return true
 	}
 	return false
 }
 
 // blockLevel are the elements that stand as blocks of their own.
-func blockLevel(n *html.Node) bool {
-	switch n.DataAtom {
-	case atom.P, atom.Div, atom.Section, atom.Article, atom.Header, atom.Footer, atom.Main,
-		atom.Aside, atom.Nav, atom.Center, atom.Address, atom.Form, atom.Fieldset, atom.Figure,
-		atom.Figcaption, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6, atom.Ul, atom.Ol,
-		atom.Li, atom.Dl, atom.Dt, atom.Dd, atom.Blockquote, atom.Pre, atom.Hr, atom.Table,
-		atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr, atom.Td, atom.Th, atom.Caption, atom.Body,
-		atom.Html:
+func blockLevel(n *dom.Node) bool {
+	switch n.Data {
+	case "p", "div", "section", "article", "header", "footer", "main",
+		"aside", "nav", "center", "address", "form", "fieldset", "figure",
+		"figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol",
+		"li", "dl", "dt", "dd", "blockquote", "pre", "hr", "table",
+		"thead", "tbody", "tfoot", "tr", "td", "th", "caption", "body",
+		"html":
 		return true
 	}
 	return false
@@ -108,7 +115,7 @@ func blockLevel(n *html.Node) bool {
 
 // blocks renders n's children as Markdown blocks: runs of inline content
 // become paragraphs, block elements their own blocks.
-func (c *mdConv) blocks(n *html.Node, depth int) []string {
+func (c *mdConv) blocks(n *dom.Node, depth int) []string {
 	if depth > 60 {
 		return nil
 	}
@@ -122,15 +129,15 @@ func (c *mdConv) blocks(n *html.Node, depth int) []string {
 	}
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 		switch {
-		case ch.Type == html.TextNode:
+		case ch.Type == dom.TextNode:
 			para.WriteString(escapeMarkdown(collapseSpace(ch.Data)))
-		case ch.Type == html.ElementNode && skipped(ch):
-		case ch.Type == html.ElementNode && blockLevel(ch):
+		case ch.Type == dom.ElementNode && skipped(ch):
+		case ch.Type == dom.ElementNode && blockLevel(ch):
 			flush()
 			out = append(out, c.block(ch, depth+1)...)
-		case ch.Type == html.ElementNode:
+		case ch.Type == dom.ElementNode:
 			para.WriteString(c.inline(ch, depth+1))
-		case ch.Type == html.DocumentNode:
+		case ch.Type == dom.DocumentNode:
 			out = append(out, c.blocks(ch, depth+1)...)
 		}
 	}
@@ -139,18 +146,18 @@ func (c *mdConv) blocks(n *html.Node, depth int) []string {
 }
 
 // block renders one block element.
-func (c *mdConv) block(n *html.Node, depth int) []string {
-	switch n.DataAtom {
-	case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+func (c *mdConv) block(n *dom.Node, depth int) []string {
+	switch n.Data {
+	case "h1", "h2", "h3", "h4", "h5", "h6":
 		level := int(n.Data[1] - '0')
 		text := strings.TrimSpace(strings.ReplaceAll(finishParagraph(c.inlineChildren(n, depth)), "  \n", " "))
 		if text == "" {
 			return nil
 		}
 		return []string{strings.Repeat("#", level) + " " + text}
-	case atom.Hr:
+	case "hr":
 		return []string{"---"}
-	case atom.Pre:
+	case "pre":
 		code := strings.Trim(textContent(n), "\n")
 		if strings.TrimSpace(code) == "" {
 			return nil
@@ -160,22 +167,22 @@ func (c *mdConv) block(n *html.Node, depth int) []string {
 			fence = "~~~"
 		}
 		return []string{fence + "\n" + code + "\n" + fence}
-	case atom.Blockquote:
+	case "blockquote":
 		inner := strings.Join(c.blocks(n, depth), "\n\n")
 		if inner == "" {
 			return nil
 		}
 		return []string{prefixLines(inner, "> ", "> ")}
-	case atom.Ul, atom.Ol:
+	case "ul", "ol":
 		return c.list(n, depth)
-	case atom.Table:
+	case "table":
 		return c.table(n, depth)
-	case atom.Dt:
+	case "dt":
 		if t := finishParagraph(c.inlineChildren(n, depth)); t != "" {
 			return []string{"**" + t + "**"}
 		}
 		return nil
-	case atom.Li:
+	case "li":
 		// A list item outside a list: a list of one.
 		inner := strings.Join(c.blocks(n, depth), "\n\n")
 		if inner == "" {
@@ -188,19 +195,19 @@ func (c *mdConv) block(n *html.Node, depth int) []string {
 
 // list renders ul / ol: "- " or "1. " markers, the item's further lines
 // (and lists inside it) indented under its text.
-func (c *mdConv) list(n *html.Node, depth int) []string {
-	ordered := n.DataAtom == atom.Ol
+func (c *mdConv) list(n *dom.Node, depth int) []string {
+	ordered := n.Data == "ol"
 	num := 1
 	if s, err := strconv.Atoi(attr(n, "start")); err == nil && ordered {
 		num = s
 	}
 	var items []string
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-		if ch.Type != html.ElementNode || skipped(ch) {
+		if ch.Type != dom.ElementNode || skipped(ch) {
 			continue
 		}
 		var parts []string
-		if ch.DataAtom == atom.Li {
+		if ch.Data == "li" {
 			parts = c.blocks(ch, depth+1)
 		} else {
 			parts = c.block(ch, depth+1) // a stray nested list
@@ -235,21 +242,21 @@ func (c *mdConv) list(n *html.Node, depth int) []string {
 
 // table renders a data table as a Markdown table, and a layout table (the
 // scaffolding of most HTML mail) as the blocks in its cells.
-func (c *mdConv) table(n *html.Node, depth int) []string {
-	var rows [][]*html.Node
-	var walk func(x *html.Node)
-	walk = func(x *html.Node) {
+func (c *mdConv) table(n *dom.Node, depth int) []string {
+	var rows [][]*dom.Node
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
 		for ch := x.FirstChild; ch != nil; ch = ch.NextSibling {
-			if ch.Type != html.ElementNode {
+			if ch.Type != dom.ElementNode {
 				continue
 			}
-			switch ch.DataAtom {
-			case atom.Thead, atom.Tbody, atom.Tfoot:
+			switch ch.Data {
+			case "thead", "tbody", "tfoot":
 				walk(ch)
-			case atom.Tr:
-				var cells []*html.Node
+			case "tr":
+				var cells []*dom.Node
 				for td := ch.FirstChild; td != nil; td = td.NextSibling {
-					if td.Type == html.ElementNode && (td.DataAtom == atom.Td || td.DataAtom == atom.Th) {
+					if td.Type == dom.ElementNode && (td.Data == "td" || td.Data == "th") {
 						cells = append(cells, td)
 					}
 				}
@@ -305,7 +312,7 @@ func (c *mdConv) table(n *html.Node, depth int) []string {
 	}
 	out := []string{strings.Join(lines, "\n")}
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-		if ch.Type == html.ElementNode && ch.DataAtom == atom.Caption {
+		if ch.Type == dom.ElementNode && ch.Data == "caption" {
 			if t := finishParagraph(c.inlineChildren(ch, depth+1)); t != "" {
 				out = append([]string{"*" + t + "*"}, out...)
 			}
@@ -317,7 +324,7 @@ func (c *mdConv) table(n *html.Node, depth int) []string {
 // dataTable tells a table of data from one laying out a page: a data
 // table has no table inside it, no blocks or images in its cells, short
 // cells, and either header cells or at least two rows of two columns.
-func dataTable(n *html.Node, rows [][]*html.Node) bool {
+func dataTable(n *dom.Node, rows [][]*dom.Node) bool {
 	if len(rows) == 0 {
 		return false
 	}
@@ -325,12 +332,12 @@ func dataTable(n *html.Node, rows [][]*html.Node) bool {
 	for _, r := range rows {
 		cols = max(cols, len(r))
 		for _, cell := range r {
-			if cell.DataAtom == atom.Th {
+			if cell.Data == "th" {
 				headers = true
 			}
-			if hasDescendant(cell, func(x *html.Node) bool {
-				switch x.DataAtom {
-				case atom.Table, atom.Img, atom.P, atom.Div, atom.Ul, atom.Ol, atom.Blockquote, atom.Pre, atom.H1, atom.H2, atom.H3:
+			if hasDescendant(cell, func(x *dom.Node) bool {
+				switch x.Data {
+				case "table", "img", "p", "div", "ul", "ol", "blockquote", "pre", "h1", "h2", "h3":
 					return true
 				}
 				return false
@@ -346,13 +353,13 @@ func dataTable(n *html.Node, rows [][]*html.Node) bool {
 }
 
 // inlineChildren renders n's children as inline text.
-func (c *mdConv) inlineChildren(n *html.Node, depth int) string {
+func (c *mdConv) inlineChildren(n *dom.Node, depth int) string {
 	var b strings.Builder
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
 		switch ch.Type {
-		case html.TextNode:
+		case dom.TextNode:
 			b.WriteString(escapeMarkdown(collapseSpace(ch.Data)))
-		case html.ElementNode:
+		case dom.ElementNode:
 			if skipped(ch) {
 				continue
 			}
@@ -369,7 +376,7 @@ func (c *mdConv) inlineChildren(n *html.Node, depth int) string {
 }
 
 // inline renders one inline element.
-func (c *mdConv) inline(n *html.Node, depth int) string {
+func (c *mdConv) inline(n *dom.Node, depth int) string {
 	if depth > 60 {
 		return ""
 	}
@@ -383,16 +390,16 @@ func (c *mdConv) inline(n *html.Node, depth int) string {
 		trail := inner[len(strings.TrimRight(inner, " ")):]
 		return lead + mark + core + mark + trail
 	}
-	switch n.DataAtom {
-	case atom.Br:
+	switch n.Data {
+	case "br":
 		return hardBreak
-	case atom.Strong, atom.B:
+	case "strong", "b":
 		return wrap("**")
-	case atom.Em, atom.I, atom.Cite:
+	case "em", "i", "cite":
 		return wrap("*")
-	case atom.S, atom.Strike, atom.Del:
+	case "s", "strike", "del":
 		return wrap("~~")
-	case atom.Code, atom.Kbd, atom.Tt, atom.Samp:
+	case "code", "kbd", "tt", "samp":
 		t := collapseSpace(textContent(n))
 		if strings.TrimSpace(t) == "" {
 			return t
@@ -401,17 +408,17 @@ func (c *mdConv) inline(n *html.Node, depth int) string {
 			return "`` " + t + " ``"
 		}
 		return "`" + t + "`"
-	case atom.Q:
+	case "q":
 		return "“" + c.inlineChildren(n, depth) + "”"
-	case atom.Img:
+	case "img":
 		return imageMarkdown(n)
-	case atom.A:
+	case "a":
 		return linkMarkdown(n, c.inlineChildren(n, depth))
 	}
 	return c.inlineChildren(n, depth)
 }
 
-func linkMarkdown(n *html.Node, text string) string {
+func linkMarkdown(n *dom.Node, text string) string {
 	href := strings.TrimSpace(attr(n, "href"))
 	label := strings.TrimSpace(text)
 	low := strings.ToLower(href)
@@ -436,7 +443,7 @@ func linkMarkdown(n *html.Node, text string) string {
 // imageMarkdown is an image as ![alt](address). A tracking pixel (1×1)
 // is left out; an image embedded in the HTML (data:) is named, not
 // spelled out.
-func imageMarkdown(n *html.Node) string {
+func imageMarkdown(n *dom.Node) string {
 	w, h := attr(n, "width"), attr(n, "height")
 	if w == "1" || h == "1" || w == "0" || h == "0" {
 		return ""
@@ -563,23 +570,23 @@ func prefixLines(s, first, rest string) string {
 	return strings.Join(lines, "\n")
 }
 
-func attr(n *html.Node, key string) string {
+func attr(n *dom.Node, key string) string {
 	for _, a := range n.Attr {
-		if strings.EqualFold(a.Key, key) {
-			return a.Val
+		if strings.EqualFold(a.Name, key) {
+			return a.Value
 		}
 	}
 	return ""
 }
 
-func textContent(n *html.Node) string {
+func textContent(n *dom.Node) string {
 	var b strings.Builder
-	var walk func(x *html.Node)
-	walk = func(x *html.Node) {
-		if x.Type == html.TextNode {
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.Type == dom.TextNode {
 			b.WriteString(x.Data)
 		}
-		if x.Type == html.ElementNode && x.DataAtom == atom.Br {
+		if x.Type == dom.ElementNode && x.Data == "br" {
 			b.WriteString("\n")
 		}
 		for ch := x.FirstChild; ch != nil; ch = ch.NextSibling {
@@ -590,9 +597,9 @@ func textContent(n *html.Node) string {
 	return b.String()
 }
 
-func hasDescendant(n *html.Node, pred func(*html.Node) bool) bool {
+func hasDescendant(n *dom.Node, pred func(*dom.Node) bool) bool {
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-		if ch.Type == html.ElementNode && (pred(ch) || hasDescendant(ch, pred)) {
+		if ch.Type == dom.ElementNode && (pred(ch) || hasDescendant(ch, pred)) {
 			return true
 		}
 	}

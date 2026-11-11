@@ -3,7 +3,7 @@ package mailcore
 import (
 	"strings"
 
-	"golang.org/x/net/html"
+	html "goframework.io/codecs-text-html"
 )
 
 // htmlTextVersion is HTMLToText's version. A message whose only text is
@@ -32,42 +32,45 @@ func HTMLToText(src string) string {
 	z := html.NewTokenizer(strings.NewReader(src))
 	hidden, pre, inHead := 0, 0, false
 	for {
-		tt := z.Next()
-		switch tt {
+		token := z.Next()
+		switch token.Type {
 		case html.ErrorToken:
 			return w.String()
 		case html.TextToken:
 			if hidden == 0 && !inHead {
-				w.text(string(z.Text()), pre > 0)
+				w.text(token.Data, pre > 0)
 			}
-		case html.StartTagToken, html.SelfClosingTagToken:
-			raw, hasAttr := z.TagName()
-			name := string(raw)
+		case html.StartTagToken:
+			name, start := token.Data, !token.SelfClosing
 			switch {
 			case name == "head":
-				inHead = tt == html.StartTagToken
+				inHead = start
 			case name == "body":
 				inHead = false // a head that was never closed
 			case notShown[name]:
-				if tt == html.StartTagToken {
+				if start {
 					hidden++
 				}
+				if name == "noscript" && start {
+					// Its content is text, as a browser running scripts
+					// reads it (and as HTMLToMarkdown's parse does).
+					z.SetState(html.RawTextState, name)
+				}
 			case hidden == 0 && !inHead:
-				w.open(name, tt == html.SelfClosingTagToken)
-				if name == "pre" && tt == html.StartTagToken {
+				w.open(name, token.SelfClosing)
+				if name == "pre" && start {
 					pre++
 				}
-				if name == "img" && hasAttr {
+				if name == "img" {
 					// A picture's description is its words: "Home Depot
 					// Pro" for a logo. A tracking pixel has none.
-					if alt := tagAttr(z, "alt"); strings.TrimSpace(alt) != "" {
+					if alt, _ := token.Attribute("alt"); strings.TrimSpace(alt) != "" {
 						w.text(" "+alt+" ", false)
 					}
 				}
 			}
 		case html.EndTagToken:
-			raw, _ := z.TagName()
-			name := string(raw)
+			name := token.Data
 			switch {
 			case name == "head":
 				inHead = false
@@ -81,19 +84,6 @@ func HTMLToText(src string) string {
 					pre--
 				}
 			}
-		}
-	}
-}
-
-// tagAttr is the value of the tokenizer's current tag's attribute key, or "".
-func tagAttr(z *html.Tokenizer, key string) string {
-	for {
-		k, v, more := z.TagAttr()
-		if string(k) == key {
-			return string(v)
-		}
-		if !more {
-			return ""
 		}
 	}
 }

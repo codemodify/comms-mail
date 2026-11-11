@@ -225,7 +225,9 @@ check), cryptography-kdf-argon2 (the vault's key), codecs-text-charsets
 (8-bit charsets; since R80 the multibyte ones and UTF-16 too, through its
 package all); the window codecs-image-webp. Since R73 (2026-11-11)
 messages are read by codecs-text-email/reader (mime.go, images.go,
-originalhtml.go).
+originalhtml.go). Since R83 (2026-11-12) HTML is read by codecs-text-html
+(htmltext.go's tokenizer; content.go's and markdown.go's tree, package
+dom); golang.org/x/net is gone from go.mod.
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
@@ -244,8 +246,9 @@ where it falls short):
 | logging-*, xtend-errors | logfile.go | |
 
 **Not in goframework at all**: an IMAP client, a POP3 client, an HTML
-engine for mail; and, filed 2026-11-11 (ledger rows): an HTML parser
-(x/net/html, R83), OpenPGP, CMS and PKCS #12 (go-crypto, go-pkcs12, internal/cms;
+engine for mail; and, filed 2026-11-11 (ledger rows): OpenPGP, CMS and
+PKCS #12 (go-crypto, go-pkcs12, internal/cms; the HTML parser, R83, is
+codecs-text-html since 2026-11-12;
 R85, for the owner: comms-mail argues the formats pass the boundary and
 the MIME wrappings stay the app's).
 
@@ -483,3 +486,32 @@ the old modules).
   41.35 -> 41.55: the module's NFC tables, made for speed, are larger than
   x/text's norm that x/net/idna brought. Checked: vet on linux, windows,
   darwin, freebsd; `go test -race ./...` whole.
+
+## R83 adopted, 2026-11-12 (codecs-text-html 68d7169)
+- HTMLToText (htmltext.go) reads tokens from codecs-text-html's tokenizer;
+  CheckContent (content.go) and HTMLToMarkdown (markdown.go) walk its
+  tree (`dom.Parser{Scripting: true}`, as x/net's Parse read
+  `<noscript>`: its content text, neither shown nor checked; HTMLToText
+  sets the tokenizer to raw text after `<noscript>` for the same).
+  atom's constants are names (`n.Data == "img"`), attributes Name and
+  Value. A template's markup is in `Node.Content` (x/net put it among the
+  template's children): walkHTML walks it, so its links are checked as
+  before. golang.org/x/net left go.mod and go.sum (`go list -deps`: only
+  the standard library's vendored copies; x/crypto's go.mod still names
+  it, so it stays in the module graph, unused). htmlTextVersion stays 1:
+  the text made is the same.
+- Behaviour kept: a temporary differential test (not committed) ran the
+  old (x/net v0.59.0) and the new HTMLToText, HTMLToMarkdown and
+  CheckContent over html5lib-tests' 1,792 tree-construction inputs, the
+  security primer, the WHATWG parsing chapter (855 KB) and five mail-like
+  documents (Outlook's conditional comments, tracking pixels, forms,
+  noscript, template, svg, select, entities): 1,799 of 1,799 identical;
+  and over 3,000 mutations of them: 2,998 identical, the two others a
+  `<template>` inside a `<pre>`, whose content (which a browser does not
+  show) x/net's tree gave the Markdown's code block.
+- Sizes, stripped, linux/amd64, CGO_ENABLED=0, -trimpath, the same
+  workspace: comms-maild 18,624,672 -> 18,657,440 bytes (+32 kB),
+  comms-mail 41,332,896 -> 41,283,744 (-49 kB).
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
+  whole (mailui's included, under the safe prefix with a short TMPDIR).
+- Left: R85 (OpenPGP, CMS, PKCS #12) for the owner.

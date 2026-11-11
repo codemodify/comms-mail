@@ -11,8 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
+	"goframework.io/codecs-text-html/dom"
 )
 
 // Content checks: what a message's own text, HTML and attachments do that
@@ -129,7 +128,7 @@ func CheckContent(htmlBody, text string, parts []Part, h mail.Header, known map[
 	}
 	trackers, remote := map[string]bool{}, map[string]bool{}
 	if strings.TrimSpace(htmlBody) != "" {
-		if doc, err := html.Parse(strings.NewReader(htmlBody)); err == nil {
+		if doc, err := parseHTML(strings.NewReader(htmlBody)); err == nil {
 			walkHTML(doc, &r, link, trackers, remote)
 		}
 	} else {
@@ -165,31 +164,31 @@ func sortedKeys(m map[string]bool) []string {
 }
 
 // walkHTML reads the HTML's links, images, styles and forms.
-func walkHTML(n *html.Node, r *ContentReport, link func(href, shown string), trackers, remote map[string]bool) {
-	if n.Type == html.ElementNode {
-		switch n.DataAtom {
-		case atom.A, atom.Area:
+func walkHTML(n *dom.Node, r *ContentReport, link func(href, shown string), trackers, remote map[string]bool) {
+	if n.Type == dom.ElementNode {
+		switch n.Data {
+		case "a", "area":
 			if href := strings.TrimSpace(attr(n, "href")); href != "" && !strings.HasPrefix(href, "#") && !strings.HasPrefix(strings.ToLower(href), "mailto:") {
 				link(href, collapseSpace(textOf(n)))
 			}
-		case atom.Img:
+		case "img":
 			if host := remoteHost(attr(n, "src")); host != "" {
 				remote[host] = true
 				if hiddenImage(n) {
 					trackers[host] = true
 				}
 			}
-		case atom.Link:
+		case "link":
 			if host := remoteHost(attr(n, "href")); host != "" {
 				remote[host] = true
 			}
-		case atom.Form:
+		case "form":
 			action := strings.TrimSpace(attr(n, "action"))
 			if action == "" {
 				action = "(this message)"
 			}
 			r.Forms = append(r.Forms, action)
-		case atom.Input:
+		case "input":
 			if strings.EqualFold(attr(n, "type"), "password") {
 				r.Password = true
 			}
@@ -199,7 +198,7 @@ func walkHTML(n *html.Node, r *ContentReport, link func(href, shown string), tra
 				remote[host] = true
 			}
 		}
-		if n.DataAtom == atom.Style && n.FirstChild != nil {
+		if n.Data == "style" && n.FirstChild != nil {
 			for _, u := range cssURLs(n.FirstChild.Data) {
 				if host := remoteHost(u); host != "" {
 					remote[host] = true
@@ -207,17 +206,21 @@ func walkHTML(n *html.Node, r *ContentReport, link func(href, shown string), tra
 			}
 		}
 	}
+	if n.Content != nil {
+		// A template's markup is its content's, not its children's.
+		walkHTML(n.Content, r, link, trackers, remote)
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		walkHTML(c, r, link, trackers, remote)
 	}
 }
 
 // textOf is an element's text.
-func textOf(n *html.Node) string {
+func textOf(n *dom.Node) string {
 	var b strings.Builder
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.TextNode {
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Type == dom.TextNode {
 			b.WriteString(n.Data)
 			b.WriteByte(' ')
 		}
@@ -258,7 +261,7 @@ func remoteHost(u string) string {
 
 // hiddenImage says an image is there to be loaded, not seen: a pixel, or
 // not shown at all.
-func hiddenImage(n *html.Node) bool {
+func hiddenImage(n *dom.Node) bool {
 	w, h := strings.TrimSuffix(attr(n, "width"), "px"), strings.TrimSuffix(attr(n, "height"), "px")
 	if w == "0" || w == "1" || h == "0" || h == "1" {
 		return true
