@@ -2,9 +2,12 @@ package mailcore
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"embed"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"hash/fnv"
@@ -13,7 +16,8 @@ import (
 	"sort"
 	"strings"
 
-	_ "modernc.org/sqlite" // pure Go: comms-maild stays cgo-free
+	datasql "goframework.io/data-sql" // R81: its KindOf costs this program every exported method (+1.9 MB)
+	_ "modernc.org/sqlite"            // data-sql's driver, pure Go: comms-maild stays cgo-free
 )
 
 // The on-disk cache is one SQLite database, mail.db, beside the raw .eml
@@ -38,37 +42,23 @@ import (
 
 const (
 	dbFileName = "mail.db"
-	// dbVersion is PRAGMA user_version for the schema below. 2 added the
-	// search index (message_text, messages.indexed).
+	// dbVersion is the schema's version, the last migration's (and
+	// PRAGMA user_version). 2 added the search index (message_text,
+	// messages.indexed).
 	dbVersion = 2
 )
 
-const dbSchema = `
-CREATE TABLE IF NOT EXISTS kv (
-	key   TEXT PRIMARY KEY,
-	value BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS messages (
-	id     TEXT PRIMARY KEY,
-	folder TEXT NOT NULL,
-	data   BLOB NOT NULL,
-	body   TEXT NOT NULL DEFAULT '',
-	html   TEXT NOT NULL DEFAULT '',
-	indexed INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS messages_folder ON messages(folder);
-CREATE TABLE IF NOT EXISTS folder_meta (
-	folder TEXT PRIMARY KEY,
-	data   BLOB NOT NULL
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS message_text USING fts5(
-	text, content='', contentless_delete=1, tokenize='trigram'
-);
-`
+// migrations are mail.db's schema, applied by goframework's data-sql and
+// recorded in its schema_migrations table. A cache made before (by
+// comms-maild up to 2026-11-11, which kept the version in user_version
+// alone) is baselined at the schema it has.
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
 // sqlCache is LocalStore's handle on mail.db and what it last wrote there.
 type sqlCache struct {
-	db *sql.DB
+	db *datasql.DB
 	// stamps is each message row's fingerprint as last written.
 	stamps map[MessageID]uint64
 	// kv is each collection's encoding as last written.
@@ -78,9 +68,18 @@ type sqlCache struct {
 	text map[MessageID]int64
 }
 
-// openSQLCache opens (creating) dir/mail.db with the schema in place. The
-// file is created 0600 before SQLite opens it; SQLite gives its -wal and
-// -shm files the database file's mode.
+// sqliteURL is data-sql's URL of a SQLite file at path, with SQLite's URI
+// parameters (none, or "?mode=ro&immutable=1"): the characters a file:
+// URI gives a meaning (%, ?, #) escaped.
+func sqliteURL(path, params string) string {
+	return "sqlite:" + strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(path)) + params
+}
+
+// openSQLCache opens (creating) dir/mail.db through goframework's data-sql,
+// with the schema in place. The file is created 0600 before SQLite opens
+// it; SQLite gives its -wal and -shm files the database file's mode.
+// data-sql sets WAL, synchronous NORMAL and a busy timeout of 5 s, as
+// comms-maild did before it, and writes through one connection.
 func openSQLCache(dir string) (*sqlCache, error) {
 	path := filepath.Join(dir, dbFileName)
 	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
@@ -89,49 +88,59 @@ func openSQLCache(dir string) (*sqlCache, error) {
 		return nil, err
 	}
 	_ = os.Chmod(path, 0o600)
+	ctx := context.Background()
 	// journal_size_limit: a WAL grown by one large write (the first index,
 	// a big sync) is cut back after its checkpoint, not kept at its largest.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=journal_size_limit(8388608)")
+	// One reader beside the writer: every read already happens under
+	// LocalStore.mu.
+	db, err := datasql.Open(ctx, sqliteURL(path, ""), datasql.Connections(1),
+		datasql.Setup("PRAGMA journal_size_limit = 8388608"))
 	if err != nil {
+		return nil, fmt.Errorf("mail: %s: %w", path, err)
+	}
+	migrations, err := datasql.ReadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		_ = db.Close()
 		return nil, err
 	}
-	// One connection: every write already happens under LocalStore.mu, and
-	// SQLite serialises writers anyway.
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(dbSchema); err != nil {
+	if _, err := db.Migrate(ctx, migrations, datasql.Baseline(baselineOf)); err != nil {
 		_ = db.Close()
+		if errors.Is(err, datasql.ErrNewerSchema) {
+			return nil, fmt.Errorf("mail: %s has a schema newer than this comms-maild (%d): %w", path, dbVersion, err)
+		}
 		return nil, fmt.Errorf("mail: %s: %w", path, err)
 	}
-	var v int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("mail: %s: %w", path, err)
+	return &sqlCache{db: db, stamps: map[MessageID]uint64{}, kv: map[string][]byte{}, text: map[MessageID]int64{}}, nil
+}
+
+// baselineOf tells the schema of a mail.db made before data-sql kept its
+// record: 0 for a new file, 1 without the search index, 2 with it; its
+// user_version when that is newer (Migrate then refuses it).
+func baselineOf(ctx context.Context, tx *datasql.Tx) (int64, error) {
+	var version int64
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, err
 	}
-	if v > dbVersion {
-		_ = db.Close()
-		return nil, fmt.Errorf("mail: %s has schema %d, newer than this comms-maild (%d)", path, v, dbVersion)
+	if version > dbVersion {
+		return version, nil
 	}
-	var hasIndexed int
-	if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('messages') WHERE name = 'indexed'").Scan(&hasIndexed); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("mail: %s: %w", path, err)
+	var messages, indexed int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'").Scan(&messages); err != nil {
+		return 0, err
 	}
-	if hasIndexed == 0 {
+	if messages == 0 {
+		return 0, nil
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('messages') WHERE name = 'indexed'").Scan(&indexed); err != nil {
+		return 0, err
+	}
+	if indexed == 0 {
 		// From schema 1. The rows are kept; the index fills on the next
 		// save, as every message with text then differs from what it
 		// holds (nothing).
-		if _, err := db.Exec("ALTER TABLE messages ADD COLUMN indexed INTEGER NOT NULL DEFAULT 0"); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("mail: %s: %w", path, err)
-		}
+		return 1, nil
 	}
-	if v < dbVersion {
-		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", dbVersion)); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-	}
-	return &sqlCache{db: db, stamps: map[MessageID]uint64{}, kv: map[string][]byte{}, text: map[MessageID]int64{}}, nil
+	return 2, nil
 }
 
 // kvSlots are LocalStore's small collections and where each lives.
@@ -164,10 +173,11 @@ func (s *LocalStore) kvSlots() []struct {
 // and reported; the next sync re-reads their messages from the server.
 func (s *LocalStore) loadSQL() error {
 	c := s.sqlc
+	ctx := context.Background()
 	var bad []string
 	for _, sl := range s.kvSlots() {
 		var raw []byte
-		err := c.db.QueryRow("SELECT value FROM kv WHERE key = ?", sl.key).Scan(&raw)
+		err := c.db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", sl.key).Scan(&raw)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -180,7 +190,7 @@ func (s *LocalStore) loadSQL() error {
 		}
 		c.kv[sl.key] = raw
 	}
-	rows, err := c.db.Query("SELECT id, data, body, html, indexed FROM messages ORDER BY rowid")
+	rows, err := c.db.QueryContext(ctx, "SELECT id, data, body, html, indexed FROM messages ORDER BY rowid")
 	if err != nil {
 		return err
 	}
@@ -262,94 +272,94 @@ func (s *LocalStore) saveSQL() error {
 		return nil
 	}
 
-	tx, err := c.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, w := range kvs {
-		if _, err := tx.Exec("INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", w.key, w.val); err != nil {
-			return err
-		}
-	}
-	if len(gone) > 0 {
-		del, err := tx.Prepare("DELETE FROM messages WHERE id = ? RETURNING rowid")
-		if err != nil {
-			return err
-		}
-		unindex, err := tx.Prepare("DELETE FROM message_text WHERE rowid = ?")
-		if err != nil {
-			return err
-		}
-		for _, id := range gone {
-			var rowid int64
-			switch err := del.QueryRow(string(id)).Scan(&rowid); err {
-			case nil:
-			case sql.ErrNoRows:
-				continue
-			default:
+	// One transaction, data-sql's Update (BEGIN IMMEDIATE on its one
+	// writer, run again on SQLITE_BUSY: the function changes nothing but
+	// the database).
+	if err := c.db.Update(context.Background(), func(ctx context.Context, tx *datasql.Tx) error {
+		for _, w := range kvs {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", w.key, w.val); err != nil {
 				return err
 			}
-			if c.text[id] != 0 {
-				if _, err := unindex.Exec(rowid); err != nil {
-					return err
-				}
-			}
 		}
-		_ = del.Close()
-		_ = unindex.Close()
-	}
-	if len(changed) > 0 {
-		// ON CONFLICT … DO UPDATE keeps a row's rowid, so the table keeps
-		// the order messages arrived in.
-		up, err := tx.Prepare(`INSERT INTO messages(id, folder, data, body, html, indexed) VALUES(?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO UPDATE SET folder = excluded.folder, data = excluded.data, body = excluded.body, html = excluded.html, indexed = excluded.indexed
-			RETURNING rowid`)
-		if err != nil {
-			return err
-		}
-		index, err := tx.Prepare("INSERT OR REPLACE INTO message_text(rowid, text) VALUES(?, ?)")
-		if err != nil {
-			return err
-		}
-		unindex, err := tx.Prepare("DELETE FROM message_text WHERE rowid = ?")
-		if err != nil {
-			return err
-		}
-		for _, i := range changed {
-			m := s.Messages[i]
-			ts := textStamp(&m)
-			var text string
-			if ts != c.text[m.ID] && ts != 0 {
-				text = DisplayBody(m)
-			}
-			body, html := m.Body, m.HTML
-			m.Body, m.HTML = "", ""
-			data, err := json.Marshal(m)
+		if len(gone) > 0 {
+			del, err := tx.PrepareContext(ctx, "DELETE FROM messages WHERE id = ? RETURNING rowid")
 			if err != nil {
 				return err
 			}
-			var rowid int64
-			if err := up.QueryRow(string(m.ID), string(m.Folder), data, body, html, ts).Scan(&rowid); err != nil {
+			unindex, err := tx.PrepareContext(ctx, "DELETE FROM message_text WHERE rowid = ?")
+			if err != nil {
 				return err
 			}
-			switch {
-			case ts == c.text[m.ID]:
-			case ts == 0:
-				if _, err := unindex.Exec(rowid); err != nil {
+			for _, id := range gone {
+				var rowid int64
+				switch err := del.QueryRow(string(id)).Scan(&rowid); err {
+				case nil:
+				case sql.ErrNoRows:
+					continue
+				default:
 					return err
 				}
-			default:
-				if _, err := index.Exec(rowid, text); err != nil {
-					return err
+				if c.text[id] != 0 {
+					if _, err := unindex.Exec(rowid); err != nil {
+						return err
+					}
 				}
 			}
+			_ = del.Close()
+			_ = unindex.Close()
 		}
-		_ = up.Close()
-		_ = index.Close()
-		_ = unindex.Close()
-	}
-	if err := tx.Commit(); err != nil {
+		if len(changed) > 0 {
+			// ON CONFLICT … DO UPDATE keeps a row's rowid, so the table keeps
+			// the order messages arrived in.
+			up, err := tx.PrepareContext(ctx, `INSERT INTO messages(id, folder, data, body, html, indexed) VALUES(?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET folder = excluded.folder, data = excluded.data, body = excluded.body, html = excluded.html, indexed = excluded.indexed
+			RETURNING rowid`)
+			if err != nil {
+				return err
+			}
+			index, err := tx.PrepareContext(ctx, "INSERT OR REPLACE INTO message_text(rowid, text) VALUES(?, ?)")
+			if err != nil {
+				return err
+			}
+			unindex, err := tx.PrepareContext(ctx, "DELETE FROM message_text WHERE rowid = ?")
+			if err != nil {
+				return err
+			}
+			for _, i := range changed {
+				m := s.Messages[i]
+				ts := textStamp(&m)
+				var text string
+				if ts != c.text[m.ID] && ts != 0 {
+					text = DisplayBody(m)
+				}
+				body, html := m.Body, m.HTML
+				m.Body, m.HTML = "", ""
+				data, err := json.Marshal(m)
+				if err != nil {
+					return err
+				}
+				var rowid int64
+				if err := up.QueryRow(string(m.ID), string(m.Folder), data, body, html, ts).Scan(&rowid); err != nil {
+					return err
+				}
+				switch {
+				case ts == c.text[m.ID]:
+				case ts == 0:
+					if _, err := unindex.Exec(rowid); err != nil {
+						return err
+					}
+				default:
+					if _, err := index.Exec(rowid, text); err != nil {
+						return err
+					}
+				}
+			}
+			_ = up.Close()
+			_ = index.Close()
+			_ = unindex.Close()
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	for _, w := range kvs {
@@ -384,7 +394,7 @@ func textStamp(m *Message) int64 {
 // textHits returns the messages whose indexed text contains q, ignoring
 // case (q of three or more characters: the index holds trigrams).
 func (c *sqlCache) textHits(q string) (map[MessageID]bool, error) {
-	rows, err := c.db.Query(`SELECT m.id FROM message_text t JOIN messages m ON m.rowid = t.rowid
+	rows, err := c.db.QueryContext(context.Background(), `SELECT m.id FROM message_text t JOIN messages m ON m.rowid = t.rowid
 		WHERE message_text MATCH ?`, `"`+strings.ReplaceAll(q, `"`, `""`)+`"`)
 	if err != nil {
 		return nil, err

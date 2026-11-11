@@ -2,13 +2,15 @@ package mailcore
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/xml"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	datasql "goframework.io/data-sql"
 )
 
 // Contacts from other mail clients' address books. The address book here is
@@ -33,13 +35,20 @@ func readThunderbirdAddressBooks() []Contact {
 }
 
 // openReadOnlySQLite opens another program's database without writing to
-// it or waiting on its lock (immutable: it is not changed while read).
-func openReadOnlySQLite(path string) (*sql.DB, error) {
+// it (SQLite's mode=ro and immutable=1), through goframework's data-sql.
+func openReadOnlySQLite(path string) (*datasql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
-	return sql.Open("sqlite", u.String())
+	return datasql.Open(context.Background(), sqliteURL(path, "?mode=ro&immutable=1"), datasql.Connections(1))
+}
+
+// sqlReader is what an importer reads another program's database with:
+// data-sql's DB (SQLite), or Akonadi's MySQL pool (*sql.DB).
+type sqlReader interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	Close() error
 }
 
 func readTBAddressBook(path string) []Contact {
@@ -48,7 +57,7 @@ func readTBAddressBook(path string) []Contact {
 		return nil
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT card, name, value FROM properties WHERE name IN ('PrimaryEmail','SecondEmail','DisplayName','FirstName','LastName')`)
+	rows, err := db.QueryContext(context.Background(), `SELECT card, name, value FROM properties WHERE name IN ('PrimaryEmail','SecondEmail','DisplayName','FirstName','LastName')`)
 	if err != nil {
 		return nil
 	}
@@ -108,7 +117,7 @@ func readEvolutionAddressBooks() []Contact {
 			if err != nil {
 				continue
 			}
-			rows, err := db.Query(`SELECT vcard FROM folder_id`)
+			rows, err := db.QueryContext(context.Background(), `SELECT vcard FROM folder_id`)
 			if err == nil {
 				for rows.Next() {
 					var v sql.NullString

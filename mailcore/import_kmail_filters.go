@@ -1,6 +1,7 @@
 package mailcore
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
@@ -376,7 +377,7 @@ func kconfigList(v string) []string {
 // akonadiDB is Akonadi's SQLite database, read-only: its collections (the
 // folders) and tags.
 type akonadiDB struct {
-	db *sql.DB
+	db sqlReader
 	// cast is the type a BLOB column is read as text with: TEXT in
 	// SQLite, CHAR in MySQL.
 	cast string
@@ -474,19 +475,21 @@ func defaultAkonadiSocket(data string) string {
 // or says why it cannot.
 func openAkonadiDB(configDir string) (*akonadiDB, string) {
 	src := akonadiSourceOf(configDir)
-	var db *sql.DB
+	var db sqlReader
 	cast := "TEXT"
 	switch src.driver {
 	case "sqlite":
-		var err error
-		if db, err = openReadOnlySQLite(src.path); err != nil {
+		lite, err := openReadOnlySQLite(src.path)
+		if err != nil {
 			return nil, "Akonadi's database (" + src.path + ") could not be opened."
 		}
+		db = lite
 	case "mysql":
-		var err error
-		if db, err = openAkonadiMySQL(src); err != nil {
+		pool, err := openAkonadiMySQL(src)
+		if err != nil {
 			return nil, "Akonadi keeps KMail's folders in its own MySQL server, which answers only while Akonadi runs: start KMail, then scan again."
 		}
+		db = pool
 		cast = "CHAR"
 	default:
 		return nil, "Akonadi keeps its database in " + src.driver + ", which comms-mail does not read."
@@ -502,10 +505,12 @@ func openAkonadiDB(configDir string) (*akonadiDB, string) {
 	return a, ""
 }
 
-// openAkonadiMySQL connects to Akonadi's MySQL server over its socket.
+// openAkonadiMySQL connects to Akonadi's MySQL server over its socket,
+// with go-sql-driver/mysql directly: data-sql's mysql:// URL reaches a
+// server over TCP only (R82).
 // The server runs with its grant tables off (any user is let in), and
 // nothing here writes: the session is made read-only too.
-func openAkonadiMySQL(src akonadiSource) (*sql.DB, error) {
+func openAkonadiMySQL(src akonadiSource) (*sql.DB, error) { // R82
 	cfg := mysql.NewConfig()
 	cfg.Net, cfg.Addr, cfg.DBName = "unix", src.socket, src.dbName
 	cfg.User = firstNonEmpty(os.Getenv("USER"), "akonadi")
@@ -526,7 +531,7 @@ func openAkonadiMySQL(src akonadiSource) (*sql.DB, error) {
 
 // load reads the resources and collections.
 func (a *akonadiDB) load() error {
-	rows, err := a.db.Query("SELECT id, name FROM ResourceTable")
+	rows, err := a.db.QueryContext(context.Background(), "SELECT id, name FROM ResourceTable")
 	if err != nil {
 		return err
 	}
@@ -538,7 +543,7 @@ func (a *akonadiDB) load() error {
 		}
 	}
 	rows.Close()
-	rows, err = a.db.Query(fmt.Sprintf("SELECT id, CAST(IFNULL(remoteId, '') AS %s), CAST(IFNULL(name, '') AS %s), IFNULL(parentId, 0), resourceId FROM CollectionTable", a.cast, a.cast))
+	rows, err = a.db.QueryContext(context.Background(), fmt.Sprintf("SELECT id, CAST(IFNULL(remoteId, '') AS %s), CAST(IFNULL(name, '') AS %s), IFNULL(parentId, 0), resourceId FROM CollectionTable", a.cast, a.cast))
 	if err != nil {
 		return err
 	}
@@ -607,8 +612,8 @@ func (a *akonadiDB) tagName(ref string) (string, bool) {
 		return "", false
 	}
 	var attr, gid string
-	_ = a.db.QueryRow(fmt.Sprintf("SELECT CAST(value AS %s) FROM TagAttributeTable WHERE tagId = ? AND CAST(type AS %s) = 'TAG'", a.cast, a.cast), id).Scan(&attr)
-	_ = a.db.QueryRow(fmt.Sprintf("SELECT CAST(IFNULL(gid, '') AS %s) FROM TagTable WHERE id = ?", a.cast), id).Scan(&gid)
+	_ = a.db.QueryRowContext(context.Background(), fmt.Sprintf("SELECT CAST(value AS %s) FROM TagAttributeTable WHERE tagId = ? AND CAST(type AS %s) = 'TAG'", a.cast, a.cast), id).Scan(&attr)
+	_ = a.db.QueryRowContext(context.Background(), fmt.Sprintf("SELECT CAST(IFNULL(gid, '') AS %s) FROM TagTable WHERE id = ?", a.cast), id).Scan(&gid)
 	// The attribute is ("Name" "icon" …); its first quoted string is the name.
 	if _, rest, ok := strings.Cut(attr, `"`); ok {
 		if name, _, ok := strings.Cut(rest, `"`); ok && strings.TrimSpace(name) != "" {

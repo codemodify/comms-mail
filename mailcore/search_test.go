@@ -1,6 +1,7 @@
 package mailcore
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -50,7 +51,7 @@ func TestSearchFindsTextFromTheIndex(t *testing.T) {
 
 	// The index answered those, and holds the text across a restart.
 	var n int
-	if err := st.sqlc.db.QueryRow("SELECT count(*) FROM messages WHERE indexed <> 0").Scan(&n); err != nil || n != 2 {
+	if err := st.sqlc.db.QueryRowContext(context.Background(), "SELECT count(*) FROM messages WHERE indexed <> 0").Scan(&n); err != nil || n != 2 {
 		t.Fatalf("indexed rows = %d (%v), want 2", n, err)
 	}
 	again := newTestLocalStore(t, dir)

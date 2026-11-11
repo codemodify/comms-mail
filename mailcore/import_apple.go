@@ -1,11 +1,13 @@
 package mailcore
 
 import (
-	"database/sql"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	datasql "goframework.io/data-sql"
 )
 
 // macOS keeps two things Mail import wants in Core Data SQLite databases:
@@ -18,7 +20,7 @@ import (
 // openSQLiteSnapshot opens a copy of another program's database, with its
 // write-ahead log so what was written lately is there too. close removes
 // the copy. A database too large to copy is opened in place, read-only.
-func openSQLiteSnapshot(path string) (db *sql.DB, closeDB func(), err error) {
+func openSQLiteSnapshot(path string) (db *datasql.DB, closeDB func(), err error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, err
@@ -47,7 +49,7 @@ func openSQLiteSnapshot(path string) (db *sql.DB, closeDB func(), err error) {
 			return nil, nil, err
 		}
 	}
-	db, err = sql.Open("sqlite", "file:"+cp)
+	db, err = datasql.Open(context.Background(), sqliteURL(cp, ""), datasql.Connections(1))
 	if err != nil {
 		gone()
 		return nil, nil, err
@@ -100,9 +102,9 @@ func readAppleAddressBook(path string) []Contact {
 	const cols = `SELECT IFNULL(r.ZFIRSTNAME, ''), IFNULL(r.ZMIDDLENAME, ''), IFNULL(r.ZLASTNAME, ''),
 		IFNULL(r.ZNICKNAME, ''), IFNULL(r.ZORGANIZATION, ''), IFNULL(r.ZDISPLAYFLAGS, 0), IFNULL(e.ZADDRESS, '')
 		FROM ZABCDEMAILADDRESS e JOIN ZABCDRECORD r ON r.Z_PK = e.ZOWNER`
-	rows, err := db.Query(cols + ` ORDER BY r.Z_PK, e.ZORDERINGINDEX`)
+	rows, err := db.QueryContext(context.Background(), cols+` ORDER BY r.Z_PK, e.ZORDERINGINDEX`)
 	if err != nil {
-		rows, err = db.Query(cols) // a version without the ordering column
+		rows, err = db.QueryContext(context.Background(), cols) // a version without the ordering column
 	}
 	if err != nil {
 		return nil
@@ -143,7 +145,7 @@ func appleAccounts4(path string) []ImportedAccount {
 		id, user, desc, kind string
 		props                map[string]any
 	}
-	rows, err := db.Query(`SELECT a.Z_PK, IFNULL(a.ZIDENTIFIER, ''), IFNULL(a.ZUSERNAME, ''), IFNULL(a.ZACCOUNTDESCRIPTION, ''),
+	rows, err := db.QueryContext(context.Background(), `SELECT a.Z_PK, IFNULL(a.ZIDENTIFIER, ''), IFNULL(a.ZUSERNAME, ''), IFNULL(a.ZACCOUNTDESCRIPTION, ''),
 		IFNULL(t.ZIDENTIFIER, '') FROM ZACCOUNT a JOIN ZACCOUNTTYPE t ON t.Z_PK = a.ZACCOUNTTYPE ORDER BY a.Z_PK`)
 	if err != nil {
 		return nil
@@ -173,7 +175,7 @@ func appleAccounts4(path string) []ImportedAccount {
 	if len(order) == 0 {
 		return nil
 	}
-	props, err := db.Query(`SELECT ZOWNER, IFNULL(ZKEY, ''), ZVALUE FROM ZACCOUNTPROPERTY WHERE ZOWNER IS NOT NULL`)
+	props, err := db.QueryContext(context.Background(), `SELECT ZOWNER, IFNULL(ZKEY, ''), ZVALUE FROM ZACCOUNTPROPERTY WHERE ZOWNER IS NOT NULL`)
 	if err != nil {
 		return nil
 	}

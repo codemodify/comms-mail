@@ -3344,7 +3344,7 @@ func (s *LocalStore) loadLocked() {
 	// Fold the write-ahead log into the database and cut it back, so a log
 	// grown by a large write before (a first index, a big sync) does not
 	// keep its size on disk until SQLite happens to reset it.
-	_, _ = c.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	_, _ = c.db.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)")
 	s.tags = mergeTagStore(s.tags)
 	RemoveOld(filepath.Join(s.dir, "open", "*"), OpenedKeep)
 	assignThreadIDs(s.Messages)
@@ -3416,7 +3416,7 @@ func (s *LocalStore) loadFolderMeta(id FolderID) folderMeta {
 		return m
 	}
 	var raw []byte
-	if err := s.sqlc.db.QueryRow("SELECT data FROM folder_meta WHERE folder = ?", string(id)).Scan(&raw); err != nil {
+	if err := s.sqlc.db.QueryRowContext(context.Background(), "SELECT data FROM folder_meta WHERE folder = ?", string(id)).Scan(&raw); err != nil {
 		return m
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -3434,13 +3434,13 @@ func (s *LocalStore) saveFolderMeta(id FolderID, m folderMeta) {
 	if err != nil {
 		return
 	}
-	_, _ = s.sqlc.db.Exec("INSERT INTO folder_meta(folder, data) VALUES(?, ?) ON CONFLICT(folder) DO UPDATE SET data = excluded.data", string(id), raw)
+	_, _ = s.sqlc.db.ExecContext(context.Background(), "INSERT INTO folder_meta(folder, data) VALUES(?, ?) ON CONFLICT(folder) DO UPDATE SET data = excluded.data", string(id), raw)
 }
 
 // dropFolderMetaLocked forgets how far folder id had synced.
 func (s *LocalStore) dropFolderMetaLocked(id FolderID) {
 	if s.sqlc != nil {
-		_, _ = s.sqlc.db.Exec("DELETE FROM folder_meta WHERE folder = ?", string(id))
+		_, _ = s.sqlc.db.ExecContext(context.Background(), "DELETE FROM folder_meta WHERE folder = ?", string(id))
 	}
 }
 func idSeq(id MessageID) int {

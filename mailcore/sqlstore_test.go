@@ -1,6 +1,7 @@
 package mailcore
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -82,7 +83,8 @@ func TestSaveWritesOnlyWhatChanged(t *testing.T) {
 	st.mu.Unlock()
 	changes := func() int {
 		var n int
-		if err := st.sqlc.db.QueryRow("SELECT total_changes()").Scan(&n); err != nil {
+		// The writer's count: data-sql writes through one connection.
+		if err := st.sqlc.db.SQL().QueryRow("SELECT total_changes()").Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -105,7 +107,7 @@ func TestSaveWritesOnlyWhatChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows int
-	_ = st.sqlc.db.QueryRow("SELECT count(*) FROM messages").Scan(&rows)
+	_ = st.sqlc.db.QueryRowContext(context.Background(), "SELECT count(*) FROM messages").Scan(&rows)
 	if rows != 199 {
 		t.Fatalf("after a delete the table has %d rows, want 199", rows)
 	}
