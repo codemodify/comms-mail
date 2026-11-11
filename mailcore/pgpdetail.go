@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/ProtonMail/go-crypto/openpgp/armor"
-	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	openpgp "goframework.io/cryptography-openpgp"
+	"goframework.io/cryptography-openpgp/armor"
+	"goframework.io/cryptography-openpgp/message"
+	"goframework.io/cryptography-openpgp/packet"
 )
 
 // What comms-mail's own engine says of an OpenPGP message besides whether
@@ -24,143 +25,139 @@ import (
 func pgpEncryption(data []byte) EncryptionCheck {
 	ec := EncryptionCheck{Format: FormatOpenPGP}
 	in := io.Reader(bytes.NewReader(data))
-	if bytes.Contains(data, []byte("-----BEGIN PGP")) {
+	if armor.IsArmored(data) {
 		block, err := armor.Decode(bytes.NewReader(data))
 		if err != nil {
 			return ec
 		}
 		in = block.Body
 	}
-	pr := packet.NewReader(in)
-	for {
-		p, err := pr.Next()
-		if err != nil {
-			return ec
-		}
-		switch k := p.(type) {
-		case *packet.EncryptedKey:
-			r := Recipient{Algorithm: pgpAlgoName(k.Algo)}
-			switch {
-			case len(k.KeyFingerprint) > 0:
-				r.Fingerprint = strings.ToUpper(hex.EncodeToString(k.KeyFingerprint))
-			case k.KeyId == 0:
-				r.KeyID = "hidden" // a recipient the message does not name
-			default:
-				r.KeyID = fmt.Sprintf("%016X", k.KeyId)
-			}
-			ec.Recipients = append(ec.Recipients, r)
-		case *packet.SymmetricKeyEncrypted:
-			ec.Recipients = append(ec.Recipients, Recipient{Passphrase: true})
-		case *packet.SymmetricallyEncrypted:
-			switch {
-			case k.Version == 2:
-				ec.Integrity = "aead"
-				ec.Cipher = strings.TrimSpace(pgpCipherName(k.Cipher) + " " + pgpModeName(k.Mode))
-			case k.IntegrityProtected:
-				ec.Integrity = "mdc"
-			default:
-				ec.Integrity = "none"
-			}
-			return ec
-		case *packet.AEADEncrypted:
-			ec.Integrity = "aead"
-			return ec
-		}
+	e, err := message.ReadEnvelope(in)
+	if e == nil {
+		return ec
 	}
+	for _, k := range e.Recipients {
+		if k.Passphrase {
+			ec.Recipients = append(ec.Recipients, Recipient{Passphrase: true})
+			continue
+		}
+		r := Recipient{Algorithm: pgpAlgoName(k.Algorithm)}
+		switch {
+		case len(k.Fingerprint) > 0:
+			r.Fingerprint = strings.ToUpper(hex.EncodeToString(k.Fingerprint))
+		case k.KeyID == 0:
+			r.KeyID = "hidden" // a recipient the message does not name
+		default:
+			r.KeyID = fmt.Sprintf("%016X", k.KeyID)
+		}
+		ec.Recipients = append(ec.Recipients, r)
+	}
+	if err != nil {
+		return ec
+	}
+	switch e.Version {
+	case 2:
+		ec.Integrity = "aead"
+		ec.Cipher = strings.TrimSpace(pgpCipherName(e.Cipher) + " " + pgpModeName(e.Mode))
+	case 20:
+		ec.Integrity = "aead"
+	case 1:
+		ec.Integrity = "mdc"
+	default:
+		ec.Integrity = "none"
+	}
+	return ec
 }
 
 func pgpAlgoName(a packet.PublicKeyAlgorithm) string {
 	switch a {
-	case packet.PubKeyAlgoRSA, packet.PubKeyAlgoRSAEncryptOnly, packet.PubKeyAlgoRSASignOnly:
+	case packet.RSA, packet.RSAEncryptOnly, packet.RSASignOnly:
 		return "RSA"
-	case packet.PubKeyAlgoElGamal:
+	case packet.Elgamal:
 		return "ElGamal"
-	case packet.PubKeyAlgoDSA:
+	case packet.DSA:
 		return "DSA"
-	case packet.PubKeyAlgoECDH:
+	case packet.ECDH:
 		return "ECDH"
-	case packet.PubKeyAlgoECDSA:
+	case packet.ECDSA:
 		return "ECDSA"
-	case packet.PubKeyAlgoEdDSA:
+	case packet.EdDSALegacy:
 		return "EdDSA"
-	case packet.PubKeyAlgoX25519:
+	case packet.X25519:
 		return "X25519"
-	case packet.PubKeyAlgoX448:
+	case packet.X448:
 		return "X448"
-	case packet.PubKeyAlgoEd25519:
+	case packet.Ed25519:
 		return "Ed25519"
-	case packet.PubKeyAlgoEd448:
+	case packet.Ed448:
 		return "Ed448"
-	case packet.PubKeyAlgoMlkem768X25519:
+	// the post-quantum composites (draft-ietf-openpgp-pqc), named though
+	// not read (R85)
+	case 35:
 		return "ML-KEM-768 + X25519"
-	case packet.PubKeyAlgoMlkem1024X448:
+	case 36:
 		return "ML-KEM-1024 + X448"
-	case packet.PubKeyAlgoMldsa65Ed25519:
+	case 30:
 		return "ML-DSA-65 + Ed25519"
-	case packet.PubKeyAlgoMldsa87Ed448:
+	case 31:
 		return "ML-DSA-87 + Ed448"
 	}
 	return fmt.Sprintf("algorithm %d", a)
 }
 
-func pgpCipherName(c packet.CipherFunction) string {
+func pgpCipherName(c packet.Cipher) string {
 	switch c {
-	case packet.CipherAES128:
+	case packet.AES128:
 		return "AES-128"
-	case packet.CipherAES192:
+	case packet.AES192:
 		return "AES-192"
-	case packet.CipherAES256:
+	case packet.AES256:
 		return "AES-256"
-	case packet.CipherCAST5:
+	case packet.CAST5:
 		return "CAST5"
-	case packet.Cipher3DES:
+	case packet.TripleDES:
 		return "3DES"
 	}
 	return ""
 }
 
-func pgpModeName(m packet.AEADMode) string {
+func pgpModeName(m packet.AEAD) string {
 	switch m {
-	case packet.AEADModeOCB:
+	case packet.OCB:
 		return "OCB"
-	case packet.AEADModeGCM:
+	case packet.GCM:
 		return "GCM"
-	case packet.AEADModeEAX:
+	case packet.EAX:
 		return "EAX"
 	}
 	return ""
 }
 
-// pgpSignatureDetail fills in when signature p was made and with what,
-// and the key of signer's that made it: its size and its dates.
-func pgpSignatureDetail(c *SignatureCheck, p *packet.Signature, signer *openpgp.Entity) {
+// pgpSignatureDetail fills in when v's signature was made and with what,
+// and the key that made it: its size and its dates.
+func pgpSignatureDetail(c *SignatureCheck, v *openpgp.Verification) {
+	p := v.Signature
 	if p == nil {
 		return
 	}
-	c.SignedAt = p.CreationTime
-	c.Hash = p.Hash.String()
-	c.Algorithm = pgpAlgoName(p.PubKeyAlgo)
-	if signer == nil {
+	c.SignedAt = p.Created
+	c.Hash = p.Hash.CryptoHash().String()
+	c.Algorithm = pgpAlgoName(p.Algorithm)
+	if v.Key == nil || v.Signer == nil {
 		return
 	}
-	key, self := signer.PrimaryKey, (*packet.Signature)(nil)
-	if id := signer.PrimaryIdentity(); id != nil {
-		self = id.SelfSignature
-	}
-	if p.IssuerKeyId != nil && key.KeyId != *p.IssuerKeyId {
-		for _, sub := range signer.Subkeys {
-			if sub.PublicKey != nil && sub.PublicKey.KeyId == *p.IssuerKeyId {
-				key, self = sub.PublicKey, sub.Sig
+	c.KeyBits = v.Signer.BitLength()
+	c.KeyCreated = v.Signer.Created
+	expires := v.Key.Expires()
+	for _, sub := range v.Key.Subkeys {
+		if sub.Public == v.Signer && sub.Binding != nil {
+			expires = time.Time{}
+			if sub.Binding.KeyLifetime > 0 {
+				expires = sub.Public.Created.Add(sub.Binding.KeyLifetime)
 			}
 		}
 	}
-	if bits, err := key.BitLength(); err == nil {
-		c.KeyBits = int(bits)
-	}
-	c.KeyCreated = key.CreationTime
-	if self != nil && self.KeyLifetimeSecs != nil && *self.KeyLifetimeSecs > 0 {
-		c.KeyExpires = key.CreationTime.Add(time.Duration(*self.KeyLifetimeSecs) * time.Second)
-	}
+	c.KeyExpires = expires
 }
 
 // openedPGP marks which of ec's recipients the key with opened.

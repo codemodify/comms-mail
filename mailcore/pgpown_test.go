@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	openpgp "goframework.io/cryptography-openpgp"
+	"goframework.io/cryptography-openpgp/armor"
+	"goframework.io/cryptography-openpgp/message"
 
 	"github.com/codemodify/comms-mail/internal/svtest"
 )
@@ -31,15 +32,13 @@ func ownPGPStore(t *testing.T, f *fakeSMTP) *LocalStore {
 }
 
 // armoredPublic is e's public key, armoured.
-func armoredPublic(t *testing.T, e *openpgp.Entity) []byte {
+func armoredPublic(t *testing.T, e *openpgp.Key) []byte {
 	t.Helper()
-	var b bytes.Buffer
-	w, _ := armor.Encode(&b, openpgp.PublicKeyType, nil)
-	if err := e.Serialize(w); err != nil {
+	b, err := e.Armored()
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = w.Close()
-	return b.Bytes()
+	return b
 }
 
 // The key comms-mail makes is yours: listed for its address, its private
@@ -94,7 +93,7 @@ func TestOwnOpenPGPSigns(t *testing.T) {
 func TestOwnOpenPGPEncrypts(t *testing.T) {
 	smtp := startFakeSMTP(t)
 	st := ownPGPStore(t, smtp)
-	bob, err := openpgp.NewEntity("Bob", "", "bob@example.org", pgpConfig())
+	bob, err := openpgp.NewKey("Bob", "", "bob@example.org", pgpKeyOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,13 +120,13 @@ func TestOwnOpenPGPEncrypts(t *testing.T) {
 	f2, b2 := splitEntity(parts[1])
 	data, _ := decodedBody(f2, b2)
 	block, _ := armor.Decode(bytes.NewReader(data))
-	md, err := openpgp.ReadMessage(block.Body, openpgp.EntityList{bob}, nil, nil)
+	md, err := message.Decrypt(block.Body, openpgp.Keyring{bob}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var inner bytes.Buffer
-	_, _ = inner.ReadFrom(md.UnverifiedBody)
-	if !strings.Contains(inner.String(), "blue door") || !strings.Contains(inner.String(), "Subject: The plan") || !md.IsSigned {
+	_, _ = inner.ReadFrom(md.Body)
+	if !strings.Contains(inner.String(), "blue door") || !strings.Contains(inner.String(), "Subject: The plan") || !md.Signed {
 		t.Fatalf("Bob reads:\n%s", inner.String())
 	}
 	// The writer's own copy opens too, signed by the writer.
@@ -166,17 +165,17 @@ func TestOwnOpenPGPEncrypts(t *testing.T) {
 func TestOwnOpenPGPLearnsKeysFromMail(t *testing.T) {
 	smtp := startFakeSMTP(t)
 	st := ownPGPStore(t, smtp)
-	carol, _ := openpgp.NewEntity("Carol", "", "carol@example.net", pgpConfig())
+	carol, _ := openpgp.NewKey("Carol", "", "carol@example.net", pgpKeyOptions())
 	// Carol's message, signed by her and offering her key.
 	entity := []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nSee you at noon.\r\n")
-	var sig bytes.Buffer
-	if err := openpgp.ArmoredDetachSign(&sig, carol, bytes.NewReader(entity), nil); err != nil {
+	sig, err := openpgp.SignDetachedArmored(carol, bytes.NewReader(entity), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 	var key bytes.Buffer
 	_ = carol.Serialize(&key)
 	ctype, body := signedMultipart(entity, "application/pgp-signature", "pgp-sha256",
-		append([]byte("Content-Type: application/pgp-signature\r\n\r\n"), sig.Bytes()...))
+		append([]byte("Content-Type: application/pgp-signature\r\n\r\n"), sig...))
 	head := []mimeField{{name: "From", raw: "From: Carol <carol@example.net>\r\n"}, {name: "Subject", raw: "Subject: Lunch\r\n"}}
 	ac := "Autocrypt: addr=carol@example.net; keydata=" + b64(key.Bytes())
 	raw := wrapMessage(head, false, ctype, []string{ac}, body)
@@ -342,9 +341,9 @@ func TestOwnOpenPGPWithGnuPG(t *testing.T) {
 	}
 }
 
-func mustEntity(t *testing.T, addr string) *openpgp.Entity {
+func mustEntity(t *testing.T, addr string) *openpgp.Key {
 	t.Helper()
-	e, err := openpgp.NewEntity("", "", addr, pgpConfig())
+	e, err := openpgp.NewKey("", "", addr, pgpKeyOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,8 +387,8 @@ func TestOwnOpenPGPSignsSevenBit(t *testing.T) {
 func TestAutocryptOnlyForTheSender(t *testing.T) {
 	smtp := startFakeSMTP(t)
 	st := ownPGPStore(t, smtp)
-	both, _ := openpgp.NewEntity("Carol", "", "carol@example.net", pgpConfig())
-	_ = both.AddUserId("Mallory", "", "mallory@example.com", pgpConfig())
+	both, _ := openpgp.NewKey("Carol", "", "carol@example.net", pgpKeyOptions())
+	_ = both.AddUserID("Mallory", "", "mallory@example.com")
 	var key bytes.Buffer
 	_ = both.Serialize(&key)
 	head := []mimeField{{name: "From", raw: "From: mallory@example.com\r\n"}}

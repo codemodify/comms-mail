@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-mail/internal/cms"
-	pkcs12 "software.sslmate.com/src/go-pkcs12"
+	pkcs12 "goframework.io/cryptography-pkcs12"
 )
 
 // comms-mail's own S/MIME (RFC 8551), on its own CMS (internal/cms):
@@ -249,7 +249,7 @@ func (s *LocalStore) importSMIMEOwnOrCerts(data, password []byte) (int, error) {
 		}
 		return n, nil
 	}
-	key, cert, cas, err := pkcs12.DecodeChain(data, string(password))
+	key, cert, cas, err := pkcs12.Decode(data, string(password))
 	if err != nil {
 		if errors.Is(err, pkcs12.ErrIncorrectPassword) {
 			if len(password) == 0 {
@@ -287,7 +287,7 @@ func (s *LocalStore) exportSMIMEBackup(id string, passphrase []byte) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	return pkcs12.Modern.Encode(oc.key, oc.cert, oc.chain, string(passphrase))
+	return pkcs12.Encode(oc.key, oc.cert, oc.chain, string(passphrase), nil)
 }
 
 // ---- reading ----

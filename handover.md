@@ -246,11 +246,11 @@ where it falls short):
 | logging-*, xtend-errors | logfile.go | |
 
 **Not in goframework at all**: an IMAP client, a POP3 client, an HTML
-engine for mail; and, filed 2026-11-11 (ledger rows): OpenPGP, CMS and
-PKCS #12 (go-crypto, go-pkcs12, internal/cms; the HTML parser, R83, is
-codecs-text-html since 2026-11-12;
-R85, for the owner: comms-mail argues the formats pass the boundary and
-the MIME wrappings stay the app's).
+engine for mail; CMS (internal/cms, the app's own, standard library only,
+until a second suite app needs it: R85's decision). OpenPGP and PKCS #12
+are the framework's since R85 (cryptography-openpgp, cryptography-pkcs12;
+see "R85 adopted" below); the PGP/MIME and S/MIME wrappings and key
+discovery (Autocrypt) stay here.
 
 ## Checking for framework changes
 
@@ -515,3 +515,45 @@ the old modules).
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
   whole (mailui's included, under the safe prefix with a short TMPDIR).
 - Left: R85 (OpenPGP, CMS, PKCS #12) for the owner.
+
+## R85 adopted, 2026-11-12 (cryptography-openpgp, cryptography-pkcs12)
+- The owner approved R85: OpenPGP and PKCS #12 moved to the framework, CMS
+  stays in internal/cms, and the PGP/MIME (RFC 3156) and S/MIME (RFC 8551)
+  wrappings and key discovery stay here. pgpown.go, pgpdetail.go and
+  smimeown.go are on goframework's cryptography-openpgp (packages openpgp,
+  armor, message, secret, packet) and cryptography-pkcs12 in place of
+  ProtonMail's go-crypto and go-pkcs12. go.mod: github.com/ProtonMail/go-crypto,
+  software.sslmate.com/src/go-pkcs12, github.com/cloudflare/circl and
+  golang.org/x/crypto gone (`go list -deps -test ./...`: no package of
+  theirs left; go.sum pruned by hand, no tidy).
+- Behaviour kept: keys made as before (version 4, Ed25519 to sign, ECDH on
+  Curve25519 to encrypt, `pgpKeyOptions`); kept with their secret part
+  unprotected where comms-mail keeps keys (an imported locked key is
+  unlocked, then `secret.Unprotect`); backups locked as GnuPG locks a
+  version 4 key (CFB, SHA-1 check, iterated SHA-256); signatures SHA-256
+  (`pgp-sha256`), and SHA-384/512 with their micalg for P-384/P-521 keys
+  (go-crypto signed those with SHA-256, too short for the curve);
+  encryption in v1 SEIPD as before, which every mail client reads (v2 only
+  when a recipient's key is version 6, which takes nothing else); the
+  reading pane's statuses, hash names ("SHA-256") and algorithm names
+  unchanged. May differ: a key's KeyBits is the curve's size for elliptic
+  curve keys (255 for Ed25519), not checked against go-crypto's count.
+- Checked against what the old code wrote: mailcore/testdata/r85 (made by
+  a one-off program calling go-crypto v1.5.2 and go-pkcs12 v0.7.3 as these
+  files did, not kept: it needed the old modules) and
+  TestR85OldOpenPGPReads, TestR85OldSMIMEBackupReads: a kept key, its
+  public half, a signature, a signed and encrypted message, a locked
+  backup (and a wrong passphrase), an S/MIME .p12 backup. That found a
+  framework bug at once (go-crypto's salt notation was misread, so its
+  keys did not load; cryptography-openpgp f82730f). TestOwnOpenPGPWithGnuPG
+  and TestOwnSMIMEWithOpenSSL pass as before.
+- Sizes, stripped, linux/amd64, CGO_ENABLED=0, -trimpath, the same
+  workspace: comms-maild 18,657,440 -> 17,559,712 bytes (-1.10 MB),
+  comms-mail 41,283,744 -> 40,243,360 (-1.04 MB).
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...`
+  whole (under the safe prefix with a short TMPDIR): mailui and
+  internal/cms passed, mailcore passed on its own run. Found on the way,
+  not R85's: TestFocusedFolderIsWatched is flaky (it failed once in the
+  whole run, and fails about one run in four of -count=5 at e42bfd0 too,
+  before any of this): its 5 s wait for the fake server's EXAMINE of the
+  focused folder sometimes never sees it. Next: look at it.

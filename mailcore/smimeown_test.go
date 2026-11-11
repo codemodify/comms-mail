@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-mail/internal/cms"
-	pkcs12 "software.sslmate.com/src/go-pkcs12"
+	pkcs12 "goframework.io/cryptography-pkcs12"
 )
 
 // testCA is a throwaway certificate authority, trusted for the test.
@@ -91,7 +91,7 @@ func ownSMIMEStore(t *testing.T, f *fakeSMTP, ca testCA) *LocalStore {
 		t.Fatal(err)
 	}
 	cert, key := ca.issue(t, "Ada", "ada@example.com", true)
-	p12, err := pkcs12.Modern.Encode(key, cert, []*x509.Certificate{ca.cert}, "p12 secret")
+	p12, err := pkcs12.Encode(key, cert, []*x509.Certificate{ca.cert}, "p12 secret", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestOwnSMIMESigns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, cert, _, err := pkcs12.DecodeChain(data, "a backup passphrase"); err != nil || certID(cert) != v.Addresses[0].SMIME[0].SHA256 {
+	if _, cert, _, err := pkcs12.Decode(data, "a backup passphrase"); err != nil || certID(cert) != v.Addresses[0].SMIME[0].SHA256 {
 		t.Fatalf("backup: %v", err)
 	}
 }
