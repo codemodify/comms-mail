@@ -1,0 +1,322 @@
+[
+  {
+    "passphrase": "correct horse battery",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 1024,
+    "threads": 1,
+    "key": "87e268f26133ac3646fc872f25bc8558b64e19088887261e9b719ff902df6ff9"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 1024,
+    "threads": 1,
+    "key": "93e1ad80c426a0ca0ac0956304a17ff30c3d825d882facf58103407323d1e784"
+  },
+  {
+    "passphrase": "x",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 1024,
+    "threads": 1,
+    "key": "086bfd6774dbdc581e68bee712a8626ccdd18ddf0d278d7a9e68c881c79ef3af"
+  },
+  {
+    "passphrase": "",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 1024,
+    "threads": 1,
+    "key": "25ae59926b394ba8d9107a05305192d59662e06f668f885d1dbfedd7a162b8c2"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 3,
+    "memoryKiB": 65536,
+    "threads": 4,
+    "key": "04dedd45c81de54f0f79f3f30189beac711570a7bd04cbf1f76d16aa7b076b45"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "30313233343536373839616263646566",
+    "time": 3,
+    "memoryKiB": 65536,
+    "threads": 4,
+    "key": "5d786b26ff579e94614d3d49fa991b90f4bcaefbba85ce57821d38ebc726ed76"
+  },
+  {
+    "passphrase": "x",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 3,
+    "memoryKiB": 65536,
+    "threads": 4,
+    "key": "29d9c5ada04083e7abec6c79d7020d112a8b1c7b66a110fabc5bd15e15143621"
+  },
+  {
+    "passphrase": "",
+    "salt": "30313233343536373839616263646566",
+    "time": 3,
+    "memoryKiB": 65536,
+    "threads": 4,
+    "key": "4eac87f36d46ef91267319337faa464985bfc4beba251f5b0b9b0fc12829449b"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "30313233343536373839616263646566",
+    "time": 2,
+    "memoryKiB": 4096,
+    "threads": 2,
+    "key": "ad662395ece0b0e32817597ad80fff4bdb854002b54fc4241b321d2fc217aa27"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 2,
+    "memoryKiB": 4096,
+    "threads": 2,
+    "key": "b72a3b137dc38e6c297d7fd3cf8a03cd75f0765de29ea6cf44818eba2a8c1d73"
+  },
+  {
+    "passphrase": "x",
+    "salt": "30313233343536373839616263646566",
+    "time": 2,
+    "memoryKiB": 4096,
+    "threads": 2,
+    "key": "e7a422bf8d7427b0f41f2e2b6e448b3b8dd9ac58704e0a493bd39af693da8dab"
+  },
+  {
+    "passphrase": "",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 2,
+    "memoryKiB": 4096,
+    "threads": 2,
+    "key": "c30379e7079d2853ae0f73f394187480d1eb6d6a12fbd17e1d5207cd51d9861c"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 8,
+    "threads": 1,
+    "key": "40d158c4298aec726bb13f887a51460ed2107385bb9cf9ba734c6dc5f874c9ae"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 8,
+    "threads": 1,
+    "key": "507040a5ac7426e586394c2ae79ac56e969c9e1e59efc3648810b927f1a27000"
+  },
+  {
+    "passphrase": "x",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 8,
+    "threads": 1,
+    "key": "1a7d27fb50861b417b591fa1746f9a67d2a3bb9d3f394fd542bcc946948e4070"
+  },
+  {
+    "passphrase": "",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 8,
+    "threads": 1,
+    "key": "d440eba67886df93d643dcb8a69b02af68c16d284cd6f68659553e245bf9efc0"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 32,
+    "threads": 4,
+    "key": "bac78e0b2632df72912e91010adb36a99e6e88e53b4b4a71b848382db0283f86"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 32,
+    "threads": 4,
+    "key": "07e040db0b3110224d30478c8654986a45e305eb23bb81d89f18d34cf1723bdc"
+  },
+  {
+    "passphrase": "x",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 32,
+    "threads": 4,
+    "key": "8bc74770670d490281fd8870f773a94f026f02c79a9f0820e2cb09dd02103250"
+  },
+  {
+    "passphrase": "",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 32,
+    "threads": 4,
+    "key": "1f99a24f766f6b1be7cf724e334e67f3d8febe172d3be3edf7ca30ef6a62def9"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 4,
+    "memoryKiB": 2048,
+    "threads": 8,
+    "key": "8a13fa540811550e9781df3fb4e8f14ec1145a43c27653d7f911a6304d5255a1"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "30313233343536373839616263646566",
+    "time": 4,
+    "memoryKiB": 2048,
+    "threads": 8,
+    "key": "2b6f1aa5ab40e8a968160e21fe3e96ed5b5f5d71d61cf5f2907215d0f4e08470"
+  },
+  {
+    "passphrase": "x",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 4,
+    "memoryKiB": 2048,
+    "threads": 8,
+    "key": "fb7483a9ebfe03f3a1cd29422493c2aa3a3cebfe029748a07ff126f639b1b7dd"
+  },
+  {
+    "passphrase": "",
+    "salt": "30313233343536373839616263646566",
+    "time": 4,
+    "memoryKiB": 2048,
+    "threads": 8,
+    "key": "566f5b48313fbedeacd2af6c7592ca7ffaef18cda78c000c39b877d510131a3e"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 1023,
+    "threads": 3,
+    "key": "c32a36b9bf6f6770e93dda849039382d3d50cd332e6ce023cca31346954b0fd5"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 1023,
+    "threads": 3,
+    "key": "f07e60f7ab00f12d252143a861aae2b70c275aed23bc1e5fbd817366262e4e2e"
+  },
+  {
+    "passphrase": "x",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 1023,
+    "threads": 3,
+    "key": "b903c90fabce6889828087d3196c30d2e9ca7c1259cd72e80ee3aada64ca3961"
+  },
+  {
+    "passphrase": "",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 1023,
+    "threads": 3,
+    "key": "7a4287ea06c3de9bbec1ee6105cb3a42b6ccda93068f433bf01ded04f3cc8365"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 2,
+    "memoryKiB": 777,
+    "threads": 1,
+    "key": "9a9f0a96205afbeb58a5dacb26329cb13f08963ce53496736008d505f7d2a835"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "30313233343536373839616263646566",
+    "time": 2,
+    "memoryKiB": 777,
+    "threads": 1,
+    "key": "0b93fb625ce12977296c3ca115b04803a0dab9e86140532d70e2b0f14060277a"
+  },
+  {
+    "passphrase": "x",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 2,
+    "memoryKiB": 777,
+    "threads": 1,
+    "key": "f96656f5fdada73ea430c1858471c2c8fe7e86921045cf8f4e7c5df48e47a2b9"
+  },
+  {
+    "passphrase": "",
+    "salt": "30313233343536373839616263646566",
+    "time": 2,
+    "memoryKiB": 777,
+    "threads": 1,
+    "key": "fe3957cfa641fd9bf21051e11f4e2b701e31d0c646e4b67860abf7c8ffd992dd"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 300,
+    "threads": 5,
+    "key": "5289a3185f67cbb5e37520402ba77792f61e986578e620461a70cfa26d7867c4"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 300,
+    "threads": 5,
+    "key": "bedc4048d991f04a13a1f5d7130848ce20a34538bab050cc4230dc9c50f71424"
+  },
+  {
+    "passphrase": "x",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 300,
+    "threads": 5,
+    "key": "eda6519fc902c17037fba3b66e1c74ba5f5cbb2ad3dd22be6b2968347cfc4e41"
+  },
+  {
+    "passphrase": "",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 300,
+    "threads": 5,
+    "key": "2c27bc235bac00a69b97f57e4fec0093c27821d1feb8055af927c818fb3817a6"
+  },
+  {
+    "passphrase": "correct horse battery",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 64,
+    "threads": 8,
+    "key": "d73ad36772aa5d53e23b8ab5ec6212339b8accd3de816040adcdbd4c0f497ebd"
+  },
+  {
+    "passphrase": "pässwörd ünïcödé 秘密",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 64,
+    "threads": 8,
+    "key": "f5ec3c62f713daa8d2928332b2e37e89b18ec889306aeec56dfcb94a0a9077e3"
+  },
+  {
+    "passphrase": "x",
+    "salt": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "time": 1,
+    "memoryKiB": 64,
+    "threads": 8,
+    "key": "eb793a6260da129b43ef5f9fa14667c283c2979aba1dda1b80926bf1238035fe"
+  },
+  {
+    "passphrase": "",
+    "salt": "30313233343536373839616263646566",
+    "time": 1,
+    "memoryKiB": 64,
+    "threads": 8,
+    "key": "b241b3a8f3b6e71f0f474129b16248764b167b9951e363048956fe60bc8e7215"
+  }
+]

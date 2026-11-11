@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "kdf": {
+    "name": "argon2id",
+    "salt": "MDXFCInb7g3JBNr77jvEqg==",
+    "time": 1,
+    "memoryKiB": 1024,
+    "threads": 1
+  },
+  "nonce": "O6CxzAz0o7WP2laI",
+  "data": "Vs606G44pR54iHmwdEihbuOb0A+JSby8Y7pOQeuZYTH1j9OQJ735gJ06LtvHB0YfbAoZMUGJ6/HED1dTzw7oyk5hs9KEGdJfyQ=="
+}

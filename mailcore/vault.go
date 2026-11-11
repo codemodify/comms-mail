@@ -14,7 +14,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/argon2"
+	"goframework.io/cryptography-kdf-argon2"
 )
 
 // The vault is where comms-mail keeps its secrets: account passwords,
@@ -138,7 +138,10 @@ func (v *Vault) Create(passphrase string, entries map[string]string) error {
 			data[k] = val
 		}
 	}
-	key := deriveVaultKey(passphrase, kdf)
+	key, err := deriveVaultKey(passphrase, kdf)
+	if err != nil {
+		return err
+	}
 	if err := v.writeLocked(key, kdf, data); err != nil {
 		return err
 	}
@@ -154,7 +157,10 @@ func (v *Vault) Unlock(passphrase string) error {
 	if err != nil {
 		return err
 	}
-	key := deriveVaultKey(passphrase, f.KDF)
+	key, err := deriveVaultKey(passphrase, f.KDF)
+	if err != nil {
+		return err
+	}
 	data, err := openVault(key, f)
 	if err != nil {
 		return err
@@ -234,7 +240,12 @@ func (v *Vault) ChangePassphrase(old, next string) error {
 	if err != nil {
 		return err
 	}
-	data, err := openVault(deriveVaultKey(old, f.KDF), f)
+	oldKey, err := deriveVaultKey(old, f.KDF)
+	if err != nil {
+		return err
+	}
+	data, err := openVault(oldKey, f)
+	clear(oldKey)
 	if err != nil {
 		return err
 	}
@@ -244,7 +255,10 @@ func (v *Vault) ChangePassphrase(old, next string) error {
 	if _, err := rand.Read(kdf.Salt); err != nil {
 		return err
 	}
-	key := deriveVaultKey(next, kdf)
+	key, err := deriveVaultKey(next, kdf)
+	if err != nil {
+		return err
+	}
 	if err := v.writeLocked(key, kdf, data); err != nil {
 		return err
 	}
@@ -274,8 +288,15 @@ func checkPassphrase(p string) error {
 	return nil
 }
 
-func deriveVaultKey(passphrase string, kdf kdfParams) []byte {
-	return argon2.IDKey([]byte(passphrase), kdf.Salt, kdf.Time, kdf.MemoryKiB, kdf.Threads, 32)
+// deriveVaultKey is the vault's AES-256 key: Argon2id (RFC 9106, version
+// 0x13) of the passphrase, 32 bytes, at the cost the file records, its
+// threads the lanes. The keys are x/crypto's argon2.IDKey's, which made
+// the vaults before goframework's module, byte for byte
+// (testdata/compat/argon2id.json); readFileLocked refuses the one cost
+// x/crypto took and RFC 9106 does not (memory under 8 KiB a lane).
+func deriveVaultKey(passphrase string, kdf kdfParams) ([]byte, error) {
+	return argon2.Key(argon2.Params{Type: argon2.ID, Memory: kdf.MemoryKiB, Passes: kdf.Time, Lanes: uint32(kdf.Threads)},
+		argon2.Input{Password: []byte(passphrase), Salt: kdf.Salt}, 32)
 }
 
 // vaultAAD binds the file's version and KDF settings to its contents.
@@ -300,7 +321,8 @@ func (v *Vault) readFileLocked() (vaultFile, error) {
 		return f, fmt.Errorf("mail: the vault file is damaged: %w", err)
 	}
 	if f.Version != 1 || f.KDF.Name != "argon2id" || len(f.KDF.Salt) < 16 ||
-		f.KDF.Time == 0 || f.KDF.MemoryKiB == 0 || f.KDF.Threads == 0 || f.KDF.MemoryKiB > 4<<20 {
+		f.KDF.Time == 0 || f.KDF.MemoryKiB == 0 || f.KDF.Threads == 0 || f.KDF.MemoryKiB > 4<<20 ||
+		f.KDF.MemoryKiB < 8*uint32(f.KDF.Threads) {
 		return f, errors.New("mail: the vault file is not one this comms-mail can read")
 	}
 	return f, nil
