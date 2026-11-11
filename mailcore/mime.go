@@ -15,26 +15,34 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	charsets "goframework.io/codecs-text-charsets"
 	email "goframework.io/codecs-text-email"
-	"golang.org/x/text/encoding/htmlindex"
-	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/htmlindex" // R80: multibyte charsets
+	"golang.org/x/text/encoding/ianaindex" // R80: multibyte charsets
 )
 
 var wordDec = &mime.WordDecoder{
 	CharsetReader: charsetReader,
 }
 
-// charsetReader decodes a part's charset through golang.org/x/text until
-// codecs-text-email reads messages, with codecs-text-charsets. // R73
+// charsetReader decodes a part's charset: the 8-bit pages through
+// goframework's codecs-text-charsets, as WHATWG's encoding standard reads
+// them (ISO-8859-1's and ASCII's labels as windows-1252, as browsers and
+// Thunderbird do); the multibyte ones (ISO-2022-JP, Shift_JIS, EUC-JP,
+// GBK, GB18030, Big5, EUC-KR) and UTF-16, which it lacks, through
+// golang.org/x/text (R80). codecs-text-email will read messages (R73).
 func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	charset = strings.TrimSpace(charset)
 	if charset == "" || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "us-ascii") {
 		return input, nil
 	}
-	if e, err := ianaindex.MIME.Encoding(charset); err == nil && e != nil {
+	if page := charsets.Lookup(charset); page != nil {
+		return page.Reader(input), nil
+	}
+	if e, err := ianaindex.MIME.Encoding(charset); err == nil && e != nil { // R80
 		return e.NewDecoder().Reader(input), nil
 	}
-	if e, err := htmlindex.Get(charset); err == nil && e != nil {
+	if e, err := htmlindex.Get(charset); err == nil && e != nil { // R80
 		return e.NewDecoder().Reader(input), nil
 	}
 	return input, nil
