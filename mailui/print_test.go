@@ -9,6 +9,7 @@ import (
 	"github.com/codemodify/comms-mail/mailcore"
 	pdf "goframework.io/codecs-document-pdf"
 	printing "goframework.io/desktop-ui-print"
+	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )
 
@@ -87,33 +88,43 @@ func TestPrintLayout(t *testing.T) {
 }
 
 // The job desktop-ui-print gets draws the message as text: a PDF of it
-// reads back the subject, the headers and the text, on every page asked;
-// on a paper smaller than the one it was laid out for (Letter is shorter
-// than A4) it still draws, shrunk.
+// reads back the subject, the headers and the text, on every page; the
+// dialog is told the pages on A4 (where it starts) as an estimate, and the
+// message is laid out again for the paper chosen (Paginate, R74): as
+// many pages as Letter, or A4 turned, gives it, every one drawn.
 func TestPrintJobWritesTheMessage(t *testing.T) {
 	if err := style.LoadEmbeddedFonts(); err != nil {
 		t.Skip(err)
 	}
 	m := printTestMessage(80)
 	job := messagePrintJob(m, printing.A4)
-	if job.Pages < 2 || job.Title != m.Subject {
+	if job.Pages < 2 || job.Title != m.Subject || job.Paginate == nil {
 		t.Fatalf("job of %d pages, title %q", job.Pages, job.Title)
 	}
-	for _, setup := range []struct {
-		name string
-		page printing.Job
-	}{{"A4", job}, {"Letter", job}} {
-		paper := printing.A4
-		if setup.name == "Letter" {
-			paper = printing.Letter
+	fonts := bakePrintFonts()
+	turned := printing.A4
+	turned.Width, turned.Height, turned.Landscape = turned.Height, turned.Width, true
+	counts := map[string]int{}
+	for _, paper := range []struct {
+		name  string
+		setup platform.PageSetup
+	}{{"A4", printing.A4}, {"Letter", printing.Letter}, {"A4 turned", turned}} {
+		setup := paper.setup
+		want := len(paginate(printLines(m, fonts, float32(setup.Width-setup.Left-setup.Right)), float32(setup.Height-setup.Top-setup.Bottom)))
+		if got := job.Paginate(setup); got != want {
+			t.Fatalf("%s: paginated to %d pages, laid out %d", paper.name, got, want)
 		}
+		counts[paper.name] = want
 		var out bytes.Buffer
-		if err := printing.WritePDF(&out, setup.page, paper); err != nil {
-			t.Fatalf("%s: %v", setup.name, err)
+		if err := printing.WritePDF(&out, job, setup); err != nil {
+			t.Fatalf("%s: %v", paper.name, err)
 		}
 		document, err := pdf.Open(bytes.NewReader(out.Bytes()), int64(out.Len()), pdf.Options{})
 		if err != nil {
-			t.Fatalf("%s: %v", setup.name, err)
+			t.Fatalf("%s: %v", paper.name, err)
+		}
+		if document.NumPages() != want {
+			t.Fatalf("%s: %d pages written, %d laid out", paper.name, document.NumPages(), want)
 		}
 		first, err := document.Page(0)
 		if err != nil {
@@ -127,16 +138,19 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 		got := strings.ReplaceAll(text.String(), " ", "")
 		for _, want := range []string{"Weekly<b>&</b>", "From:News<n@example.com>", "Attachments:a.pdf", "Paragraphoftheweeklyletter"} {
 			if !strings.Contains(got, want) {
-				t.Fatalf("%s: page 1 lacks %q: %q", setup.name, want, got)
+				t.Fatalf("%s: page 1 lacks %q: %q", paper.name, want, got)
 			}
 		}
-		last, err := document.Page(job.Pages - 1)
+		last, err := document.Page(want - 1)
 		if err != nil {
-			t.Fatalf("%s: no page %d: %v", setup.name, job.Pages, err)
+			t.Fatalf("%s: no page %d: %v", paper.name, want, err)
 		}
 		if text, _ := last.Text(); !strings.Contains(strings.ReplaceAll(text.String(), " ", ""), "Paragraph") {
-			t.Fatalf("%s: the last page is empty", setup.name)
+			t.Fatalf("%s: the last page is empty", paper.name)
 		}
+	}
+	if counts["A4"] != job.Pages || counts["A4 turned"] <= counts["A4"] {
+		t.Fatalf("pages %v, the estimate %d", counts, job.Pages)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/codemodify/comms-mail/mailcore"
 	printing "goframework.io/desktop-ui-print"
@@ -135,40 +136,47 @@ func paginate(lines []printLine, height float32) [][]printLine {
 	return pages
 }
 
-// messagePrintJob is the job Print hands desktop-ui-print: m laid out for
-// start (the page setup the dialog starts from).
-//
-// The pages are counted before the dialog, which is told how many there
-// are, and the dialog may choose another paper or turn it. desktop-ui-print
-// has no way to count them again for the paper chosen, so the column laid
-// out for start is drawn on the page chosen, shrunk where it does not fit
-// (never grown). // R74
+// messagePrintJob is the job Print hands desktop-ui-print: m laid out
+// for the page setup the dialog chose (Paginate), the dialog told how
+// many pages it has on start (the setup it starts from) as an estimate.
 func messagePrintJob(m mailcore.Message, start platform.PageSetup) printing.Job {
 	fonts := bakePrintFonts()
-	width := float32(start.Width - start.Left - start.Right)
-	height := float32(start.Height - start.Top - start.Bottom)
-	pages := paginate(printLines(m, fonts, width), height)
+	layout := func(setup platform.PageSetup) [][]printLine {
+		width := float32(setup.Width - setup.Left - setup.Right)
+		height := float32(setup.Height - setup.Top - setup.Bottom)
+		return paginate(printLines(m, fonts, width), height)
+	}
 	title := strings.TrimSpace(m.Subject)
 	if title == "" {
 		title = "Message"
 	}
+	// The pages as laid out for the setup Paginate was given last; Draw
+	// lays them out again for another (a job written twice at once).
+	var mu sync.Mutex
+	var laidFor platform.PageSetup
+	var laid [][]printLine
+	pagesFor := func(setup platform.PageSetup) [][]printLine {
+		mu.Lock()
+		defer mu.Unlock()
+		if laid == nil || laidFor != setup {
+			laidFor, laid = setup, layout(setup)
+		}
+		return laid
+	}
 	return printing.Job{
-		Title: title,
-		Setup: start,
-		Pages: len(pages),
+		Title:    title,
+		Setup:    start,
+		Pages:    len(layout(start)),
+		Paginate: func(setup platform.PageSetup) int { return len(pagesFor(setup)) },
 		Draw: func(page int, ctx *paint2d.Context, setup platform.PageSetup) error {
+			pages := pagesFor(setup)
 			if page < 0 || page >= len(pages) {
 				return nil
 			}
-			availW := float32(setup.Width - setup.Left - setup.Right)
-			availH := float32(setup.Height - setup.Top - setup.Bottom)
-			scale := min(1, availW/width, availH/height)
+			width := float32(setup.Width - setup.Left - setup.Right)
 			ctx.Save()
 			defer ctx.Restore()
 			ctx.Translate(float32(setup.Left), float32(setup.Top))
-			if scale < 1 {
-				ctx.Scale(scale, scale)
-			}
 			y := float32(0)
 			for _, l := range pages[page] {
 				y += l.gap
