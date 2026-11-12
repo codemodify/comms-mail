@@ -24,8 +24,13 @@ func main() {
 	shot := flag.String("screenshot", "", "write mail-*.png into this directory and exit")
 	light := flag.Bool("light", false, "start with the light look")
 	classic := flag.Bool("classic", false, "classic layout (preview below the thread list)")
+	version := flag.Bool("version", false, "print the version and exit")
 	sock := flag.String("socket", mailcore.DefaultSocket(), "comms-maild Unix socket")
 	flag.Parse()
+	if *version {
+		fmt.Println("comms-mail", mailcore.Version)
+		return
+	}
 	// The icon packs built with comms-mail, found after the user's own.
 	mailui.UseShippedArt()
 

@@ -285,7 +285,7 @@ func (s *session) rebuild() {
 func (s *session) build() widget.Component {
 	s.applyLook()
 	if s.opts.ShowStatusBar {
-		s.status = widgets.NewStatusBar("Ready.", "", "Offline demo", ui.Version())
+		s.status = widgets.NewStatusBar("Ready.", "", "", mailcore.Version)
 	} else {
 		s.status = nil
 	}
@@ -1488,7 +1488,7 @@ func (s *session) refreshStatus() {
 	} else {
 		s.status.Set(2, "Offline · "+line)
 	}
-	s.status.Set(3, ui.Version())
+	s.status.Set(3, mailcore.Version)
 }
 
 func (s *session) mark(msg string) {
@@ -2458,13 +2458,13 @@ func (s *session) toggleFilterPin(p filterPin) {
 
 func (s *session) about() {
 	widgets.Info(s.win.Content(), "About Mail",
-		"Mail — on goframework.io desktop-ui "+ui.Version()+".\n"+
-			"comms-mail talks JSON-RPC to comms-maild (Unix socket).\n"+
-			"No IMAP/SMTP in this process. Empty until you add an account.\n"+
-			"MemoryStore dogfood: COMMS_MAIL=memory.\n\n"+
-			"Message view is plain text only (HTML is stripped).\n"+
-			"UI: Titillium Web. Source tab: JetBrains Mono.\n"+
-			"See docs/mail.md",
+		"comms-mail "+mailcore.Version+"\n\n"+
+			"This window shows what comms-maild, its daemon, keeps: accounts, folders and messages. "+
+			"The daemon talks to the mail servers (IMAP, POP3, SMTP); the window talks to the daemon "+
+			"over a socket only you can open.\n\n"+
+			"HTML mail is shown formatted, without scripts, its remote images only when you ask; "+
+			"Open HTML shows a message as it was sent, in your browser.\n\n"+
+			"Built on goframework.io (desktop-ui "+ui.Version()+"). See docs/mail.md.",
 		nil)
 }
 

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,7 +109,7 @@ func ComposeApp(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts Co
 		body0 = curSig + body0
 	}
 
-	status := widgets.NewStatusBar("Write a message.", "Offline demo", ui.Version())
+	status := widgets.NewStatusBar("Write a message.", "", mailcore.Version)
 	from := widgets.NewComboBox(fromItems, fromIdx, nil)
 	// To / Cc / Bcc complete addresses from the address book as you type.
 	newRcpt := func(placeholder, initial string) *recipientField {
@@ -161,7 +163,69 @@ func ComposeApp(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts Co
 		curSig = next
 	}
 
+	// The files to attach, as paths: read when the message is sent
+	// (ReadAttachments). Listed under the fields, each with its remove
+	// button, while there are any.
 	var attachPaths []string
+	attachList := widgets.NewWrap()
+	attachList.Gap = 4
+	var attachRow *widgets.FormRow
+	var showAttachments func()
+	showAttachments = func() {
+		attachList.ClearChildren()
+		for i, path := range attachPaths {
+			i, path := i, path
+			chip := widgets.NewToolButton(filepath.Base(path), style.IconClose, func() {
+				if i < len(attachPaths) && attachPaths[i] == path {
+					attachPaths = append(attachPaths[:i:i], attachPaths[i+1:]...)
+					status.Set(0, "Removed "+filepath.Base(path))
+					showAttachments()
+				}
+			})
+			chip.Tip = "Remove " + path
+			attachList.Add(chip)
+		}
+		attachRow.SetVisible(len(attachPaths) > 0)
+		switch len(attachPaths) {
+		case 0:
+			status.Set(1, "")
+		case 1:
+			status.Set(1, "1 attachment")
+		default:
+			status.Set(1, fmt.Sprintf("%d attachments", len(attachPaths)))
+		}
+	}
+	// attach adds files, each once, and says so.
+	attach := func(paths []string) {
+		added := 0
+		for _, path := range paths {
+			if path != "" && !slices.Contains(attachPaths, path) {
+				attachPaths = append(attachPaths, path)
+				added++
+			}
+		}
+		switch {
+		case added == 1 && len(paths) == 1:
+			status.Set(0, "Attached "+paths[0])
+		case added > 0:
+			status.Set(0, fmt.Sprintf("Attached %d files", added))
+		default:
+			status.Set(0, "Already attached")
+		}
+		showAttachments()
+	}
+	// chooseAttachments opens the file dialog (the desktop's own where the
+	// look asks for it), in the home folder, several files at once.
+	chooseAttachments := func() {
+		home, _ := os.UserHomeDir()
+		widgets.ShowFileDialog(win.Content(), widgets.FileDialogOptions{
+			Title:      "Attach files",
+			Mode:       widgets.FileOpen,
+			Path:       home,
+			Multiple:   true,
+			OnPickMany: attach,
+		})
+	}
 	accountID := func() string {
 		i := from.Selected
 		if i >= 0 && i < len(idents) {
@@ -495,51 +559,26 @@ func ComposeApp(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts Co
 			widgets.ItemAccel("Select &All", "Ctrl+A", func() {
 				body.SetSelection(0, len([]rune(body.Text)))
 			}),
-			&widgets.MenuItem{Text: "Undo", Shortcut: "Ctrl+Z", Icon: style.IconUndo, Disabled: true},
-		),
-		widgets.NewMenu("&View",
-			widgets.Item("Body as plain text", func() { status.Set(0, "Plain text (demo)") }),
 		),
 		widgets.NewMenu("&Insert",
-			widgets.ItemIcon(style.IconAttach, "File…", func() {
-				widgets.Info(win.Content(), "Attach",
-					"FileDialog is a stub in v1. Mark HasAttach on a Store message later.", nil)
-			}),
+			widgets.ItemIcon(style.IconAttach, "File…", chooseAttachments),
 		),
 		widgets.NewMenu("&Help",
 			widgets.ItemIcon(style.IconInfo, "About Write", func() {
 				widgets.Info(win.Content(), "Write",
-					"Compose window on goframework.io desktop-ui.\nUI: Titillium Web.\nSend files to Sent in the demo Store.", nil)
+					"Write a message in plain text and send it through comms-maild, from the account chosen in From.\n"+
+						"Attach files with Insert › File… or by dropping them on the window; remove one with its × under the fields.\n"+
+						"The message is saved to Drafts as you write.", nil)
 			}),
 		),
 	)
 
 	sendBtn := widgets.ToolIconBtn(style.IconSend, "Send", send)
-	sendBtn.Tip = "Send Now (demo: file in Sent)"
+	sendBtn.Tip = "Send Now (Ctrl+Enter)"
 	draftBtn := widgets.ToolIconBtn(style.IconSave, "Save", saveDraft)
-	draftBtn.Tip = "Save as Draft"
-	attachBtn := widgets.ToolIconBtn(style.IconAttach, "Attach", func() {
-		widgets.ShowFileDialog(win.Content(), widgets.FileDialogOptions{
-			Title: "Attach file",
-			Path:  ".",
-			OnNavigate: func(path string) []widgets.FileInfo {
-				ents, err := os.ReadDir(path)
-				if err != nil {
-					return nil
-				}
-				var out []widgets.FileInfo
-				for _, e := range ents {
-					out = append(out, widgets.FileInfo{Name: e.Name(), Dir: e.IsDir()})
-				}
-				return out
-			},
-			OnPick: func(path string) {
-				attachPaths = append(attachPaths, path)
-				status.Set(0, "Attached "+path)
-			},
-		})
-	})
-	attachBtn.Tip = "Attach file (stub)"
+	draftBtn.Tip = "Save as Draft (Ctrl+S)"
+	attachBtn := widgets.ToolIconBtn(style.IconAttach, "Attach", chooseAttachments)
+	attachBtn.Tip = "Attach files"
 	tools := widgets.NewToolBar(sendBtn, draftBtn, widgets.ToolDivider(), attachBtn)
 
 	// One label column, so the fields line up (right-aligned labels under
@@ -552,23 +591,18 @@ func ComposeApp(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts Co
 	form.AddRow("Bcc", bcc)
 	form.AddRow("Subject", subject)
 	form.AddRow("Security", protectRow)
+	attachRow = form.Row("Attached", attachList)
+	attachRow.SetVisible(false)
 	fields := widgets.NewPad(10, form)
 
-	chrome := widgets.NewTitleBar("Write", "compose  ·  comms-maild  ·  "+ui.Version())
+	chrome := widgets.NewTitleBar("Write", "compose  ·  comms-maild  ·  "+mailcore.Version)
 	bodyPad := widgets.NewPad(8, body)
 	root := widgets.NewColumn(menubar, tools, chrome, fields, bodyPad, status).WithGap(0)
 	root.AddFlex(bodyPad, 1)
 	_ = a
 	// Files dragged in from a file manager are attached; text dropped on a
 	// field goes into that field (the fields take text themselves).
-	return widgets.NewDropZone(root, func(paths []string) {
-		attachPaths = append(attachPaths, paths...)
-		if len(paths) == 1 {
-			status.Set(0, "Attached "+paths[0])
-		} else {
-			status.Set(0, fmt.Sprintf("Attached %d files", len(paths)))
-		}
-	})
+	return widgets.NewDropZone(root, attach)
 }
 
 // autosaveEvery is how often the Write window saves a changed message to

@@ -89,10 +89,13 @@ func command(name string) int {
 			return 1
 		}
 		fmt.Println(msg)
+	case "version", "-version", "--version":
+		fmt.Println("comms-maild", mailcore.Version)
 	case "help", "-h", "-help", "--help":
 		fmt.Println("comms-maild            run the daemon (the window starts it when needed)")
 		fmt.Println("comms-maild install   start it at every login")
 		fmt.Println("comms-maild uninstall stop starting it at login")
+		fmt.Println("comms-maild version   print the version")
 	default:
 		fmt.Fprintf(os.Stderr, "comms-maild: unknown command %q (try: install, uninstall)\n", name)
 		return 2

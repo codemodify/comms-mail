@@ -179,10 +179,12 @@ $
 Linux is the target. IMAP with IDLE, QRESYNC and CONDSTORE, POP3, SMTP
 with STARTTLS or implicit TLS, OAuth for Google and Microsoft, the offline
 outbox, threading, tags, filters, smart folders and full-text search all
-work. HTML mail is shown as text: there is no HTML engine, and HTML-only
-messages are tag-stripped. Windows and macOS builds exist for the tray only
-— the windows are still a stub in the toolkit. See
-[docs/mail.md](docs/mail.md) for the honest per-feature state.
+work. HTML mail is shown formatted (desktop-ui-richtext's HTML subset: no
+scripts, no external CSS, remote images only when asked); Open HTML shows a
+message as it was sent, in the browser. desktop-ui draws on Windows (win32)
+and macOS (AppKit) too, but comms-mail has not been tried there yet. Write
+is plain text, with attachments. See [docs/mail.md](docs/mail.md) for the
+honest per-feature state.
 
 ## Licence
 

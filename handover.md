@@ -4,8 +4,8 @@ For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
 and what comes next. Read this first, then [README.md](README.md),
 [docs/mail.md](docs/mail.md) (the long, per-feature version),
-[docs/testing.md](docs/testing.md) (the mail safety rules) and
-[goframework-gaps.md](goframework-gaps.md). The suite's rules are in
+[docs/testing.md](docs/testing.md) (the mail safety rules) and this
+app's rows in goframework's ledger (app-requests.md). The suite's rules are in
 `~/go/src/github.com/codemodify/CLAUDE.md` and its status in
 `suite-handover.md` beside it.
 
@@ -75,14 +75,13 @@ Don't run it.
    pull in a third-party library for something a goframework module does
    or should do. Where it falls short, keep the smallest workaround and
    file a gap.
-5. **Gaps go in goframework-gaps.md**: what we need and why, what the
+5. **Gaps go in goframework's ledger** (app-requests.md, a row, and a
+   message to the framework session): what we need and why, what the
    framework does today (file:line), the workaround kept (file:line), a
-   suggested API. New gaps go under **Open** as `### N. title`; an entry
-   moves to the **Fixed** table only once the fix holds in our own use,
-   with a line on how that was checked. If a fix does not hold, it goes
-   back to Open with the same number. **Numbers are never reused**; the
-   next free number is **#4**. (The "uitoolkit-gaps.md #N" cited in code
-   and BACKLOG.md is the older file, in git history up to f8f7cdc.)
+   suggested API. A row moves to Closed only once the fix holds in our
+   own use, with a line on how that was checked. (The
+   "uitoolkit-gaps.md #N" and "goframework-gaps.md #N" cited in code and
+   BACKLOG.md are the older files, in git history.)
 6. **Mail safety** (docs/testing.md): no test may delete, move, junk,
    archive, expunge or send real mail, or touch a live account. Tests use
    `StartDemo` / `MemoryStore` and `IsolateTestEnv`.
@@ -203,8 +202,7 @@ them. Use temp XDG folders, as `IsolateTestEnv` does.
   (it names comms-mail's own SMTP code and offers codecs-text-email
   reading "if comms-mail asks"), todo.md's "the owner's ports" (nothing
   open for comms-mail), desktop-ui-porting.md (our variables).
-- Open product work is in BACKLOG.md: Attach in Write is still a stub
-  (mailui/compose.go:542), a move waiting for Undo is missing from its
+- Open product work is in BACKLOG.md: a move waiting for Undo is missing from its
   destination, no HTML engine (HTML is drawn as rich text, no CSS
   backgrounds or SVG), no spell check or HTML compose, IDLE only for
   Inbox, Sent and the folder showing, every message held in memory.
@@ -262,12 +260,8 @@ When the owner asks "check for framework changes":
    "comms-mail".
 2. Rerun app-workspace.py, then build, vet on four systems and test
    against the new workspace.
-3. Report what is ready to adopt. Adopt it when asked, then update
-   goframework-gaps.md (Fixed rows, the "checked against" line).
-
-The framework reads every app's gaps file with
-`python3 ~/go/src/goframework.io/tools/app-gaps.py scan`; that is the
-framework session's job, not ours.
+3. Report what is ready to adopt. Adopt it when asked, then move the
+   ledger row to Closed with how it was checked.
 
 ## Next steps, in order (ask the owner before each)
 
@@ -564,3 +558,10 @@ the old modules).
   TestFirstFocusAfterTheWatcherStarted fails without the fix every time;
   both tests passed 20 of 20 under -race; vet on four systems and
   `go test -race ./...` whole pass.
+
+## the cheap sweep, 2026-11-12 (release-gaps.md)
+- Version 0.0.1: `mailcore.Version` (a var, ldflags-ready: `-X github.com/codemodify/comms-mail/mailcore.Version=...`; in mailcore, not the root package, so the daemon does not carry the logos). `comms-maild version` (and `-version`, `--version`), `comms-mail -version`, `comms-mail-demo -version`. The windows' status bars and title bars show it where they showed desktop-ui's version; About Mail says what the app is today (the daemon, HTML shown formatted, Open HTML), no more "MemoryStore dogfood" or "plain text only".
+- Write: the file dialog is the framework's (desktop-ui-widgets ShowFileDialog, the desktop's own where the look asks), in the home folder, several files at once, from Attach and from Insert › File… (which said "FileDialog is a stub in v1"). What is attached is listed under the fields ("Attached", hidden when empty), each file a button that removes it; the status bar counts them; a file dropped twice is attached once. Gone: "Offline demo", "Plain text (demo)" (the View menu did nothing: the body is always plain text), "Send Now (demo: file in Sent)", "Attach file (stub)", the demo Store in About Write, and the Edit menu's Undo that was always disabled. Test: TestWriteListsAndRemovesAttachments (list, remove, the dialog in the home folder, the message sent with the one file left).
+- Not built in Write, said so in BACKLOG.md: undo in the body (desktop-ui-widgets' TextArea has none: ledger row R104), HTML compose, spell check. The pending move held in the GUI (BACKLOG) is unchanged.
+- README: HTML mail is drawn formatted (it said tag-stripped), and Windows/macOS are untried rather than "a stub in the toolkit".
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race ./mailui` (whole package, 302 s) and ./cmd/....

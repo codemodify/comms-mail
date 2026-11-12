@@ -316,7 +316,7 @@ func OpenTagEditor(a *ui.Application, initial mailcore.Tag, nameLocked bool, onS
 		wrapLabel(hint),
 	).WithGap(8)))
 	root := widgets.NewColumn(
-		widgets.NewTitleBar(title, ui.Version()),
+		widgets.NewTitleBar(title, mailcore.Version),
 		fields,
 		widgets.NewPad(12, widgets.NewButtonBox().AddButton(cancel, widgets.RoleReject).AddButton(save, widgets.RoleAccept)),
 	).WithGap(0)

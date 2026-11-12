@@ -94,7 +94,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 			"Or set COMMS_MAIL_OAUTH_GOOGLE_CLIENT_ID / COMMS_MAIL_OAUTH_MS_CLIENT_ID.\n" +
 			"Optional: COMMS_MAIL_PASS / passEnv still works if the password field is empty.",
 	)
-	status := widgets.NewStatusBar("IMAP or POP3 · Test connection · typed password or OAuth", mailcore.ConfigPath(), ui.Version())
+	status := widgets.NewStatusBar("IMAP or POP3 · Test connection · typed password or OAuth", mailcore.ConfigPath(), mailcore.Version)
 
 	var applyingProbe bool
 	var detectGen atomic.Uint64
