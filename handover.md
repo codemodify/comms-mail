@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-12 night, commit 60cddbd; see "the three front ends round" at the end)
+# Handover: comms-mail (as of 2026-11-13, R129 adopted; see the last sections at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -780,3 +780,30 @@ mailtui's Start).
   repeated change, the TUI's and the page's re-read on connect; the page's
   bundle needs rebuilding with web/build.sh to carry the TypeScript client's
   plugin.ready).
+
+## R129 adopted, 2026-11-13
+- goframework's plugin.ready (app-spec a6ff7bc, app-plugin 6de02ea,
+  app-client-typescript 9f36d67): a front end's Connect returns, and the
+  page's `connect` resolves, only once comms-maild counts it among the
+  clients taking events.
+- mailcore/listen_test.go `TestEventsReachEveryFrontEnd` makes its change
+  once and waits up to 5 s for the other front end to hear it (it made it
+  again every 200 ms before). Checked: -race -count=200, all pass; the same
+  200 against app-plugin before 6de02ea (a go.work of the session's
+  pointing at that tree): 13 fail.
+- No re-read was there for R129 alone: mailtui's Start reads everything
+  once, after setting its event handler (the client was connected before
+  the handler was set; that ordering stays, its R129 comment is gone), and
+  re-reads only on a connection made again after a gap (AutoReconnect);
+  the page reads everything in `onReload`, which with comms-maild keeping
+  no events is its first read and its read after a gap. Both stay.
+- The page's bundle (mailwui/frontend/app.js, 65.8 kB) rebuilt with the
+  workspace's TypeScript client, so it asks for plugin.ready. First checked:
+  esbuild 0.28.2 with app-client-typescript at fed14c0 (the client before
+  9f36d67) rebuilt the committed app.js byte for byte. web/src is unchanged;
+  tsc passes. Built by hand (build.sh's tsc and esbuild lines), into
+  frontend/ only.
+- Checked: go vet on linux, windows, darwin, freebsd; go test -race one
+  package at a time (e2e included; mailwui's Node test of the stub through
+  the new client against a real comms-maild). Not run: a browser (none on
+  the host).
