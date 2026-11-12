@@ -1,6 +1,7 @@
 package mailcore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,13 +9,20 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"goframework.io/app-plugin/client/ensure"
+	"goframework.io/app-plugin/client/ensure/userservice"
 )
 
 // Starting comms-maild. The window needs the daemon; rather than tell the
-// user to start it by hand, it starts it — through the systemd user unit
-// when `comms-maild install` put one in place, else the comms-maild beside
-// the window's own program or on PATH. `comms-maild install` also starts it
-// at every login, so mail syncs and notifies with no window open.
+// user to start it by hand, it starts it, through goframework's
+// app-plugin/client/ensure (R114): the user's service first when the socket
+// is the default (the systemd user unit `comms-maild install` put in place,
+// or any user service system-service knows), else the comms-maild beside
+// the window's own program or on PATH, detached, its output appended to
+// comms-maild.out beside its own log, waited for until its socket answers,
+// one start for windows starting together. `comms-maild install` also
+// starts it at every login, so mail syncs and notifies with no window open.
 
 // ErrDaemonRunning is the error of a second comms-maild on the same socket.
 var ErrDaemonRunning = errors.New("a comms-maild is already running")
@@ -22,52 +30,39 @@ var ErrDaemonRunning = errors.New("a comms-maild is already running")
 // ServiceName is the systemd user unit comms-maild installs as.
 const ServiceName = "comms-maild.service"
 
+// DaemonName is comms-maild's program.
+const DaemonName = "comms-maild"
+
+// ensureDaemon is ensure.Daemon; tests stand in for it.
+var ensureDaemon = ensure.Daemon
+
 // EnsureDaemon connects to the daemon on sock, starting it first when
-// nothing answers there.
-func EnsureDaemon(sock string) (*Client, error) {
+// nothing answers there; starting, when given, is told that it is being
+// started (not when it answered at once). Its error is a sentence for the
+// window: "comms-maild not found next to this program or on PATH", or
+// comms-maild's exit and last words with its log.
+func EnsureDaemon(sock string, starting func()) (*Client, error) {
 	if cli, err := DialWait(sock, 300*time.Millisecond); err == nil {
 		return cli, nil
 	}
-	if err := startDaemon(sock); err != nil {
-		return nil, fmt.Errorf("comms-maild is not running and could not be started: %w", err)
+	options := ensure.Options{
+		Name:    DaemonName,
+		Address: sock,
+		Env:     []string{EnvSock + "=" + sock},
+		Output:  filepath.Join(DataDir(), "logs", "comms-maild.out"), // comms-maild.log is the daemon's own
+		Lock:    sock + ".start.lock",
+		Timeout: 15 * time.Second,
+	}
+	if sock == DefaultSocket() {
+		options.Service = userservice.Starter(DaemonName) // comms-maild.service under systemd; the same name elsewhere
+	}
+	if starting != nil {
+		options.Starting = func(ensure.How) { starting() }
+	}
+	if _, err := ensureDaemon(context.Background(), options); err != nil {
+		return nil, err
 	}
 	return DialWait(sock, 10*time.Second)
-}
-
-func startDaemon(sock string) error {
-	if sock == DefaultSocket() && ServiceInstalled() {
-		if _, err := systemctl("--user", "start", ServiceName); err == nil {
-			return nil
-		}
-	}
-	bin := daemonBinary()
-	if bin == "" {
-		return errors.New("no comms-maild beside this program or on PATH")
-	}
-	cmd := exec.Command(bin)
-	cmd.Env = append(os.Environ(), EnvSock+"="+sock)
-	detach(cmd) // its own session: it outlives the window
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-
-// daemonBinary is comms-maild beside this program, else on PATH.
-func daemonBinary() string {
-	if exe, err := os.Executable(); err == nil {
-		if exe, err = filepath.EvalSymlinks(exe); err == nil {
-			p := filepath.Join(filepath.Dir(exe), "comms-maild")
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-				return p
-			}
-		}
-	}
-	if p, err := exec.LookPath("comms-maild"); err == nil {
-		return p
-	}
-	return ""
 }
 
 // ---- start at login ---------------------------------------------------------

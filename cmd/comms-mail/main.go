@@ -41,14 +41,6 @@ func main() {
 		return
 	}
 
-	// Starts comms-maild when nothing answers (comms-maild install makes it
-	// start at every login instead).
-	cli, err := mailcore.EnsureDaemon(*sock)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer cli.Close()
-
 	// The theme every desktop-ui app shares (look.json), or comms-mail's own
 	// from Settings › Appearance. desktop-ui only draws the themes whose
 	// engines are imported: mailui imports all of them.
@@ -78,10 +70,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	win.SetContent(mailui.Open(a, win, cli, mailui.AppOptions{
+	// The window at once: "Connecting to comms-maild…", or "Starting
+	// comms-maild…" when nothing answers and it is started (goframework
+	// R114; comms-maild install makes it start at every login instead),
+	// then Mail; when it cannot be, why, with Retry.
+	starting := mailui.Start(a, win, func(started func()) (*mailcore.Client, error) {
+		return mailcore.EnsureDaemon(*sock, started)
+	}, mailui.AppOptions{
 		Light: style.LookAppearance(look).Theme == style.ThemeLight, Layout: layout,
-	}))
+	})
+	defer func() {
+		if cli := starting.Client(); cli != nil {
+			cli.Close()
+		}
+	}()
 	if *headless {
+		starting.Wait()
+		a.PumpOnce()
 		if err := win.WritePNG("mail.png"); err != nil {
 			log.Fatal(err)
 		}

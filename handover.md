@@ -600,3 +600,36 @@ the old modules).
   group at a time, under the safe prefix with a short TMPDIR. Still not
   run against a real Akonadi (BACKLOG).
 
+
+## R114 adopted, 2026-11-12 (goframework's app-plugin/client/ensure, 44d30b7, d628d46, d844c17)
+
+- mailcore.EnsureDaemon(sock, starting) is folded into goframework's
+  `ensure.Daemon` (mailcore/daemon.go): the user's service first for the
+  default socket (`userservice.Starter("comms-maild")`: the unit
+  `comms-maild install` writes, or any user service system-service
+  knows; until now the unit alone, and only if its file was in place),
+  else comms-maild beside the program or on PATH, detached
+  (startDaemon, daemonBinary and detach_*.go are gone), `COMMS_MAIL_SOCK`
+  set to the socket, its output appended to `logs/comms-maild.out` in the
+  data folder (`Options.Output`: comms-maild.log is the daemon's own,
+  rotated), the lock `<socket>.start.lock` (one start for windows
+  starting together), waited for until the socket answers (15 s; comms-maild
+  says no READY=1). Errors are ensure's sentences: "comms-maild not found
+  next to this program or on PATH", its exit and last line with the log,
+  "not ready ... and was stopped".
+- The window comes first (cmd/comms-mail/main.go, mailui/starting.go
+  `Start`): "Connecting to comms-maild…", or "Starting comms-maild…" when
+  it is started, then Mail; on failure "Mail cannot reach comms-maild",
+  ensure's sentence and Retry. Until now main's log.Fatal ended the
+  program with no window. `--headless` waits for the attempt and paints
+  whichever state it reached.
+- Tests: TestEnsureDaemon (a running demo used at once, never told of a
+  start; nowhere: the exact sentence), TestEnsureDaemonAsks (ensure
+  replaced: the options, the service for the default socket alone),
+  mailui's TestTheWindowSaysWhyCommsMaildCannotStart (headless: starting,
+  the failure and Retry, then Mail). None starts a real daemon or reaches
+  a service manager.
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race` of
+  mailcore (38 s) and mailui (170 s), one at a time, under the safe
+  prefix. Not tried: a real first run (no UI is launched on the host);
+  the TUI and WUI do not exist yet: they call mailcore.EnsureDaemon too.
