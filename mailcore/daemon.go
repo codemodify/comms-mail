@@ -16,7 +16,7 @@ import (
 
 // Starting comms-maild. The window needs the daemon; rather than tell the
 // user to start it by hand, it starts it, through goframework's
-// app-plugin/client/ensure (R114): the user's service first when the socket
+// app-plugin/client/ensure (R115): the user's service first when the socket
 // is the default (the systemd user unit `comms-maild install` put in place,
 // or any user service system-service knows), else the comms-maild beside
 // the window's own program or on PATH, detached, its output appended to

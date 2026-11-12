@@ -13,7 +13,7 @@ import (
 	"goframework.io/desktop-ui/style"
 )
 
-// The window's first state (goframework R114): "Starting comms-maild…"
+// The window's first state (goframework R115): "Starting comms-maild…"
 // while it is started, the reason and Retry when that fails, Mail once
 // Retry connects. Headless; connect stands in for mailcore.EnsureDaemon,
 // so nothing is started.

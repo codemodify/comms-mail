@@ -72,7 +72,7 @@ func main() {
 	}
 	// The window at once: "Connecting to comms-maild…", or "Starting
 	// comms-maild…" when nothing answers and it is started (goframework
-	// R114; comms-maild install makes it start at every login instead),
+	// R115; comms-maild install makes it start at every login instead),
 	// then Mail; when it cannot be, why, with Retry.
 	starting := mailui.Start(a, win, func(started func()) (*mailcore.Client, error) {
 		return mailcore.EnsureDaemon(*sock, started)

@@ -131,7 +131,7 @@ func TestEnsureDaemon(t *testing.T) {
 	}
 }
 
-// What EnsureDaemon asks of goframework's ensure (R114): comms-maild on
+// What EnsureDaemon asks of goframework's ensure (R115): comms-maild on
 // the socket given, its output beside its own log, the user's service only
 // for the default socket; told when it starts it. ensure itself is
 // replaced: nothing is started, no service manager reached.

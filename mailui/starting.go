@@ -10,7 +10,7 @@ import (
 )
 
 // Starting is the window's first state, while comms-maild is started when
-// it is not running and the connection is made (goframework R114): it says
+// it is not running and the connection is made (goframework R115): it says
 // "Connecting to comms-maild…", or "Starting comms-maild…" when it starts
 // it, then gives the window to Mail (Open). When that fails the window
 // stays, saying why in ensure's words ("comms-maild not found next to this

@@ -601,7 +601,7 @@ the old modules).
   run against a real Akonadi (BACKLOG).
 
 
-## R114 adopted, 2026-11-12 (goframework's app-plugin/client/ensure, 44d30b7, d628d46, d844c17)
+## R115 adopted, 2026-11-12 (goframework's app-plugin/client/ensure, 44d30b7, d628d46, d844c17)
 
 - mailcore.EnsureDaemon(sock, starting) is folded into goframework's
   `ensure.Daemon` (mailcore/daemon.go): the user's service first for the
