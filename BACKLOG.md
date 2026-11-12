@@ -175,5 +175,9 @@ that preceded it, in git history (uitoolkit-gaps.md last at f8f7cdc).
   HTML compose, spell check.
 - **A move waiting for Undo is missing from where it went**: it leaves
   the source folder at once, but reaches the destination only when it is
-  committed (mailui/ui.go:1884–1907), so opening the destination during
-  the undo window shows it without the message.
+  committed, so opening the destination during the undo window shows it
+  without the message. Since 2026-11-12 comms-maild holds it
+  (mailcore/pending.go: Remove, Undo, Commit), so every window, the
+  terminal and the web page leave it out and offer the same Undo, and a
+  window closing no longer has to send it on; the destination still
+  shows it only once it goes through.

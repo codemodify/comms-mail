@@ -109,8 +109,13 @@ func Connect(ctx context.Context, options ClientOptions) (*Client, error) {
 	parts := make([]client.Part, 0, len(EventNames))
 	for _, name := range EventNames {
 		parts = append(parts, client.OnEvent(name, func(_ context.Context, data EventData) {
+			if name == EventPending && data.Reason == PendingCommitted {
+				// moved or deleted: their texts kept here name the folder
+				// they left
+				c.dropCachedBodies(data.IDs...)
+			}
 			c.event(Event{Method: name, Reason: data.Reason, Folder: data.FolderID, AccountID: data.AccountID,
-				Count: data.Count, Title: data.Title, Body: data.Body, VIP: data.VIP})
+				Count: data.Count, Title: data.Title, Body: data.Body, VIP: data.VIP, Pending: data.Pending, IDs: data.IDs})
 		}))
 	}
 	first := make(chan struct{})
@@ -761,6 +766,43 @@ func (c *Client) DeleteRule(id string) error {
 
 func (c *Client) ApplyRules(folder FolderID) (int, error) {
 	return call(c, callTimeout, func(ctx context.Context, api Mail) (int, error) { return api.ApplyRules(ctx, folder) })
+}
+
+// Remove moves (to dest) or deletes (dest "") ids once the undo window
+// closes: what, done name it for the Undo bar ("Archive", "Archived").
+// hold is the window, the daemon's own (UndoWindow) when 0; negative
+// removes them at once, and returns when that is done.
+func (c *Client) Remove(ids []MessageID, dest FolderID, what, done string, hold time.Duration) (Pending, error) {
+	holdMS := int(hold / time.Millisecond)
+	if hold < 0 {
+		holdMS = -1
+	}
+	timeout := callTimeout
+	if holdMS < 0 {
+		timeout = slowCallTimeout
+	}
+	p, err := call(c, timeout, func(ctx context.Context, api Mail) (Pending, error) {
+		return api.Remove(ctx, Removal{IDs: ids, Dest: dest, What: what, Done: done, HoldMS: holdMS})
+	})
+	if err == nil {
+		c.dropCachedBodies(ids...)
+	}
+	return p, err
+}
+
+// Undo takes the waiting removal id ("" the newest) back.
+func (c *Client) Undo(id string) (Pending, error) {
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Pending, error) { return api.Undo(ctx, id) })
+}
+
+// Commit sends the waiting removal id ("" every one) on now, and waits.
+func (c *Client) Commit(id string) error {
+	return do(c, slowCallTimeout, func(ctx context.Context, api Mail) error { return api.Commit(ctx, id) })
+}
+
+// PendingRemovals are the removals waiting out their undo window.
+func (c *Client) PendingRemovals() ([]Pending, error) {
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Pending, error) { return api.Pending(ctx) })
 }
 
 // GetPart is a part of message id with its bytes.

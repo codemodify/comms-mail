@@ -161,6 +161,13 @@ func (s *session) listenDaemon() {
 		}
 	})
 	s.cli.OnEvent(s.onDaemonEvent)
+	// a removal another window or the terminal made is waiting already:
+	// its Undo shows here too
+	go func() {
+		if waiting, err := s.cli.PendingRemovals(); err == nil && len(waiting) > 0 {
+			s.postLive(func() { s.showPending(waiting) })
+		}
+	}()
 }
 
 // DrainDaemonEvents applies a refresh that a daemon event asked for while no
@@ -225,6 +232,8 @@ func (s *session) onDaemonEvent(ev mailcore.Event) {
 		if s.refresher != nil {
 			s.refresher.request()
 		}
+	case mailcore.EventPending:
+		s.onPending(ev)
 	case mailcore.EventProgress:
 		// A long move or delete says how far it is ("Moving to Archive…
 		// 200 of 500").

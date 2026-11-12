@@ -176,6 +176,9 @@ func (l *Listener) Serve(ctx context.Context) error {
 		defer ls.SetOnChange(nil)
 	}
 	<-ctx.Done()
+	// What waits out its undo window goes through before the daemon goes:
+	// the person let it be.
+	srv.commitWaiting("")
 	// The front ends connected are dropped too: left attached to a daemon
 	// that is stopping, each would wait out its call's timeout instead of
 	// noticing at once and dialling again.

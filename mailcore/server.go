@@ -24,6 +24,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	clients *clienthost.Clients // nil until Listen
+	held    holding             // the removals waiting out their undo window (pending.go)
 	oauth   *oauthHub
 }
 
@@ -295,12 +296,12 @@ func (s *Server) Messages(_ context.Context, request MessageList) (iter.Seq2[Mes
 	default:
 		all = s.Store.ListMessages(request.FolderID)
 	}
-	return rows(listRows(all)), nil
+	return rows(listRows(s.withoutHeld(all))), nil
 }
 
 func (s *Server) Search(_ context.Context, request MessageSearch) (iter.Seq2[Message, error], error) {
 	found := s.Store.Search(SearchQuery{AccountID: request.AccountID, Folder: request.FolderID, Filter: request.Filter})
-	return rows(listRows(found)), nil
+	return rows(listRows(s.withoutHeld(found))), nil
 }
 
 func (s *Server) SearchServer(_ context.Context, request ServerSearch) (iter.Seq2[Message, error], error) {
@@ -314,7 +315,7 @@ func (s *Server) SearchServer(_ context.Context, request ServerSearch) (iter.Seq
 	}
 	// What was found is worth showing even when a folder could not be
 	// searched.
-	return rows(listRows(found)), nil
+	return rows(listRows(s.withoutHeld(found))), nil
 }
 
 func (s *Server) Message(_ context.Context, message MessageID) (Message, error) {

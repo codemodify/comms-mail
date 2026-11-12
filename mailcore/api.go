@@ -138,6 +138,19 @@ type Mail interface {
 	// ApplyRules runs the filters on a folder (every Inbox when "").
 	ApplyRules(ctx context.Context, folder FolderID) (int, error)
 
+	// Remove moves or deletes messages once the undo window closes
+	// (pending.go): every front end leaves them out of its lists meanwhile
+	// and offers Undo. A removal waiting before it goes through now.
+	Remove(ctx context.Context, removal Removal) (Pending, error)
+	// Undo takes a waiting removal back ("" the newest); the store never
+	// hears of it.
+	Undo(ctx context.Context, pending string) (Pending, error)
+	// Commit sends a waiting removal on now ("" every one) and says how it
+	// went: for a front end closing.
+	Commit(ctx context.Context, pending string) error
+	// Pending are the removals waiting.
+	Pending(ctx context.Context) ([]Pending, error)
+
 	// Send sends a message, or keeps it in the Outbox (Queued says why).
 	// The attachments' bytes come in the buffer, one after another, each
 	// as long as its AttachedFile.Size: the daemon never opens a path a
@@ -272,10 +285,14 @@ const (
 	EventNotify = "mail.notify"
 	// EventProgress: a long operation's progress (Title says it).
 	EventProgress = "mail.progress"
+	// EventPending: a removal waits, was undone, went through or failed
+	// (Reason: PendingHeld...; Title what it did, Body why it failed);
+	// Pending are those waiting now.
+	EventPending = "mail.pending"
 )
 
 // EventNames are every event comms-maild publishes.
-var EventNames = []string{EventChanged, EventFetched, EventSynced, EventNotify, EventProgress}
+var EventNames = []string{EventChanged, EventFetched, EventSynced, EventNotify, EventProgress, EventPending}
 
 // MailEvents are Mail's side's events, for the generated TypeScript.
 var MailEvents = protocol.Events{
@@ -284,6 +301,7 @@ var MailEvents = protocol.Events{
 	EventSynced:   EventData{},
 	EventNotify:   EventData{},
 	EventProgress: EventData{},
+	EventPending:  EventData{},
 }
 
 // EventData is every event's payload.
@@ -295,6 +313,10 @@ type EventData struct {
 	Title     string   `json:"title,omitempty"`
 	Body      string   `json:"body,omitempty"`
 	VIP       bool     `json:"vip,omitempty"`
+	// Pending are the removals waiting, with EventPending; IDs the
+	// messages the event is about.
+	Pending []Pending   `json:"pending,omitempty"`
+	IDs     []MessageID `json:"ids,omitempty"`
 }
 
 // Event is an event as a Go front end gets it: its name in Method.
@@ -307,6 +329,8 @@ type Event struct {
 	Title     string
 	Body      string
 	VIP       bool
+	Pending   []Pending
+	IDs       []MessageID
 }
 
 // TokenName is the token file's name beside comms-maild's socket: the

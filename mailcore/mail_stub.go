@@ -33,6 +33,7 @@ func init() {
 		protocol.Method{Name: "CancelOAuth", Func: Mail.CancelOAuth},
 		protocol.Method{Name: "ChangePassphrase", Func: Mail.ChangePassphrase},
 		protocol.Method{Name: "CheckDomain", Func: Mail.CheckDomain},
+		protocol.Method{Name: "Commit", Func: Mail.Commit},
 		protocol.Method{Name: "CompactFolder", Func: Mail.CompactFolder},
 		protocol.Method{Name: "CreateFolder", Func: Mail.CreateFolder},
 		protocol.Method{Name: "Delete", Func: Mail.Delete},
@@ -77,6 +78,7 @@ func init() {
 		protocol.Method{Name: "OwnKeys", Func: Mail.OwnKeys},
 		protocol.Method{Name: "Part", Func: Mail.Part},
 		protocol.Method{Name: "PartBytes", Func: Mail.PartBytes},
+		protocol.Method{Name: "Pending", Func: Mail.Pending},
 		protocol.Method{Name: "Ping", Func: Mail.Ping},
 		protocol.Method{Name: "PollOAuth", Func: Mail.PollOAuth},
 		protocol.Method{Name: "ProbeHosts", Func: Mail.ProbeHosts},
@@ -89,6 +91,7 @@ func init() {
 		protocol.Method{Name: "PutVIP", Func: Mail.PutVIP},
 		protocol.Method{Name: "Raw", Func: Mail.Raw},
 		protocol.Method{Name: "RemoteImageSenders", Func: Mail.RemoteImageSenders},
+		protocol.Method{Name: "Remove", Func: Mail.Remove},
 		protocol.Method{Name: "RemoveKey", Func: Mail.RemoveKey},
 		protocol.Method{Name: "RenameFolder", Func: Mail.RenameFolder},
 		protocol.Method{Name: "ResetVault", Func: Mail.ResetVault},
@@ -113,6 +116,7 @@ func init() {
 		protocol.Method{Name: "Sync", Func: Mail.Sync},
 		protocol.Method{Name: "Tags", Func: Mail.Tags},
 		protocol.Method{Name: "TestAccount", Func: Mail.TestAccount},
+		protocol.Method{Name: "Undo", Func: Mail.Undo},
 		protocol.Method{Name: "UnlockKeys", Func: Mail.UnlockKeys},
 		protocol.Method{Name: "UnlockSecrets", Func: Mail.UnlockSecrets},
 		protocol.Method{Name: "Unread", Func: Mail.Unread},
@@ -386,6 +390,28 @@ func (thisRef mailStub) FlushOutbox(ctx context.Context) (int, error) {
 func (thisRef mailStub) ApplyRules(ctx context.Context, in FolderID) (int, error) {
 	var out int
 	err := thisRef.caller.Invoke(ctx, mailAPI+".ApplyRules", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) Remove(ctx context.Context, in Removal) (Pending, error) {
+	var out Pending
+	err := thisRef.caller.Invoke(ctx, mailAPI+".Remove", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) Undo(ctx context.Context, in string) (Pending, error) {
+	var out Pending
+	err := thisRef.caller.Invoke(ctx, mailAPI+".Undo", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) Commit(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, mailAPI+".Commit", in, nil)
+}
+
+func (thisRef mailStub) Pending(ctx context.Context) ([]Pending, error) {
+	var out []Pending
+	err := thisRef.caller.Invoke(ctx, mailAPI+".Pending", nil, &out)
 	return out, err
 }
 

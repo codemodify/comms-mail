@@ -1815,16 +1815,13 @@ func (s *session) dropTagUndo() {
 }
 
 // undoWindow is how long a move or delete can be taken back before it
-// reaches the daemon.
-var undoWindow = 6 * time.Second
+// reaches the store; comms-maild holds it (mailcore.Remove), so every
+// window and the terminal show the same Undo.
+var undoWindow = mailcore.UndoWindow
 
-// pendingRemoval is a move or delete held back for its undo window.
+// pendingRemoval is a move or delete comms-maild holds for its undo window.
 type pendingRemoval struct {
-	ids   []mailcore.MessageID
-	what  string // "Archive", "Delete", …: the title of an error
-	done  string // "Archived": what the bar and the status say
-	call  func() error
-	timer *time.Timer
+	mailcore.Pending
 }
 
 // messageByID is id as the window has it: its open tab, else its row.
@@ -1840,13 +1837,14 @@ func (s *session) messageByID(id mailcore.MessageID) (mailcore.Message, bool) {
 	return mailcore.Message{}, false
 }
 
-// removeLater takes ids out of the list at once and offers Undo. The
-// daemon is told only when the undo window closes (or the next move, a
-// quit or closing the window cuts it short), so undoing never has to
-// chase a message the server has already renumbered. Without a live loop
-// (headless, tests) the call is made at once.
-func (s *session) removeLater(ids []mailcore.MessageID, what, done string, call func() error) {
-	s.commitUndo()
+// removeLater takes ids out of the list at once and has comms-maild hold
+// the move or delete (dest "" deletes) for its undo window: every window
+// leaves them out and offers Undo, and the store hears of it only when the
+// window closes (or the next removal, a quit or closing the window cuts it
+// short), so undoing never has to chase a message the server has already
+// renumbered. Without a live loop (headless, tests) it goes through at
+// once.
+func (s *session) removeLater(ids []mailcore.MessageID, dest mailcore.FolderID, what, done string) {
 	s.dropTagUndo() // the bar now offers this instead
 	s.closeTabsFor(ids)
 	gone := make(map[mailcore.MessageID]bool, len(ids))
@@ -1876,9 +1874,8 @@ func (s *session) removeLater(ids []mailcore.MessageID, what, done string, call 
 	}
 	s.showRows()
 
-	p := &pendingRemoval{ids: ids, what: what, done: done, call: call}
 	if !appLooping(s.app) {
-		s.runRemoval(p)
+		s.runRemoval(ids, dest, what, done)
 		return
 	}
 	if s.hidden == nil {
@@ -1887,49 +1884,97 @@ func (s *session) removeLater(ids []mailcore.MessageID, what, done string, call 
 	for _, id := range ids {
 		s.hidden[id] = true
 	}
-	s.undo = p
-	label := done
-	if len(ids) > 1 {
-		label = fmt.Sprintf("%s · %d messages", done, len(ids))
+	p, err := s.cli.Remove(ids, dest, what, done, undoWindow)
+	if err != nil {
+		for _, id := range ids {
+			delete(s.hidden, id)
+		}
+		widgets.Warn(s.win.Content(), what, err.Error(), nil)
+		s.refreshAll()
+		return
 	}
-	if s.undoLabel != nil {
-		s.undoLabel.SetText(label)
+	s.showPending([]mailcore.Pending{p})
+}
+
+// showPending shows what comms-maild holds: its messages left out of the
+// list, the newest on the Undo bar. Every window hears of each change
+// (mailcore.EventPending), so a removal made in another one shows here.
+func (s *session) showPending(waiting []mailcore.Pending) {
+	held := map[mailcore.MessageID]bool{}
+	for _, p := range waiting {
+		for _, id := range p.IDs {
+			held[id] = true
+		}
 	}
-	if s.undoBar != nil {
-		s.undoBar.SetVisible(true)
+	changed := len(held) != len(s.hidden)
+	for id := range s.hidden {
+		if !held[id] {
+			changed = true
+		}
 	}
-	p.timer = time.AfterFunc(undoWindow, func() {
-		s.app.Post(func() {
-			if s.undo == p {
-				s.commitUndo()
-			}
-		})
+	s.hidden = held
+	if len(waiting) == 0 {
+		s.undo = nil
+		if s.undoBar != nil && s.tagUndo == nil {
+			s.undoBar.SetVisible(false)
+		}
+	} else {
+		p := waiting[len(waiting)-1]
+		s.undo = &pendingRemoval{Pending: p}
+		label := p.Done
+		if len(p.IDs) > 1 {
+			label = fmt.Sprintf("%s · %d messages", p.Done, len(p.IDs))
+		}
+		if s.undoLabel != nil {
+			s.undoLabel.SetText(label)
+		}
+		if s.undoBar != nil {
+			s.undoBar.SetVisible(true)
+		}
+	}
+	if changed {
+		s.refreshList()
+	}
+}
+
+// onPending is comms-maild's word on a removal it holds, from the event
+// goroutine; with no loop running, runRemoval says how it went.
+func (s *session) onPending(ev mailcore.Event) {
+	s.postLive(func() {
+		s.showPending(ev.Pending)
+		switch ev.Reason {
+		case mailcore.PendingFailed:
+			widgets.Warn(s.win.Content(), ev.Title, ev.Body, nil)
+			s.refreshAll()
+		case mailcore.PendingCommitted:
+			s.mark(ev.Title)
+		}
 	})
 }
 
-// commitUndo sends the pending move or delete to the daemon now.
+// commitUndo sends the pending move or delete on now, in the background.
 func (s *session) commitUndo() {
-	p := s.takeUndo()
-	if p == nil {
+	if s.takeUndo() == nil {
 		return
 	}
-	s.runRemoval(p)
+	cli := s.cli
+	go cli.Commit("")
 }
 
 // commitUndoNow sends the pending move or delete and waits for it: for a
 // quit or a closing window, which will not be around for the reply.
 func (s *session) commitUndoNow() {
-	p := s.takeUndo()
-	if p == nil {
+	if s.takeUndo() == nil {
 		return
 	}
-	if err := p.call(); err != nil {
-		s.mark(p.what + ": " + err.Error())
+	if err := s.cli.Commit(""); err != nil {
+		s.mark("Remove: " + err.Error())
 	}
 }
 
-// undoLast puts the pending move or delete's messages back in the list;
-// the daemon never heard of it.
+// undoLast takes back what the Undo bar offers: the last tag change, or
+// the move or delete comms-maild holds, whose messages come back into the
+// list (the store never heard of it).
 func (s *session) undoLast() {
 	if u := s.tagUndo; u != nil && s.undo == nil {
 		// The last change was a tag: put every message's tags back.
@@ -1951,45 +1996,50 @@ func (s *session) undoLast() {
 	if p == nil {
 		return
 	}
-	for _, id := range p.ids {
+	if _, err := s.cli.Undo(p.ID); err != nil {
+		s.mark(err.Error())
+		return
+	}
+	for _, id := range p.IDs {
 		delete(s.hidden, id)
 	}
-	s.selected = append([]mailcore.MessageID(nil), p.ids...)
+	s.selected = append([]mailcore.MessageID(nil), p.IDs...)
 	s.refreshList()
-	s.mark("Undone: " + p.done)
+	s.mark("Undone: " + p.Done)
 }
 
+// takeUndo takes the pending removal off the bar.
 func (s *session) takeUndo() *pendingRemoval {
 	p := s.undo
 	if p == nil {
 		return nil
 	}
 	s.undo = nil
-	if p.timer != nil {
-		p.timer.Stop()
-	}
-	if s.undoBar != nil {
+	if s.undoBar != nil && s.tagUndo == nil {
 		s.undoBar.SetVisible(false)
 	}
 	return p
 }
 
-func (s *session) runRemoval(p *pendingRemoval) {
-	if len(p.ids) > 1 {
-		s.mark(p.what + " " + pluralize(len(p.ids), "message") + "…") // the daemon then counts them off
+// runRemoval moves or deletes ids at once, waiting for comms-maild: with
+// no loop running, there is no Undo bar to wait on.
+func (s *session) runRemoval(ids []mailcore.MessageID, dest mailcore.FolderID, what, done string) {
+	if len(ids) > 1 {
+		s.mark(what + " " + pluralize(len(ids), "message") + "…") // the daemon then counts them off
 	} else {
-		s.mark(p.what + "…")
+		s.mark(what + "…")
 	}
 	s.async(func() (any, error) {
-		return nil, p.call()
+		_, err := s.cli.Remove(ids, dest, what, done, -1)
+		return nil, err
 	}, func(_ any, err error) {
-		for _, id := range p.ids {
+		for _, id := range ids {
 			delete(s.hidden, id)
 		}
 		if err != nil {
-			widgets.Warn(s.win.Content(), p.what, err.Error(), nil)
+			widgets.Warn(s.win.Content(), what, err.Error(), nil)
 		} else {
-			s.mark(p.done)
+			s.mark(done)
 		}
 		s.refreshAll()
 	})
@@ -2000,7 +2050,7 @@ func (s *session) moveTo(ids []mailcore.MessageID, dest mailcore.Folder) {
 	if len(ids) == 0 {
 		return
 	}
-	s.removeLater(ids, "Move", "Moved to "+dest.Name, func() error { return s.cli.Move(ids, dest.ID) })
+	s.removeLater(ids, dest.ID, "Move", "Moved to "+dest.Name)
 }
 
 // moveMenu is the Move to submenu: every folder of the primary message's
@@ -2241,7 +2291,7 @@ func (s *session) deleteSel() {
 	if len(ids) == 0 {
 		return
 	}
-	s.removeLater(ids, "Delete", "Deleted", func() error { return s.cli.Delete(ids) })
+	s.removeLater(ids, "", "Delete", "Deleted")
 }
 
 func (s *session) junk() {
@@ -2254,7 +2304,7 @@ func (s *session) junk() {
 		s.mark("No Junk folder")
 		return
 	}
-	s.removeLater(ids, "Junk", "Moved to Junk", func() error { return s.cli.Move(ids, junk.ID) })
+	s.removeLater(ids, junk.ID, "Junk", "Moved to Junk")
 }
 
 func (s *session) archive() {
@@ -2267,7 +2317,7 @@ func (s *session) archive() {
 		s.mark("No Archives folder")
 		return
 	}
-	s.removeLater(ids, "Archive", "Archived", func() error { return s.cli.Move(ids, arch.ID) })
+	s.removeLater(ids, arch.ID, "Archive", "Archived")
 }
 
 func (s *session) emptyTrash() {
