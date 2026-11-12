@@ -1,13 +1,18 @@
 package mailcore
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	mysql "goframework.io/data-sql-mysql"
 )
 
 // A KMail config dir: two IMAP accounts and a POP one, the filters as
@@ -240,8 +245,8 @@ func TestKMailFiltersWithAkonadiMySQLDown(t *testing.T) {
 }
 
 // Akonadi's MySQL is reached through its Unix socket, by data-sql's
-// mysql://...?socket= URL and go-sql-driver/mysql behind it: a listener on
-// the socket sees the connection (it speaks no MySQL, so the open fails).
+// mysql://...?socket= URL and data-sql-mysql behind it: a listener on the
+// socket sees the connection (it speaks no MySQL, so the open fails).
 func TestAkonadiMySQLThroughItsSocket(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "mysql.socket")
 	listener, err := net.Listen("unix", socket)
@@ -272,6 +277,74 @@ func TestAkonadiMySQLThroughItsSocket(t *testing.T) {
 	case <-connected:
 	case <-time.After(5 * time.Second):
 		t.Fatalf("nothing connected to the socket: %v", err)
+	}
+}
+
+// Against a real MySQL server started as Akonadi starts its own (grant
+// tables off, a Unix socket alone), its socket in
+// COMMS_MAIL_TEST_AKONADI_SOCKET (run in a VM, as the handover says):
+// the same filters come out as from the SQLite fixture, folders and tags
+// read from Akonadi's tables in their MySQL types (VARBINARY, LONGBLOB).
+func TestKMailFiltersWithAkonadiOnARealMySQL(t *testing.T) {
+	socket := os.Getenv("COMMS_MAIL_TEST_AKONADI_SOCKET")
+	if socket == "" {
+		t.Skip("COMMS_MAIL_TEST_AKONADI_SOCKET is not set")
+	}
+	fromSQLite, note := readKMailFilters(kmailFilterFixture(t, "QSQLITE"))
+	if note != "" {
+		t.Fatalf("SQLite: %q", note)
+	}
+	dir := kmailFilterFixture(t, "QMYSQL")
+	rc := filepath.Join(dir, "akonadi", "akonadiserverrc")
+	if err := os.WriteFile(rc, []byte("[%General]\nDriver=QMYSQL\n\n[QMYSQL]\nName=akonadi_test\nOptions=\"UNIX_SOCKET="+socket+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open(mysql.DriverName, "mysql://akonadi@localhost/?socket="+url.QueryEscape(socket)+"&multiStatements=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	admin.SetMaxOpenConns(1) // USE holds for its connection
+	for _, q := range []string{
+		`DROP DATABASE IF EXISTS akonadi_test`,
+		`CREATE DATABASE akonadi_test`,
+		`USE akonadi_test`,
+		`CREATE TABLE ResourceTable (id BIGINT PRIMARY KEY, name VARBINARY(255), isVirtual BOOLEAN)`,
+		`CREATE TABLE CollectionTable (id BIGINT PRIMARY KEY, remoteId VARBINARY(255), name VARBINARY(255), parentId BIGINT, resourceId BIGINT, enabled BOOLEAN, isVirtual BOOLEAN)`,
+		`CREATE TABLE TagTable (id BIGINT PRIMARY KEY, gid VARBINARY(255))`,
+		`CREATE TABLE TagAttributeTable (id BIGINT PRIMARY KEY, tagId BIGINT, type VARBINARY(255), value LONGBLOB)`,
+		`INSERT INTO ResourceTable VALUES (1, 'akonadi_imap_resource_0', 0), (2, 'akonadi_imap_resource_1', 0), (3, 'akonadi_maildir_resource_0', 0)`,
+		`INSERT INTO CollectionTable VALUES
+			(10, 'imap://ada@imap.example.com/', 'ada@imap.example.com', NULL, 1, 1, 0),
+			(11, '/INBOX', 'Inbox', 10, 1, 1, 0),
+			(12, '/Invoices', 'Invoices', 11, 1, 1, 0),
+			(20, 'imap://bob@imap.other.example/', 'bob', NULL, 2, 1, 0),
+			(21, '/INBOX', 'Inbox', 20, 2, 1, 0),
+			(30, '/home/ada/.local/share/local-mail', 'Local Folders', NULL, 3, 1, 0),
+			(31, 'trash', 'trash', 30, 3, 1, 0)`,
+		`INSERT INTO TagTable VALUES (3, 'work-gid')`,
+		`INSERT INTO TagAttributeTable VALUES (1, 3, 'TAG', '("Work" "tag-icon" "" ())')`,
+	} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	defer admin.Exec("DROP DATABASE akonadi_test")
+	fromMySQL, note := readKMailFilters(dir)
+	if note != "" {
+		t.Fatalf("MySQL: %q", note)
+	}
+	if got, want := fmt.Sprintf("%+v", fromMySQL), fmt.Sprintf("%+v", fromSQLite); got != want {
+		t.Fatalf("through MySQL:\n%s\nthrough SQLite:\n%s", got, want)
+	}
+	// nothing written: the session is read-only
+	db, err := openAkonadiMySQL(akonadiSource{driver: "mysql", socket: socket, dbName: "akonadi_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), "DELETE FROM TagTable"); err == nil {
+		t.Fatal("a write went through Akonadi's read-only session")
 	}
 }
 

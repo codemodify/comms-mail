@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	_ "github.com/go-sql-driver/mysql" // Akonadi's MySQL, through data-sql
 	datasql "goframework.io/data-sql"
+	mysql "goframework.io/data-sql-mysql" // Akonadi's MySQL, through data-sql
 )
 
 // KMail's filters, imported as rules the way Thunderbird's are: read into
@@ -505,7 +505,8 @@ func openAkonadiDB(configDir string) (*akonadiDB, string) {
 }
 
 // openAkonadiMySQL connects to Akonadi's MySQL server over its Unix
-// socket, through goframework's data-sql (go-sql-driver/mysql behind it).
+// socket, through goframework's data-sql and its MySQL driver,
+// data-sql-mysql.
 // The server runs with its grant tables off (any user is let in), and
 // nothing here writes: the session is made read-only too.
 func openAkonadiMySQL(src akonadiSource) (*datasql.DB, error) {
@@ -516,7 +517,7 @@ func openAkonadiMySQL(src akonadiSource) (*datasql.DB, error) {
 		Path:     "/" + src.dbName,
 		RawQuery: url.Values{"socket": {src.socket}, "timeout": {"3s"}, "readTimeout": {"10s"}}.Encode(),
 	}
-	return datasql.Open(context.Background(), address.String(), datasql.Driver("mysql"),
+	return datasql.Open(context.Background(), address.String(), datasql.Driver(mysql.DriverName),
 		datasql.Connections(1), datasql.Setup("SET SESSION TRANSACTION READ ONLY"))
 }
 

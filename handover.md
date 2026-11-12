@@ -565,3 +565,38 @@ the old modules).
 - Not built in Write, said so in BACKLOG.md: undo in the body (desktop-ui-widgets' TextArea has none: ledger row R104), HTML compose, spell check. The pending move held in the GUI (BACKLOG) is unchanged.
 - README: HTML mail is drawn formatted (it said tag-stripped), and Windows/macOS are untried rather than "a stub in the toolkit".
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race ./mailui` (whole package, 302 s) and ./cmd/....
+
+## R106 adopted, 2026-11-12 (goframework's data-sql-mysql 1ecadf4, data-sql c6ec741)
+- Akonadi's MySQL is read through goframework's own MySQL driver,
+  data-sql-mysql (the owner's decision of 2026-11-12: a MySQL client of the
+  framework's own), in place of github.com/go-sql-driver/mysql.
+  import_kmail_filters.go imports it and names it with
+  `datasql.Driver(mysql.DriverName)`; data-sql gives it the mysql://
+  URL as it is (the socket, `timeout=3s`, `readTimeout=10s`, the
+  read-only session as before). go-sql-driver/mysql and its
+  filippo.io/edwards25519 are out of go.mod and go.sum (`go mod why -m`:
+  not needed). The only third-party module left: modernc.org/sqlite (the
+  owner's exception).
+- New test: TestKMailFiltersWithAkonadiOnARealMySQL, skipped unless
+  `COMMS_MAIL_TEST_AKONADI_SOCKET` names a MySQL server's socket. Run
+  2026-11-12 in goframework's Debian VM (deb, under its lock) against
+  MariaDB 11.8.6 started as Akonadi starts its own (`mariadbd
+  --skip-grant-tables --skip-networking --socket=...` in a scratch
+  folder, removed after), Akonadi's tables in their MySQL types
+  (VARBINARY, LONGBLOB): the filters read are the same as from the SQLite
+  fixture, and a DELETE through openAkonadiMySQL's session is refused
+  (read-only). To run it again: goframework's tools/sql-servers.sh in deb
+  (MariaDB installed); `CGO_ENABLED=0 GOOS=linux go test -c ./mailcore`,
+  pushed with tools/vm.py push; in the VM, as the mysql user,
+  `mariadb-install-db --no-defaults --datadir=<dir>/data` then mariadbd as
+  above with `--datadir=<dir>/data --innodb-log-file-size=8M`; run the
+  binary with `-test.run 'KMail|Akonadi'`, TMPDIR short and the variable
+  set; stop the server and remove the folder.
+- Sizes, stripped, linux/amd64, CGO_ENABLED=0, -trimpath, the same
+  workspace: comms-maild 17,739,936 -> 17,604,768 bytes (-135 kB),
+  comms-mail 40,415,392 -> 40,284,320 (-131 kB).
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race` of
+  mailcore, internal/..., cmd/..., the root package and mailui, a package
+  group at a time, under the safe prefix with a short TMPDIR. Still not
+  run against a real Akonadi (BACKLOG).
+

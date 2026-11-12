@@ -36,9 +36,11 @@ that preceded it, in git history (uitoolkit-gaps.md last at f8f7cdc).
   `Accounts4.sqlite` by the published layout, not yet tried on a real Mac
   (which property holds the port, how Google / iCloud accounts nest).
 - **Import: KMail filters with Akonadi on MySQL — untried on a real
-  Akonadi** — read over its socket with go-sql-driver/mysql; the socket
-  lookup and the shared queries are tested (the queries through SQLite),
-  the connection itself only against no server. PostgreSQL is not read.
+  Akonadi** — read over its socket with goframework's data-sql-mysql; the
+  socket lookup and the shared queries are tested (through SQLite, and
+  against a MariaDB started as Akonadi starts its own, in a VM:
+  TestKMailFiltersWithAkonadiOnARealMySQL), not against a real Akonadi.
+  PostgreSQL is not read.
 - **Import: Outlook (.pst)** — PINNED by the user; not until unpinned.
 
 ## Offline / sync
