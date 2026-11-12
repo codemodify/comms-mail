@@ -22,7 +22,8 @@ import (
 // implements it: a package of its own would import mailcore for the types
 // and mailcore would import it for the Server.
 //
-// The Go stub and the method table are generated beside this file:
+// The stubs are generated, the Go one and the method table beside this
+// file, the web UI's TypeScript into mailwui/web/src:
 //
 //	go generate ./mailcore
 type Mail interface {
@@ -278,6 +279,7 @@ type Mail interface {
 const APIVersion = "1.0.0"
 
 //go:generate go run goframework.io/app-plugin/stub -version APIVersion Mail
+//go:generate go run goframework.io/app-plugin/stub -version APIVersion -typescript ../mailwui/web/src/mailapi.ts -client app-client-typescript -events Mail=MailEvents Mail
 
 // Events comms-maild publishes to every front end, each an EventData.
 const (

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Mail</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip" href="#list">Skip to the messages</a>
+  <header class="bar">
+    <h1 class="app">Mail</h1>
+    <form id="search-form" role="search" class="search">
+      <label class="sr" for="search">Search</label>
+      <input type="search" id="search" placeholder="Search this folder  ( / )" autocomplete="off" spellcheck="false">
+      <label class="check small"><input type="checkbox" id="search-all"> every folder</label>
+    </form>
+    <nav class="actions" aria-label="Mail">
+      <button type="button" class="primary" id="act-write" title="Write a message (m)">Write</button>
+      <button type="button" class="quiet" id="act-fetch" title="Get messages ($)">Get messages</button>
+      <button type="button" class="quiet" id="act-accounts" title="Accounts (A)" aria-haspopup="dialog">Accounts</button>
+      <button type="button" class="quiet" id="act-help" title="Keyboard shortcuts (?)" aria-haspopup="dialog">Help</button>
+      <form class="logout" method="post" action="/logout"><button type="submit" class="quiet" title="End this browser's session">Sign out</button></form>
+    </nav>
+  </header>
+
+  <main>
+    <nav class="side" aria-label="Folders">
+      <ul id="folders" role="tree" aria-label="Folders" tabindex="0"></ul>
+    </nav>
+
+    <section class="list" aria-labelledby="list-title">
+      <h2 id="list-title" class="heading">Messages</h2>
+      <ul id="list" role="listbox" aria-labelledby="list-title" tabindex="0"></ul>
+      <p class="empty" id="list-empty" hidden>No messages here.</p>
+      <div class="undo" id="undo" role="status" hidden>
+        <span id="undo-text"></span>
+        <button type="button" id="undo-button" title="Undo (u)">Undo</button>
+      </div>
+    </section>
+
+    <article class="reader" id="reader" aria-labelledby="r-subject" tabindex="-1">
+      <div class="placeholder" id="r-none">Choose a message to read it.</div>
+      <div id="r-some" hidden>
+        <div class="tools" role="toolbar" aria-label="This message">
+          <button type="button" id="r-reply" title="Reply (r)">Reply</button>
+          <button type="button" id="r-replyall" title="Reply to all (R)">Reply all</button>
+          <button type="button" id="r-forward" title="Forward (f)">Forward</button>
+          <button type="button" id="r-archive" title="Archive (a)">Archive</button>
+          <button type="button" id="r-junk" title="Junk (!)">Junk</button>
+          <button type="button" id="r-move" title="Move to a folder (s)">Move…</button>
+          <button type="button" id="r-delete" title="Delete (d)">Delete</button>
+          <button type="button" id="r-star" title="Star (F)" aria-pressed="false">Star</button>
+          <button type="button" id="r-unread" title="Mark unread (N)">Unread</button>
+        </div>
+        <h2 id="r-subject"></h2>
+        <dl class="headers" id="r-headers"></dl>
+        <p class="warning" id="r-warning" hidden></p>
+        <ul class="attachments" id="r-attachments" aria-label="Attachments" hidden></ul>
+        <div class="view-choice" id="r-views" hidden>
+          <button type="button" id="r-show-html" aria-pressed="true">As sent (HTML)</button>
+          <button type="button" id="r-show-text" aria-pressed="false">Plain text</button>
+          <span class="remote" id="r-remote" hidden>
+            Remote images are blocked.
+            <button type="button" id="r-load-remote">Load them</button>
+          </span>
+        </div>
+        <iframe id="r-frame" title="The message" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
+        <pre id="r-text" tabindex="0"></pre>
+      </div>
+    </article>
+  </main>
+
+  <footer class="status">
+    <span id="st-link" role="status" aria-live="polite">connecting…</span>
+    <span id="st-note" aria-live="polite"></span>
+  </footer>
+
+  <dialog id="dlg-write" aria-labelledby="write-title" class="wide">
+    <form method="dialog" id="write-form">
+      <h2 id="write-title">Write</h2>
+      <div class="row"><label for="w-from">From</label><select id="w-from"></select></div>
+      <div class="row"><label for="w-to">To</label><input type="text" id="w-to" autocomplete="off" spellcheck="false" list="w-contacts"></div>
+      <div class="row"><label for="w-cc">Cc</label><input type="text" id="w-cc" autocomplete="off" spellcheck="false" list="w-contacts"></div>
+      <div class="row"><label for="w-bcc">Bcc</label><input type="text" id="w-bcc" autocomplete="off" spellcheck="false" list="w-contacts"></div>
+      <datalist id="w-contacts"></datalist>
+      <div class="row"><label for="w-subject">Subject</label><input type="text" id="w-subject"></div>
+      <ul class="attachments" id="w-attached" aria-label="Attached" hidden></ul>
+      <label class="sr" for="w-body">Message</label>
+      <textarea id="w-body" rows="14"></textarea>
+      <div class="buttons">
+        <label class="file-button">Attach…<input type="file" id="w-files" multiple class="sr"></label>
+        <span class="spacer"></span>
+        <button type="button" id="w-draft" title="Keep as a draft (Ctrl+P)">Keep as a draft</button>
+        <button type="button" id="w-close">Close</button>
+        <button type="submit" class="primary" id="w-send" title="Send (Ctrl+Enter)">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-accounts" aria-labelledby="accounts-title">
+    <div class="content">
+      <h2 id="accounts-title">Accounts</h2>
+      <ul id="accounts-list" class="plain"></ul>
+      <div class="buttons">
+        <button type="button" id="acc-add">Add an account…</button>
+        <button type="button" id="acc-google">Sign in with Google…</button>
+        <button type="button" id="acc-microsoft">Sign in with Microsoft…</button>
+      </div>
+      <div class="buttons"><button type="button" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-account" aria-labelledby="account-title">
+    <form method="dialog" id="account-form">
+      <h2 id="account-title">Add an account</h2>
+      <div class="row"><label for="a-name">Name</label><input type="text" id="a-name" autocomplete="name"></div>
+      <div class="row"><label for="a-address">Address</label><input type="email" id="a-address" required autocomplete="email" spellcheck="false"></div>
+      <div class="row"><label for="a-protocol">Incoming</label>
+        <select id="a-protocol"><option value="imap">IMAP</option><option value="pop3">POP3</option></select></div>
+      <div class="row"><label for="a-incoming">Server</label><input type="text" id="a-incoming" required spellcheck="false" placeholder="imap.example.org:993"></div>
+      <div class="row"><label for="a-smtp">Sending</label><input type="text" id="a-smtp" required spellcheck="false" placeholder="smtp.example.org:587"></div>
+      <div class="row"><label for="a-user">Username</label><input type="text" id="a-user" spellcheck="false" placeholder="the address, when empty" autocomplete="username"></div>
+      <div class="row"><label for="a-password">Password</label><input type="password" id="a-password" autocomplete="current-password"></div>
+      <p class="lead" id="a-note" aria-live="polite"></p>
+      <div class="buttons">
+        <button type="button" id="a-test">Test</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-signin" aria-labelledby="signin-title">
+    <form method="dialog" id="signin-form">
+      <h2 id="signin-title">Sign in</h2>
+      <div class="row"><label for="s-address">Your address</label><input type="email" id="s-address" required spellcheck="false"></div>
+      <p class="lead" id="s-note" aria-live="polite"></p>
+      <p><a id="s-link" target="_blank" rel="noopener noreferrer" hidden>Open the sign-in page</a></p>
+      <div class="buttons">
+        <button type="button" id="s-cancel">Cancel</button>
+        <button type="submit" class="primary" id="s-start">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-secret" aria-labelledby="secret-title">
+    <form method="dialog" id="secret-form">
+      <h2 id="secret-title">Passwords</h2>
+      <p class="lead" id="secret-lead"></p>
+      <div id="secret-stores"></div>
+      <div class="row" id="secret-pass-row"><label for="secret-pass">Passphrase</label><input type="password" id="secret-pass" autocomplete="off"></div>
+      <div class="row" id="secret-again-row"><label for="secret-again">Once more</label><input type="password" id="secret-again" autocomplete="off"></div>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-move" aria-labelledby="move-title">
+    <div class="content">
+      <h2 id="move-title">Move to</h2>
+      <ul id="move-list" class="plain picks" role="listbox" aria-labelledby="move-title"></ul>
+      <div class="buttons"><button type="button" data-close>Cancel</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p class="lead" id="confirm-text"></p>
+      <div class="buttons" id="confirm-buttons"></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-help" aria-labelledby="help-title" class="wide">
+    <div class="content">
+      <h2 id="help-title">Keyboard</h2>
+      <pre id="help-text" tabindex="0"></pre>
+      <div class="buttons"><button type="button" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <div id="toast" role="alert" aria-live="assertive"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

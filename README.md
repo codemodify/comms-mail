@@ -18,6 +18,7 @@ owns the mail, and a UI process draws it.
 | **`comms-maild`** | Accounts, folders, messages, tags, filters, identities, smart folders, VIP, categories, the outbox and search. It is the only process that speaks IMAP, POP3, SMTP or OAuth, and the only one that touches the cache on disk. |
 | **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
 | **`comms-mail-tui`** | The terminal UI: folders, messages, reading (HTML as text), Write, search, accounts, keyboard first with mutt's and aerc's keys (`?` lists them). The same API as the window: both may be open at once, and agree. |
+| **`comms-mail-wui`** | The web UI: its own program serving the page on the loopback interface and passing it on to comms-maild's WebSocket. A launch link (good once, ten minutes) gives a browser a session; the page's policy is strict (its own scripts and styles only); a message's HTML shows in a sandboxed frame that runs nothing and loads nothing from the network, its remote images fetched by comms-maild only when asked. |
 | **`comms-mail-demo`** | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. |
 
 They talk goframework's application protocol (one API, `mailcore.Mail`,
@@ -37,6 +38,7 @@ code at all:
 | [`mailcore`](mailcore) | `Store` and its backends, accounts and folders, MIME, IMAP, POP3, SMTP, OAuth, the protocol and the socket server | no |
 | [`mailui`](mailui) | the three-pane window, the compose / account / preferences / filter dialogs, the tray item | yes |
 | [`mailtui`](mailtui) | the terminal UI, on goframework's terminal-ui | terminal-ui |
+| [`mailwui`](mailwui) | the web UI's server; the page in mailwui/web (TypeScript, built into mailwui/frontend by web/build.sh) | no |
 
 ```console
 $ go list -deps ./cmd/comms-maild | grep -c goframework.io/desktop-ui
@@ -102,6 +104,9 @@ go run ./cmd/comms-mail
 
 # or in a terminal (over ssh too): ? lists the keys, A adds an account
 go run ./cmd/comms-mail-tui
+
+# or in a browser: it prints a link, good once
+go run ./cmd/comms-mail-wui
 ```
 
 Each front end starts comms-maild when it is not running.
