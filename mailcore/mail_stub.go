@@ -44,6 +44,7 @@ func init() {
 		protocol.Method{Name: "DeleteSmartFolder", Func: Mail.DeleteSmartFolder},
 		protocol.Method{Name: "DeleteTag", Func: Mail.DeleteTag},
 		protocol.Method{Name: "DeleteVIP", Func: Mail.DeleteVIP},
+		protocol.Method{Name: "EditAccount", Func: Mail.EditAccount},
 		protocol.Method{Name: "Fetch", Func: Mail.Fetch},
 		protocol.Method{Name: "FetchImages", Func: Mail.FetchImages},
 		protocol.Method{Name: "FlushOutbox", Func: Mail.FlushOutbox},
@@ -81,6 +82,7 @@ func init() {
 		protocol.Method{Name: "Pending", Func: Mail.Pending},
 		protocol.Method{Name: "Ping", Func: Mail.Ping},
 		protocol.Method{Name: "PollOAuth", Func: Mail.PollOAuth},
+		protocol.Method{Name: "Prepare", Func: Mail.Prepare},
 		protocol.Method{Name: "ProbeHosts", Func: Mail.ProbeHosts},
 		protocol.Method{Name: "PutAccount", Func: Mail.PutAccount},
 		protocol.Method{Name: "PutIdentity", Func: Mail.PutIdentity},
@@ -154,6 +156,12 @@ func (thisRef mailStub) PutAccount(ctx context.Context, in AccountConfig) (Accou
 func (thisRef mailStub) AccountConfig(ctx context.Context, in string) (AccountConfig, error) {
 	var out AccountConfig
 	err := thisRef.caller.Invoke(ctx, mailAPI+".AccountConfig", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) EditAccount(ctx context.Context, in AccountEdit) (Account, error) {
+	var out Account
+	err := thisRef.caller.Invoke(ctx, mailAPI+".EditAccount", in, &out)
 	return out, err
 }
 
@@ -424,6 +432,12 @@ func (thisRef mailStub) Send(ctx context.Context, in Compose, stream protocol.Bu
 func (thisRef mailStub) SaveDraft(ctx context.Context, in Compose) (Sent, error) {
 	var out Sent
 	err := thisRef.caller.Invoke(ctx, mailAPI+".SaveDraft", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) Prepare(ctx context.Context, in PrepareRequest) (Prepared, error) {
+	var out Prepared
+	err := thisRef.caller.Invoke(ctx, mailAPI+".Prepare", in, &out)
 	return out, err
 }
 

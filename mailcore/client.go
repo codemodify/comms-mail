@@ -313,6 +313,21 @@ func (c *Client) AccountConfig(id string) (AccountConfig, error) {
 	return call(c, callTimeout, func(ctx context.Context, api Mail) (AccountConfig, error) { return api.AccountConfig(ctx, id) })
 }
 
+// EditAccount keeps what an account form holds (a new account when its ID
+// is empty), the same way in every front end.
+func (c *Client) EditAccount(edit AccountEdit) (Account, error) {
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Account, error) { return api.EditAccount(ctx, edit) })
+}
+
+// Prepare starts a reply (PrepareReply, PrepareReplyAll) or a forward
+// (PrepareForward) of message id, as comms-maild starts them for every
+// front end.
+func (c *Client) Prepare(kind string, id MessageID) (Prepared, error) {
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (Prepared, error) {
+		return api.Prepare(ctx, PrepareRequest{Kind: kind, ID: id})
+	})
+}
+
 func (c *Client) DeleteAccount(id string) error {
 	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteAccount(ctx, id) })
 }

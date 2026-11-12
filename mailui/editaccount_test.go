@@ -101,9 +101,9 @@ func TestEditedAccount(t *testing.T) {
 			{ID: "w-default", Name: "Ada", Address: "ada@example.com", Default: true},
 			{ID: "w-help", Name: "Help desk", Address: "help@example.com"},
 		}}
-	same := accountEdits{Name: "Ada L", Address: "ada@example.org", Protocol: mailcore.ProtoIMAP,
+	same := mailcore.AccountEdit{Name: "Ada L", Address: "ada@example.org", Protocol: mailcore.ProtoIMAP,
 		Incoming: base.IMAP.Host, SMTP: base.SMTP.Host, User: "ada"}
-	got := editedAccount(base, same)
+	got := mailcore.EditedAccount(base, same)
 	if got.IMAP.Pass != "" || got.SMTP.Pass != "" || got.IMAP.TLSMode != "ssl" || got.SMTP.TLSMode != "starttls" {
 		t.Fatalf("unchanged servers: %+v / %+v", got.IMAP, got.SMTP)
 	}
@@ -116,7 +116,7 @@ func TestEditedAccount(t *testing.T) {
 
 	moved := same
 	moved.Incoming, moved.Password = "mail.example.org:143", "new secret"
-	got = editedAccount(base, moved)
+	got = mailcore.EditedAccount(base, moved)
 	if got.IMAP.TLSMode != "" || got.IMAP.Host != "mail.example.org:143" || got.IMAP.Pass != "new secret" {
 		t.Fatalf("a new host: %+v", got.IMAP)
 	}
@@ -128,7 +128,7 @@ func TestEditedAccount(t *testing.T) {
 	relay.SMTP.User = "relay"
 	other := same
 	other.User, other.Password = "ada2", "new secret"
-	got = editedAccount(relay, other)
+	got = mailcore.EditedAccount(relay, other)
 	if got.SMTP.User != "relay" || got.SMTP.Pass != "" || got.IMAP.User != "ada2" {
 		t.Fatalf("a login of its own: %+v", got.SMTP)
 	}

@@ -248,7 +248,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 
 	formConfig := func() mailcore.AccountConfig {
 		if editing {
-			return editedAccount(*base, accountEdits{
+			return mailcore.EditedAccount(*base, mailcore.AccountEdit{
 				Name:     strings.TrimSpace(name.Text),
 				Address:  strings.TrimSpace(addr.Text),
 				Protocol: selectedProto(),
@@ -396,51 +396,6 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	root := widgets.NewColumn(chrome, scroll, tools, status).WithGap(0)
 	root.AddFlex(scroll, 1)
 	return root
-}
-
-// accountEdits are what the account form holds.
-type accountEdits struct {
-	Name, Address, Protocol, Incoming, SMTP, User, Password string
-}
-
-// editedAccount is base with the form's edits. What the form does not show
-// stays: connection security (unless the host changed, when its port says
-// again), the sign-in method and the identities, whose name and address
-// follow the account's. An empty password keeps the saved one, which the
-// daemon puts back while the server and user are the same. Sending uses
-// the incoming login's password and user when it used them before.
-func editedAccount(base mailcore.AccountConfig, e accountEdits) mailcore.AccountConfig {
-	cfg := base
-	cfg.Name, cfg.Address, cfg.Protocol = e.Name, e.Address, e.Protocol
-	server := func(prev mailcore.ServerConfig, host, user, pass string) mailcore.ServerConfig {
-		next := prev
-		if !strings.EqualFold(strings.TrimSpace(prev.Host), host) {
-			next.TLSMode, next.TLS, next.StartTLS = "", nil, nil
-		}
-		next.Host, next.User, next.Pass = host, user, pass
-		return next
-	}
-	oldIn := base.Incoming()
-	if e.Protocol == mailcore.ProtoPOP3 {
-		cfg.POP = server(base.POP, e.Incoming, e.User, e.Password)
-	} else {
-		cfg.IMAP = server(base.IMAP, e.Incoming, e.User, e.Password)
-	}
-	smtpUser, smtpPass := base.SMTP.User, ""
-	if base.SMTP.User == "" || strings.EqualFold(base.SMTP.User, oldIn.User) {
-		smtpUser, smtpPass = e.User, e.Password
-	}
-	cfg.SMTP = server(base.SMTP, e.SMTP, smtpUser, smtpPass)
-	cfg.Identities = append([]mailcore.Identity(nil), base.Identities...)
-	for i, id := range cfg.Identities {
-		if strings.EqualFold(strings.TrimSpace(id.Address), strings.TrimSpace(base.Address)) {
-			cfg.Identities[i].Address = e.Address
-			if id.Name == base.Name {
-				cfg.Identities[i].Name = e.Name
-			}
-		}
-	}
-	return cfg
 }
 
 func labeled(title string, field widget.Component) widget.Component {

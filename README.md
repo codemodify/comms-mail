@@ -17,7 +17,8 @@ owns the mail, and a UI process draws it.
 | --- | --- |
 | **`comms-maild`** | Accounts, folders, messages, tags, filters, identities, smart folders, VIP, categories, the outbox and search. It is the only process that speaks IMAP, POP3, SMTP or OAuth, and the only one that touches the cache on disk. |
 | **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
-| **`comms-mail-demo`** | Both of the above in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. |
+| **`comms-mail-tui`** | The terminal UI: folders, messages, reading (HTML as text), Write, search, accounts, keyboard first with mutt's and aerc's keys (`?` lists them). The same API as the window: both may be open at once, and agree. |
+| **`comms-mail-demo`** | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. |
 
 They talk goframework's application protocol (one API, `mailcore.Mail`,
 with a generated client) over a Unix socket; comms-mail-wui reaches the
@@ -35,6 +36,7 @@ code at all:
 | --- | --- | --- |
 | [`mailcore`](mailcore) | `Store` and its backends, accounts and folders, MIME, IMAP, POP3, SMTP, OAuth, the protocol and the socket server | no |
 | [`mailui`](mailui) | the three-pane window, the compose / account / preferences / filter dialogs, the tray item | yes |
+| [`mailtui`](mailtui) | the terminal UI, on goframework's terminal-ui | terminal-ui |
 
 ```console
 $ go list -deps ./cmd/comms-maild | grep -c goframework.io/desktop-ui
@@ -97,7 +99,12 @@ go run ./cmd/comms-maild
 
 # Terminal 2 — the window. It offers to add an account on first run.
 go run ./cmd/comms-mail
+
+# or in a terminal (over ssh too): ? lists the keys, A adds an account
+go run ./cmd/comms-mail-tui
 ```
+
+Each front end starts comms-maild when it is not running.
 
 Then **Add account** (offered on first run, and in Settings › Accounts): type an address and comms-mail fills in the
 well-known servers for the big providers, or set the hosts yourself. For

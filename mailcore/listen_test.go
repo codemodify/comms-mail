@@ -172,17 +172,25 @@ func TestEventsReachEveryFrontEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	heard := make(chan Event, 16)
+	heard := make(chan Event, 64)
 	other.OnEvent(func(ev Event) { heard <- ev })
-	if _, err := one.PutTag(Tag{Name: "travel", Color: "#336699"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case ev := <-heard:
-		if ev.Method != EventChanged || ev.Reason != "tags" {
-			t.Fatalf("heard %+v", ev)
+	// the other's subscription is made just after its connection: the
+	// change is made again until it hears of one
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := one.PutTag(Tag{Name: "travel", Color: "#336699"}); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the other front end heard nothing")
+		select {
+		case ev := <-heard:
+			if ev.Method != EventChanged || ev.Reason != "tags" {
+				t.Fatalf("heard %+v", ev)
+			}
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the other front end heard nothing")
+		}
 	}
 }

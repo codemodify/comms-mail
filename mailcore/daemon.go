@@ -42,7 +42,18 @@ var ensureDaemon = ensure.Daemon
 // window: "comms-maild not found next to this program or on PATH", or
 // comms-maild's exit and last words with its log.
 func EnsureDaemon(sock string, starting func()) (*Client, error) {
-	if cli, err := DialWait(sock, 300*time.Millisecond); err == nil {
+	return EnsureDaemonFor(context.Background(), sock, "", starting)
+}
+
+// EnsureDaemonFor is EnsureDaemon for the front end named name ("gui",
+// "tui", "wui"), within ctx.
+func EnsureDaemonFor(ctx context.Context, sock, name string, starting func()) (*Client, error) {
+	dial := func(wait time.Duration) (*Client, error) {
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		return Connect(ctx, ClientOptions{Address: sock, Name: name})
+	}
+	if cli, err := dial(300 * time.Millisecond); err == nil {
 		return cli, nil
 	}
 	options := ensure.Options{
@@ -59,10 +70,10 @@ func EnsureDaemon(sock string, starting func()) (*Client, error) {
 	if starting != nil {
 		options.Starting = func(ensure.How) { starting() }
 	}
-	if _, err := ensureDaemon(context.Background(), options); err != nil {
+	if _, err := ensureDaemon(ctx, options); err != nil {
 		return nil, err
 	}
-	return DialWait(sock, 10*time.Second)
+	return dial(10 * time.Second)
 }
 
 // ---- start at login ---------------------------------------------------------

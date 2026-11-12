@@ -40,6 +40,9 @@ type Mail interface {
 	// AccountConfig is an account's settings, to edit them: everything but
 	// its passwords.
 	AccountConfig(ctx context.Context, account string) (AccountConfig, error)
+	// EditAccount keeps what an account form holds: a new account when ID
+	// is empty, else the account changed as EditedAccount says.
+	EditAccount(ctx context.Context, edit AccountEdit) (Account, error)
 	// DeleteAccount forgets an account and its cache.
 	DeleteAccount(ctx context.Context, account string) error
 	// TestAccount tries the settings given, without keeping them.
@@ -159,6 +162,10 @@ type Mail interface {
 	// SaveDraft keeps a draft; its ID changes when the server's copy is
 	// replaced.
 	SaveDraft(ctx context.Context, message Compose) (Sent, error)
+	// Prepare starts a reply, a reply to all or a forward, as every front
+	// end starts them: the recipients, Re: or Fwd:, the quote or the
+	// forwarded text, the identity's signature, the threading headers.
+	Prepare(ctx context.Context, request PrepareRequest) (Prepared, error)
 	// SuggestContacts completes a recipient from the address book.
 	SuggestContacts(ctx context.Context, request ContactQuery) ([]Contact, error)
 	// Identities are an account's identities ("" every account's).

@@ -38,6 +38,7 @@ all: build
 build:
 	$(GO) build -o $(BIN)/comms-maild ./cmd/comms-maild
 	$(GO) build -o $(BIN)/comms-mail ./cmd/comms-mail
+	$(GO) build -o $(BIN)/comms-mail-tui ./cmd/comms-mail-tui
 	$(GO) build -o $(BIN)/comms-mail-demo ./cmd/comms-mail-demo
 	$(MAKE) --no-print-directory icons SHARE='$(SHARE)'
 
@@ -53,7 +54,7 @@ icons:
 	echo "icons: $(ICON_SETS) from $$src -> $(SHARE)/icons"
 
 install:
-	$(GO) install ./cmd/comms-maild ./cmd/comms-mail ./cmd/comms-mail-demo
+	$(GO) install ./cmd/comms-maild ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-demo
 	@gobin=$$($(GO) env GOBIN); [ -n "$$gobin" ] || gobin=$$($(GO) env GOPATH)/bin; \
 	$(MAKE) --no-print-directory icons SHARE="$$gobin/../share/comms-mail"
 
