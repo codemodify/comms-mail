@@ -16,11 +16,13 @@ owns the mail, and a UI process draws it.
 | Binary | What it does |
 | --- | --- |
 | **`comms-maild`** | Accounts, folders, messages, tags, filters, identities, smart folders, VIP, categories, the outbox and search. It is the only process that speaks IMAP, POP3, SMTP or OAuth, and the only one that touches the cache on disk. |
-| **`comms-mail`** | The window. It sends JSON-RPC commands over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
+| **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
 | **`comms-mail-demo`** | Both of the above in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. |
 
-They talk NDJSON [JSON-RPC 2.0](https://www.jsonrpc.org/specification) over
-a Unix socket. The socket is the daemon's only authorisation boundary, so
+They talk goframework's application protocol (one API, `mailcore.Mail`,
+with a generated client) over a Unix socket; comms-mail-wui reaches the
+same API through comms-maild's WebSocket on the loopback interface, with
+the token only the user may read. The socket is the daemon's only authorisation boundary, so
 it is created `0600` inside a `0700` directory, every connection is checked
 against the caller's uid (the kernel's record of the peer, through
 goframework's `connections.PeerOf`, on Linux, the BSDs, macOS and Windows), and a lock file stops a second

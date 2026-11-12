@@ -593,7 +593,7 @@ func TestDaemonDoesNotReadArbitraryPaths(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("PRIVATE KEY"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	raw := mustMarshal(t, mailcore.ComposeParams{AccountID: "a", Message: mailcore.Message{To: "x@y.z"}})
+	raw := mustMarshal(t, mailcore.Compose{AccountID: "a", Message: mailcore.Message{To: "x@y.z"}})
 	if strings.Contains(string(raw), "attachPaths") {
 		t.Fatal("compose params must not carry a server-side path")
 	}

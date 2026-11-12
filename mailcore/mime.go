@@ -679,6 +679,9 @@ type AttachedFile struct {
 	Name string `json:"name"`
 	MIME string `json:"mime,omitempty"`
 	Data []byte `json:"data,omitempty"`
+	// Size is Data's length where the bytes travel apart from the
+	// description (Mail.Send's buffer).
+	Size int `json:"size,omitempty"`
 	// Method marks an iCalendar object sent as an iTIP message (RFC 6047):
 	// it goes beside the text body as text/calendar; method=<Method>, the
 	// part calendar software acts on, rather than as an attachment.

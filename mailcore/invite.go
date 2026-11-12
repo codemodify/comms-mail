@@ -195,7 +195,7 @@ func (s *Server) replyInvite(id MessageID, ans InviteAnswer) (Invite, error) {
 	}
 	record()
 	inv.Note = note
-	s.broadcast(EventChanged, eventParams{Reason: "send"})
+	s.broadcast(EventChanged, EventData{Reason: "send"})
 	return inv, nil
 }
 
@@ -228,7 +228,7 @@ func (s *Server) declineCounter(m Message, inv Invite, ics []byte, ans InviteAns
 		_ = ex.SetInviteAnswer(InviteKey(inv)+"|counter|"+strings.ToLower(guest.Email), "DECLINECOUNTER")
 	}
 	inv.Answer, inv.Note = "DECLINECOUNTER", note
-	s.broadcast(EventChanged, eventParams{Reason: "send"})
+	s.broadcast(EventChanged, EventData{Reason: "send"})
 	return inv, nil
 }
 

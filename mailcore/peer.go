@@ -29,6 +29,12 @@ func peerAllowed(conn net.Conn) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return peerIsUser(peer), nil
+}
+
+// peerIsUser reports whether peer, as the system recorded it, runs as this
+// process's user or as root.
+func peerIsUser(peer connections.Peer) bool {
 	me := ownUser()
-	return peer.UID != "" && (peer.UID == me || peer.UID == "0"), nil
+	return peer.UID != "" && me != "" && (peer.UID == me || peer.UID == "0")
 }

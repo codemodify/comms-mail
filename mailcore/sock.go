@@ -96,35 +96,21 @@ func startStore(ctx context.Context, store Store) (socket string, stop func(), e
 	}
 	socket = filepath.Join(dir, "comms-maild.sock")
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() {
-		done <- ListenAndServe(ctx, socket, store)
-	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(socket); err == nil {
-			stop = func() {
-				cancel()
-				select {
-				case <-done:
-				case <-time.After(time.Second):
-				}
-				_ = os.RemoveAll(dir)
-			}
-			return socket, stop, nil
-		}
-		select {
-		case err := <-done:
-			_ = os.RemoveAll(dir)
-			if err == nil {
-				err = fmt.Errorf("comms-maild exited before listen")
-			}
-			cancel()
-			return "", nil, err
-		case <-time.After(15 * time.Millisecond):
-		}
+	listener, err := Listen(ctx, socket, store, ListenOptions{})
+	if err != nil {
+		cancel()
+		_ = os.RemoveAll(dir)
+		return "", nil, err
 	}
-	cancel()
-	_ = os.RemoveAll(dir)
-	return "", nil, fmt.Errorf("comms-maild: socket not ready")
+	done := make(chan error, 1)
+	go func() { done <- listener.Serve(ctx) }()
+	stop = func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		_ = os.RemoveAll(dir)
+	}
+	return socket, stop, nil
 }

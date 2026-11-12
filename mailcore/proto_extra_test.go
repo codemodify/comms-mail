@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"goframework.io/app-spec/kit/clienthost"
+	connections "goframework.io/networking-connections"
 )
 
 // ---------------------------------------------------------------------------
@@ -370,37 +373,46 @@ func TestSaveConfigIsAtomic(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPeerCheckAllowsOwnUID(t *testing.T) {
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "s.sock")
-	ln, lock, err := listenSocket(sock)
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ctx, cancel := contextForTest(t)
+	defer cancel()
+	l, err := Listen(ctx, sock, NewMemoryStore(DemoNow), ListenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.release()
-	defer ln.Close()
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		ok, err := peerAllowed(c)
-		if err != nil || !ok {
-			_ = c.Close()
-			return
-		}
-		_, _ = c.Write([]byte("ok\n"))
-		_ = c.Close()
-	}()
-	c, err := net.DialTimeout("unix", sock, 2*time.Second)
+	go l.Serve(ctx)
+	cli, err := DialWait(sock, 2*time.Second)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("same-uid client was rejected: %v", err)
 	}
-	defer c.Close()
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	buf := make([]byte, 8)
-	n, err := c.Read(buf)
-	if err != nil || string(buf[:n]) != "ok\n" {
-		t.Fatalf("same-uid client was rejected: n=%d err=%v", n, err)
+	defer cli.Close()
+	if err := cli.Ping(); err != nil {
+		t.Fatalf("same-uid client was rejected: %v", err)
+	}
+}
+
+// Another user, or a peer the system cannot name, is refused at the socket;
+// the WebSocket wants the token.
+func TestAdmitTheUserAlone(t *testing.T) {
+	let := admit("the-token")
+	if _, err := let(clienthost.Credentials{Network: "unix", Peer: connections.Peer{UID: ownUser()}}); err != nil {
+		t.Fatalf("the user: %v", err)
+	}
+	for name, credentials := range map[string]clienthost.Credentials{
+		"another user":      {Network: "unix", Peer: connections.Peer{UID: "4242424"}},
+		"nobody known":      {Network: "unix"},
+		"ws, no token":      {Network: "tcp"},
+		"ws, a wrong token": {Network: "tcp", Token: "the-tokem"},
+	} {
+		if _, err := let(credentials); err == nil {
+			t.Errorf("%s: let in", name)
+		}
+	}
+	if _, err := let(clienthost.Credentials{Network: "tcp", Token: "the-token"}); err != nil {
+		t.Fatalf("the token: %v", err)
+	}
+	if _, err := admit("")(clienthost.Credentials{Network: "tcp", Token: ""}); err == nil {
+		t.Fatal("no WebSocket configured: an empty token let in")
 	}
 }
 

@@ -43,7 +43,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 	return p
 }
 
-func startLoopbackSession(t *testing.T, h *oauthHub, req oauthReq) (OAuthStart, *oauthSession) {
+func startLoopbackSession(t *testing.T, h *oauthHub, req OAuthRequest) (OAuthStart, *oauthSession) {
 	t.Helper()
 	st, err := h.start(req)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestOAuthAuthorizeURLCarriesStateAndPKCE(t *testing.T) {
 	newFakeProvider(t)
 
 	h := newOAuthHub()
-	st, sess := startLoopbackSession(t, h, oauthReq{
+	st, sess := startLoopbackSession(t, h, OAuthRequest{
 		Provider: "google", Address: "ada@gmail.com", ClientID: "cid",
 	})
 	u, err := url.Parse(st.AuthURL)
@@ -102,7 +102,7 @@ func TestOAuthCallbackRejectsForeignState(t *testing.T) {
 	p := newFakeProvider(t)
 
 	h := newOAuthHub()
-	_, sess := startLoopbackSession(t, h, oauthReq{
+	_, sess := startLoopbackSession(t, h, OAuthRequest{
 		Provider: "google", Address: "ada@gmail.com", ClientID: "cid",
 	})
 
@@ -149,7 +149,7 @@ func TestOAuthCallbackAcceptsMatchingStateOnce(t *testing.T) {
 	p := newFakeProvider(t)
 
 	h := newOAuthHub()
-	st, sess := startLoopbackSession(t, h, oauthReq{
+	st, sess := startLoopbackSession(t, h, OAuthRequest{
 		Provider: "google", Address: "ada@gmail.com", ClientID: "cid", ClientSecret: "csec",
 	})
 	resp, err := http.Get(sess.redirect + "?code=good&state=" + url.QueryEscape(sess.state))
@@ -198,7 +198,7 @@ func TestOAuthCallbackEscapesProviderError(t *testing.T) {
 	newFakeProvider(t)
 
 	h := newOAuthHub()
-	_, sess := startLoopbackSession(t, h, oauthReq{
+	_, sess := startLoopbackSession(t, h, OAuthRequest{
 		Provider: "google", Address: "ada@gmail.com", ClientID: "cid",
 	})
 	evil := `<script>alert(1)</script>`

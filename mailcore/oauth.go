@@ -55,7 +55,9 @@ type OAuthPoll struct {
 	Account Account `json:"account,omitempty"`
 }
 
-type oauthReq struct {
+// OAuthRequest is StartOAuth's input: the provider, the address, and the
+// client ID and secret when the user brings their own.
+type OAuthRequest struct {
 	Provider     string `json:"provider"`
 	Address      string `json:"address"`
 	Name         string `json:"name,omitempty"`
@@ -66,7 +68,7 @@ type oauthReq struct {
 
 type oauthSession struct {
 	id       string
-	req      oauthReq
+	req      OAuthRequest
 	flow     string
 	verifier string
 	state    string
@@ -93,7 +95,7 @@ func newOAuthHub() *oauthHub {
 	return &oauthHub{sess: map[string]*oauthSession{}}
 }
 
-func (h *oauthHub) start(req oauthReq) (OAuthStart, error) {
+func (h *oauthHub) start(req OAuthRequest) (OAuthStart, error) {
 	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
 	if req.Provider == "" {
 		req.Provider = ProviderForAddress(req.Address)
@@ -407,7 +409,7 @@ func (s *oauthSession) pollDevice() {
 	s.fail(fmt.Errorf("oauth: device flow timed out"))
 }
 
-func fillOAuthClient(req *oauthReq) {
+func fillOAuthClient(req *OAuthRequest) {
 	if req.ClientID != "" {
 		return
 	}
@@ -425,7 +427,7 @@ func fillOAuthClient(req *oauthReq) {
 	}
 }
 
-func authorizeURL(req oauthReq, redirect, challenge, state string) string {
+func authorizeURL(req OAuthRequest, redirect, challenge, state string) string {
 	u, _ := url.Parse(authURL(req.Provider))
 	q := u.Query()
 	q.Set("client_id", req.ClientID)
@@ -447,7 +449,7 @@ func authorizeURL(req oauthReq, redirect, challenge, state string) string {
 	u.RawQuery = q.Encode()
 	return u.String()
 }
-func exchangeCode(req oauthReq, code, redirect, verifier string) (TokenBlob, error) {
+func exchangeCode(req OAuthRequest, code, redirect, verifier string) (TokenBlob, error) {
 	form := url.Values{
 		"client_id":     {req.ClientID},
 		"code":          {code},
@@ -462,7 +464,7 @@ func exchangeCode(req oauthReq, code, redirect, verifier string) (TokenBlob, err
 }
 
 func refreshOAuthToken(tok TokenBlob) (TokenBlob, error) {
-	req := oauthReq{Provider: tok.Provider, ClientID: tok.ClientID, ClientSecret: tok.ClientSecret}
+	req := OAuthRequest{Provider: tok.Provider, ClientID: tok.ClientID, ClientSecret: tok.ClientSecret}
 	fillOAuthClient(&req)
 	if req.ClientID == "" {
 		return TokenBlob{}, fmt.Errorf("oauth: cannot refresh without client id")

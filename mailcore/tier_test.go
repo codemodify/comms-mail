@@ -228,7 +228,7 @@ func TestOAuthLoopbackFakeProvider(t *testing.T) {
 			"verification_uri": srv.URL + "/verify", "interval": 1,
 		})
 	})
-	st, err := h.start(oauthReq{Provider: "google", Address: "ada@gmail.com", Flow: "device"})
+	st, err := h.start(OAuthRequest{Provider: "google", Address: "ada@gmail.com", Flow: "device"})
 	if err != nil {
 		t.Fatal(err)
 	}

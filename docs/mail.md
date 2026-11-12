@@ -6,7 +6,7 @@ Thunderbird-chrome mail client built on goframework.io's desktop-ui
 | Process | Role |
 | --- | --- |
 | **comms-maild** | Owns accounts, IMAP/POP3/SMTP, OAuth tokens, local cache, folders, messages, tags, filters, identities, smart folders, VIP, categories, outbox, search, mutations. |
-| **comms-mail** | Renders chrome, owns the **status item / tray**, and sends JSON-RPC commands. **No IMAP, POP3, SMTP, or OAuth HTTP** in this process. |
+| **comms-mail** | Renders chrome, owns the **status item / tray**, and calls comms-maild's API (`mailcore.Mail`). **No IMAP, POP3, SMTP, or OAuth HTTP** in this process. |
 
 Shared types and the RPC client and server live in
 [`mailcore`](../mailcore), which links no GUI code; the window, dialogs
@@ -123,7 +123,7 @@ tests use a stub or `GOFRAMEWORK_DESKTOP_UI_TRAY=fake`.
 
 | Package | Contains | Links desktop-ui |
 | --- | --- | --- |
-| [`mailcore`](../mailcore) | `Store` and its backends, accounts, folders, MIME, IMAP, POP3, SMTP, OAuth, the JSON-RPC protocol and the socket server | **no** |
+| [`mailcore`](../mailcore) | `Store` and its backends, accounts, folders, MIME, IMAP, POP3, SMTP, OAuth, the API (`Mail`), its server and its client | **no** |
 | [`mailui`](../mailui) | the three-pane window, compose / account / preferences / filter dialogs, the tray item, the screenshot harness | yes |
 
 `go list -deps ./cmd/comms-maild | grep goframework.io/desktop-ui` is
@@ -518,7 +518,7 @@ A newer comms-maild upgrades an older cache in place; an older one refuses a
 newer cache rather than misread it.
 
 A `mail.db` that will not open is moved aside as `mail.db.corrupt` and a
-fresh one is created; `status.get` reports it in `health` so you know the
+fresh one is created; `Status` reports it in `health` so you know the
 next sync is refilling the cache from the server. Other files — `mail.json`,
 token blobs, `.eml` blobs, saved attachments — are written
 **tmp → fsync → rename**, with the parent directory fsynced.
@@ -1069,64 +1069,40 @@ Known gaps:
 
 ## Protocol
 
-Unix domain socket, **JSON-RPC 2.0**, one JSON object per line (NDJSON).
+comms-maild offers one API, `mailcore.Mail` (mailcore/api.go), over
+goframework's application protocol (goframework.io/app-spec, its
+kit/clienthost): on its Unix socket for the user's own programs (the GUI,
+the TUI), and on a WebSocket on the loopback interface
+(`ws://127.0.0.1:47784/clients` with the default socket; `--web off` for
+none) for comms-mail-wui, which presents the token in `comms-maild.token`
+beside the socket. The Go stub and the method table are generated
+(`go generate ./mailcore`: mail_stub.go, and mail_stub_test.go, which
+fails when they drift). Until 2026-11-12 it was the app's own NDJSON
+JSON-RPC 2.0 (`messages.list`, `compose.send`...): the methods are the
+same, named as Go names them.
 
-Notifications (no `id`): `mail.changed`, `mail.fetched`, `mail.synced`, `mail.notify`.
+Events, to every front end, each a `mailcore.EventData`: `mail.changed`
+(`folderId`, `reason`), `mail.fetched`, `mail.synced`, `mail.notify`
+(`title`, `body`, `vip`), `mail.progress`.
 
-| Method | Params |
+| Group | Methods |
 | --- | --- |
-| `ping` | — |
-| `status.get` | — |
-| `status.set` | `{online}` — Work Offline; going online flushes the outbox |
-| `accounts.list` | — |
-| `accounts.put` | AccountConfig (`protocol` `imap` or `pop3`; `password` stored in mail.json mode 0600; `passEnv` optional) |
-| `accounts.get` | `{id}` → the account's AccountConfig without its passwords, to edit; an `accounts.put` that leaves a password empty keeps the saved one while the server and user are the same |
-| `accounts.delete` | `{id}` — remove account from mail.json and the local cache (server mail is kept) |
-| `oauth.start` | `{provider, address, name?, clientId?, clientSecret?, flow?}` |
-| `oauth.poll` | `{sessionId}` |
-| `oauth.cancel` | `{sessionId}` |
-| `hosts.guess` | `{address}` → IMAP/POP3/SMTP guess |
-| `hosts.probe` / `accounts.test` | `{address, user?, password?, protocol?, host?, imap?, pop?, auto?, timeoutMs?}` → Test connection (`ok`, protocol, host, tlsMode) |
-| `folders.list` | `{accountId}` |
-| `folders.get` | `{id}` |
-| `folders.create` | `{accountId, name, parent?}` |
-| `folders.move` | `{folderId, parent?}` — user folders only: IMAP `RENAME` to the new path; no parent = top level |
-| `folders.compact` | `{folderId}` — `EXPUNGE`: remove what is marked deleted |
-| `folders.rename` | `{folderId, name}` — user folders only: IMAP `RENAME`, the folder keeps its id and messages |
-| `folders.delete` | `{folderId}` — user folders only, with their messages, on the server too |
-| `folders.markRead` | `{folderId}` |
-| `folders.virtual` | — Outbox / (hidden unified / categories / smart / VIP) / tags |
-| `messages.list` | `{folderId, filter?}` (virtual ids ok) |
-| `messages.get` | `{id}` (disk raw / in-memory body if already fetched; no extra IMAP) |
-| `messages.search` | `{accountId?, folderId?, filter}` |
-| `messages.searchServer` | `{folderId?, query}` — IMAP `UID SEARCH TEXT` (Gmail: `X-GM-RAW`) in the folder or every folder; the cached messages it names |
-| `messages.setFlags` | `{id, patch}` |
-| `messages.move` | `{ids, dest}` |
-| `messages.delete` | `{ids}` |
-| `messages.append` | `{folderId, message}` |
-| `messages.update` | `{id, message}` |
-| `messages.getPart` | `{id, partId}` |
-| `messages.openPart` | `{id, partId}` → `{path}` on disk + `xdg-open` |
-| `messages.inlineImages` | `{id}` → `[{cid, mime, data}]`, the message's image parts by Content-ID |
-| `images.fetch` | `{urls}` → `[{url, mime?, data?, error?}]` — public http(s) addresses only, size and time bounded |
-| `images.senders` / `images.allowSender` | senders whose remote images load without asking / `{address, allow}` |
-| `messages.invite` | `{id}` → the calendar invitation in the message (`null` when none), with `you` and your `answer` |
-| `invite.reply` | `{id, partstat, comment?, noSend?, identityId?}` — `ACCEPTED`, `TENTATIVE` or `DECLINED`: mails the organizer an iTIP REPLY (unless `noSend`), files it in Sent, returns the invite updated; `DECLINECOUNTER` turns down a guest's proposed time |
-| `messages.fetch` | `{accountId}` |
-| `sync.run` | `{accountId?}` |
-| `unread.get` | `{folderId?}` |
-| `unread.all` | — every folder + virtual folder in one round trip |
-| `compose.send` | `{accountId, identityId?, message, attachments?, id?}` — attachments are **bytes**; the daemon never opens a client-supplied path |
-| `compose.saveDraft` | `{accountId, message, id?}` |
-| `outbox.list` / `outbox.flush` | queued send/move/delete/flag |
-| `smart.list` / `smart.put` / `smart.delete` | saved search folders |
-| `threads.mute` / `threads.muted` | conversation mute |
-| `vip.list` / `vip.put` / `vip.delete` | VIP senders |
-| `notify.get` / `notify.put` | `{enabled, vipOnly, desktop}` |
-| `senders.setCategory` / `senders.categories` | Primary/Other/… override |
-| `identities.*` / `tags.*` / `filters.*` | unchanged from v0.9 |
+| status | `Ping`, `Status` |
+| accounts | `Accounts`, `PutAccount` (a password left empty keeps the saved one), `AccountConfig` (without passwords), `DeleteAccount`, `TestAccount`, `ProbeHosts`, `GuessHosts`, `StartOAuth`, `PollOAuth`, `CancelOAuth` |
+| folders | `Folders`, `VirtualFolders`, `Folder`, `CreateFolder`, `DeleteFolder`, `RenameFolder`, `MoveFolder` (IMAP `RENAME`), `CompactFolder` (`EXPUNGE`), `MarkFolderRead`, `FocusFolder` (IDLE on it), `Unread` (`""`: the total), `UnreadAll` |
+| reading | `Messages` (a folder's rows, filtered when a `filter` is given), `Search`, `SearchServer` (IMAP `UID SEARCH TEXT`, Gmail `X-GM-RAW`), `Message` (with its text), `Source`, `Raw`, `Part`, `PartBytes`, `OpenPart`, `InlineImages`, `FetchImages` (public http(s) addresses only, size and time bounded), `RemoteImageSenders`, `AllowRemoteImages` |
+| changing | `SetFlags`, `Move`, `Delete`, `Append`, `Update`, `Fetch`, `Sync`, `SetOnline` (going online flushes the Outbox), `Outbox`, `FlushOutbox`, `ApplyRules` |
+| writing | `Send` (the attachments' bytes in the call's buffer, each as long as its `size`: the daemon never opens a path a front end names), `SaveDraft`, `SuggestContacts`, `Identities`, `PutIdentity`, `DeleteIdentity`, `SigningKeys`, `Invite`, `AnswerInvite` |
+| security | `MessageSecurity`, `SenderCheck`, `SecurityReport`, `CheckDomain`, `OwnKeys`, `MakePGPKey`, `ImportSMIME`, `KeysView`, `UseKeys`, `UnlockKeys`, `ImportKeys`, `RemoveKey`, `KeyBackup`, `SecretsStatus`, `UseSecrets`, `UnlockSecrets`, `ChangePassphrase`, `ResetVault` |
+| organising | `Tags`, `PutTag`, `DeleteTag`, `Rules`, `PutRule`, `DeleteRule`, `SmartFolders`, `PutSmartFolder`, `DeleteSmartFolder`, `MuteThread`, `MutedThreads`, `VIPs`, `PutVIP`, `DeleteVIP`, `NotifyPrefs`, `PutNotifyPrefs`, `SetSenderCategory`, `SenderCategories` |
+| importing | `ImportScan`, `ImportScanPath`, `ImportMail`, `ImportContacts`, `ImportFilters` |
 
-Search in the UI calls `messages.list` with the pin/query filter so the list is daemon-filtered.
+Lists of messages and images come as sequences (streams, item by item),
+and message sources, raw messages and parts as buffers, outside JSON: a
+JSON message is at most 16 MiB, a buffer 256 MiB.
+
+Search in a window calls `Messages` with the pin and query filter, so the
+list is filtered by the daemon.
 
 ### Filter rules (Sorting Office)
 

@@ -1,293 +1,326 @@
 package mailcore
 
 import (
-	"bufio"
-	"encoding/json"
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
-	"net"
+	"iter"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	client "goframework.io/app-plugin/client"
+	"goframework.io/app-spec/protocol"
+	"goframework.io/app-spec/protocol/transport"
 )
 
-// Client is the comms-mail side of the Unix JSON-RPC. No IMAP here.
+// Client is a Go front end's connection to comms-maild: Mail over
+// goframework's application protocol (goframework.io/app-plugin/client),
+// with the daemon's events, made again whenever comms-maild comes back.
+// The desktop and terminal UIs use it; neither has any other way to reach a
+// mail server. Its methods are safe from any goroutine; they fail while
+// comms-maild is away.
+//
+// It links Unix sockets alone. A program reaching comms-maild's WebSocket
+// (ws://) imports goframework.io/app-spec/protocol/transport/websocket
+// too; without it, a ws:// address fails at once, naming the import.
 type Client struct {
+	// Socket is comms-maild's socket as given (its path), or its address
+	// (a ws:// URL).
 	Socket string
 
+	connection *client.Connection
+	api        Mail
+
 	mu      sync.Mutex
-	conn    net.Conn
-	w       *bufio.Writer
-	pending map[uint64]chan Response
-	nextID  atomic.Uint64
 	onEvent func(Event)
+	onState func(bool)
 	closed  atomic.Bool
+	made    atomic.Int64 // connections made
 
 	bodyMu sync.Mutex
 	bodies map[MessageID]Message
 }
 
-// Dial connects to comms-maild at socket.
-func Dial(socket string) (*Client, error) {
+// ClientOptions say how a front end reaches comms-maild.
+type ClientOptions struct {
+	// Address is comms-maild's: a socket's path, "unix://<path>", or, in a
+	// program importing the websocket transport, a ws:// URL;
+	// DefaultSocket's when "".
+	Address string
+	// Token is presented to comms-maild: none on its socket, which only the
+	// user reaches; for a ws:// or wss:// address, the one in the token
+	// file beside the default socket when "".
+	Token string
+	// Name and Version say what the front end is: "gui", "tui".
+	Name, Version string
+}
+
+// Address is a socket's path as an address of the protocol; an address
+// given with its scheme as it is.
+func Address(socket string) string {
 	if socket == "" {
 		socket = DefaultSocket()
 	}
-	c, err := net.DialTimeout("unix", socket, 2*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("comms-mail: dial %s: %w (is comms-maild running?)", socket, err)
+	if strings.Contains(socket, "://") {
+		return socket
 	}
-	cli := &Client{
-		Socket:  socket,
-		conn:    c,
-		w:       bufio.NewWriter(c),
-		pending: map[uint64]chan Response{},
-	}
-	go cli.readLoop()
-	return cli, nil
+	return "unix://" + filepath.ToSlash(socket)
 }
 
-// DialWait retries Dial until timeout.
+// Dial connects to comms-maild at socket (DefaultSocket's when "").
+func Dial(socket string) (*Client, error) { return DialWait(socket, 2*time.Second) }
+
+// DialWait connects to comms-maild at socket, waiting up to wait for it to
+// appear: starting the daemon and a window in the same breath works.
 func DialWait(socket string, wait time.Duration) (*Client, error) {
-	deadline := time.Now().Add(wait)
-	var last error
-	for time.Now().Before(deadline) {
-		cli, err := Dial(socket)
-		if err == nil {
-			return cli, nil
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	return Connect(ctx, ClientOptions{Address: socket})
+}
+
+// Connect connects to comms-maild as options say, waiting until ctx ends
+// for the first connection; after it, the connection is made again
+// whenever it ends, until Close.
+func Connect(ctx context.Context, options ClientOptions) (*Client, error) {
+	address := Address(options.Address)
+	token := options.Token
+	if token == "" && (strings.HasPrefix(address, "ws://") || strings.HasPrefix(address, "wss://")) {
+		var err error
+		if token, err = transport.TokenFile(RuntimeFile("", TokenName)); err != nil {
+			return nil, err
 		}
-		last = err
-		time.Sleep(25 * time.Millisecond)
 	}
-	if last == nil {
-		last = fmt.Errorf("comms-mail: timeout dialing %s", socket)
+	if options.Name == "" {
+		options.Name = "front-end"
 	}
-	return nil, last
+	if options.Version == "" {
+		options.Version = Version
+	}
+	given := options.Address
+	if given == "" {
+		given = DefaultSocket()
+	}
+	c := &Client{Socket: strings.TrimPrefix(given, "unix://")}
+	parts := make([]client.Part, 0, len(EventNames))
+	for _, name := range EventNames {
+		parts = append(parts, client.OnEvent(name, func(_ context.Context, data EventData) {
+			c.event(Event{Method: name, Reason: data.Reason, Folder: data.FolderID, AccountID: data.AccountID,
+				Count: data.Count, Title: data.Title, Body: data.Body, VIP: data.VIP})
+		}))
+	}
+	first := make(chan struct{})
+	var once sync.Once
+	var lastMu sync.Mutex
+	var last error
+	connection, err := client.New(client.Options{
+		Address: address, Name: options.Name, Version: options.Version, Token: token, Reconnect: true,
+		Status: func(status client.Status) {
+			if status.Err != nil {
+				lastMu.Lock()
+				last = status.Err
+				lastMu.Unlock()
+			}
+		},
+		Connected: func(ctx context.Context, _ *client.Connection) {
+			if c.made.Add(1) > 1 {
+				c.state(true)
+			}
+			once.Do(func() { close(first) })
+			<-ctx.Done()
+			if !c.closed.Load() {
+				c.state(false)
+			}
+		},
+	}, parts...)
+	if err != nil {
+		return nil, err
+	}
+	c.connection = connection
+	c.api = NewMail(connection)
+	connection.Start()
+	select {
+	case <-first:
+		return c, nil
+	case <-connection.Done():
+		err := connection.Err()
+		connection.Close()
+		return nil, fmt.Errorf("comms-mail: comms-maild at %s: %w", address, err)
+	case <-ctx.Done():
+		c.closed.Store(true)
+		connection.Close()
+		lastMu.Lock()
+		why := last
+		lastMu.Unlock()
+		if why == nil {
+			why = ctx.Err()
+		}
+		return nil, fmt.Errorf("comms-mail: dial %s: %w (is comms-maild running?)", address, why)
+	}
 }
 
-// Close drops the socket.
-func (c *Client) Close() error {
-	c.closed.Store(true)
+// API is comms-maild's API itself, for a caller that wants a context of
+// its own.
+func (c *Client) API() Mail { return c.api }
+
+// Connected reports whether the connection is up right now.
+func (c *Client) Connected() bool { return !c.closed.Load() && c.connection.Connected() }
+
+// AutoReconnect tells onState of the connection's ends (false) and of each
+// connection made again after one (true), so a front end says so and
+// reloads what it shows. The connection is made again whether or not it is
+// called.
+func (c *Client) AutoReconnect(onState func(up bool)) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn != nil {
-		return c.conn.Close()
-	}
-	return nil
+	c.onState = onState
+	c.mu.Unlock()
 }
 
-// OnEvent registers a handler for mail.changed / mail.fetched.
+// OnEvent registers the handler for comms-maild's events. It is called from
+// the connection's goroutine, so a UI's handler hops to its own.
 func (c *Client) OnEvent(fn func(Event)) {
 	c.mu.Lock()
 	c.onEvent = fn
 	c.mu.Unlock()
 }
 
-func (c *Client) readLoop() {
-	defer c.failPending()
-	sc := bufio.NewScanner(c.conn)
-	sc.Buffer(make([]byte, 0, 64*1024), maxRPCLine)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
+// Close ends the connection and stops making it again.
+func (c *Client) Close() error {
+	c.closed.Store(true)
+	return c.connection.Close()
+}
+
+func (c *Client) event(ev Event) {
+	c.mu.Lock()
+	fn := c.onEvent
+	c.mu.Unlock()
+	if fn != nil {
+		fn(ev)
+	}
+}
+
+func (c *Client) state(up bool) {
+	c.mu.Lock()
+	fn := c.onState
+	c.mu.Unlock()
+	if fn != nil {
+		fn(up)
+	}
+}
+
+// How long a call may take. Sync, fetch and the first look at a server
+// legitimately take minutes on a first run, so they are not held to the
+// interactive budget.
+const (
+	callTimeout     = 30 * time.Second
+	slowCallTimeout = 2 * time.Minute
+	bodyCallTimeout = 5 * time.Minute
+	longCallTimeout = 30 * time.Minute
+)
+
+// errNotConnected is a call while comms-maild is away.
+var errNotConnected = errors.New("comms-mail: not connected to comms-maild")
+
+// plain is an error as a person reads it: comms-maild's own words, without
+// the API's name the protocol puts before them; not connected, said so.
+func plain(err error) error {
+	var remote *protocol.RemoteError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &remote):
+		return errors.New(remote.Message)
+	case errors.Is(err, client.ErrNotConnected):
+		return errNotConnected
+	}
+	return err
+}
+
+// call runs one call within timeout; an error of a closed client says so.
+func call[T any](c *Client, timeout time.Duration, do func(ctx context.Context, api Mail) (T, error)) (T, error) {
+	var zero T
+	if c.closed.Load() {
+		return zero, errors.New("comms-mail: the client is closed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, err := do(ctx, c.api)
+	return out, plain(err)
+}
+
+// do is call for a method with no answer.
+func do(c *Client, timeout time.Duration, fn func(ctx context.Context, api Mail) error) error {
+	_, err := call(c, timeout, func(ctx context.Context, api Mail) (struct{}, error) { return struct{}{}, fn(ctx, api) })
+	return err
+}
+
+// collect reads a sequence of items whole, within the call's context.
+func collectAll[T any](c *Client, timeout time.Duration, do func(ctx context.Context, api Mail) (iter.Seq2[T, error], error)) ([]T, error) {
+	return call(c, timeout, func(ctx context.Context, api Mail) ([]T, error) {
+		items, err := do(ctx, api)
+		if err != nil {
+			return nil, err
 		}
-		var peek map[string]json.RawMessage
-		if err := json.Unmarshal(line, &peek); err != nil {
-			continue
-		}
-		if _, hasErr := peek["error"]; hasErr || len(peek["result"]) > 0 || len(peek["id"]) > 0 && peek["method"] == nil {
-			var resp Response
-			if err := json.Unmarshal(line, &resp); err != nil {
-				continue
+		out := []T{}
+		for item, err := range items {
+			if err != nil {
+				return out, err
 			}
-			c.deliver(resp)
-			continue
+			out = append(out, item)
 		}
-		var req Request
-		if err := json.Unmarshal(line, &req); err != nil {
-			continue
-		}
-		if req.Method == "" {
-			continue
-		}
-		ev := Event{Method: req.Method}
-		var p eventParams
-		if len(req.Params) > 0 {
-			_ = json.Unmarshal(req.Params, &p)
-			ev.Folder = p.FolderID
-			ev.Reason = p.Reason
-			ev.Count = p.Count
-			ev.Title = p.Title
-			ev.Body = p.Body
-			ev.VIP = p.VIP
-			ev.AccountID = p.AccountID
-		}
-		c.mu.Lock()
-		fn := c.onEvent
-		c.mu.Unlock()
-		if fn != nil {
-			fn(ev)
-		}
-	}
+		return out, nil
+	})
 }
 
-// failPending releases every in-flight call when the socket dies, instead of
-// making each one wait out its timeout.
-func (c *Client) failPending() {
-	c.mu.Lock()
-	pending := c.pending
-	c.pending = map[uint64]chan Response{}
-	c.mu.Unlock()
-	for _, ch := range pending {
-		select {
-		case ch <- Response{Error: &RPCError{Code: -32000, Message: "comms-maild: connection closed"}}:
-		default:
-		}
-	}
-}
-func (c *Client) deliver(resp Response) {
-	id, ok := jsonNumber(resp.ID)
-	if !ok {
-		return
-	}
-	c.mu.Lock()
-	ch := c.pending[id]
-	delete(c.pending, id)
-	c.mu.Unlock()
-	if ch != nil {
-		ch <- resp
-	}
+// bytesOf is a buffer's bytes as a call returns them.
+func bytesOf(c *Client, timeout time.Duration, do func(ctx context.Context, api Mail) (protocol.Buffer, error)) ([]byte, error) {
+	return call(c, timeout, func(ctx context.Context, api Mail) ([]byte, error) {
+		buffer, err := do(ctx, api)
+		return buffer.Bytes(), err
+	})
 }
 
-func jsonNumber(v any) (uint64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return uint64(n), true
-	case json.Number:
-		u, err := n.Int64()
-		return uint64(u), err == nil
-	case int:
-		return uint64(n), true
-	case int64:
-		return uint64(n), true
-	case uint64:
-		return n, true
-	default:
-		return 0, false
-	}
-}
+// ------------------------------------------------------------- the methods
 
-// callTimeout is how long a client waits for one method. Sync, fetch and the
-// connection probe legitimately take minutes on a first run, so they are not
-// held to the interactive budget.
-func callTimeout(method string) time.Duration {
-	switch method {
-	case MethodSyncRun, MethodMessagesFetch, MethodOutboxFlush, MethodStatusSet:
-		return 30 * time.Minute
-	case MethodComposeSend, MethodMessagesPart, MethodMessagesOpen, MethodMessagesGet, MethodMessagesSource,
-		MethodMessagesInvite, MethodInviteReply, MethodMessagesImages, MethodMessagesRaw, MethodMessagesSecurity, MethodComposeKeys,
-		MethodKeysList, MethodKeysMakePGP, MethodKeysImportSMIME,
-		MethodKeysView, MethodKeysUse, MethodKeysUnlock, MethodKeysImport, MethodKeysRemove, MethodKeysBackup:
-		return 5 * time.Minute
-	case MethodImportMail:
-		return 30 * time.Minute // a large mbox takes a while
-	case MethodAccountsTest, MethodHostsProbe, MethodImportScan, MethodImportScanPath, MethodImagesFetch, MethodSearchServer:
-		return 2 * time.Minute
-	default:
-		return 30 * time.Second
-	}
-}
-
-func (c *Client) call(method string, params any, result any) error {
-	id := c.nextID.Add(1)
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	req := Request{JSONRPC: RPCVersion, ID: id, Method: method}
-	if params != nil {
-		req.Params = raw
-	}
-	ch := make(chan Response, 1)
-	c.mu.Lock()
-	if c.conn == nil {
-		c.mu.Unlock()
-		return fmt.Errorf("comms-mail: not connected")
-	}
-	c.pending[id] = ch
-	if err := writeJSON(c.w, req); err != nil {
-		delete(c.pending, id)
-		c.mu.Unlock()
-		return err
-	}
-	c.mu.Unlock()
-
-	timer := time.NewTimer(callTimeout(method))
-	defer timer.Stop()
-	select {
-	case resp := <-ch:
-		if resp.Error != nil {
-			return resp.Error
-		}
-		if result == nil || len(resp.Result) == 0 || string(resp.Result) == "null" {
-			return nil
-		}
-		return json.Unmarshal(resp.Result, result)
-	case <-timer.C:
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-		return fmt.Errorf("comms-mail: timeout on %s", method)
-	}
-}
 func (c *Client) Ping() error {
-	var out map[string]string
-	return c.call(MethodPing, nil, &out)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.Ping(ctx) })
 }
 
 func (c *Client) Status() (DaemonStatus, error) {
-	var st DaemonStatus
-	err := c.call(MethodStatusGet, nil, &st)
-	return st, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (DaemonStatus, error) { return api.Status(ctx) })
 }
 
 func (c *Client) Accounts() ([]Account, error) {
-	var out []Account
-	err := c.call(MethodAccountsList, nil, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Account, error) { return api.Accounts(ctx) })
 }
 
 func (c *Client) PutAccount(cfg AccountConfig) (Account, error) {
-	var out Account
-	err := c.call(MethodAccountsPut, cfg, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Account, error) { return api.PutAccount(ctx, cfg) })
 }
 
 // AccountConfig is an account's settings, to edit them: everything but its
 // passwords, which a save that leaves them empty keeps.
 func (c *Client) AccountConfig(id string) (AccountConfig, error) {
-	var out AccountConfig
-	err := c.call(MethodAccountsGet, accountDelParams{ID: id}, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (AccountConfig, error) { return api.AccountConfig(ctx, id) })
 }
 
 func (c *Client) DeleteAccount(id string) error {
-	return c.call(MethodAccountsDel, accountDelParams{ID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteAccount(ctx, id) })
 }
 
 func (c *Client) ListFolders(accountID string) ([]Folder, error) {
-	var out []Folder
-	err := c.call(MethodFoldersList, folderListParams{AccountID: accountID}, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Folder, error) { return api.Folders(ctx, accountID) })
 }
 
 func (c *Client) GetFolder(id FolderID) (Folder, bool, error) {
 	if id == "" {
 		return Folder{}, false, nil // no folder chosen (no account yet): nothing to ask
 	}
-	var f Folder
-	err := c.call(MethodFoldersGet, folderGetParams{ID: id}, &f)
+	f, err := call(c, callTimeout, func(ctx context.Context, api Mail) (Folder, error) { return api.Folder(ctx, id) })
 	if err != nil {
 		return Folder{}, false, err
 	}
@@ -295,87 +328,69 @@ func (c *Client) GetFolder(id FolderID) (Folder, bool, error) {
 }
 
 func (c *Client) CreateFolder(accountID, name string, parent FolderID) (Folder, error) {
-	var f Folder
-	err := c.call(MethodFoldersCreate, folderCreateParams{AccountID: accountID, Name: name, Parent: parent}, &f)
-	return f, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Folder, error) {
+		return api.CreateFolder(ctx, FolderCreate{AccountID: accountID, Name: name, Parent: parent})
+	})
 }
 
 func (c *Client) ListMessages(folder FolderID, filter Filter) ([]Message, error) {
-	var out []Message
-	p := messagesListParams{FolderID: folder}
+	request := MessageList{FolderID: folder}
 	if !filterEmpty(filter) {
-		p.Filter = &filter
+		request.Filter = &filter
 	}
-	err := c.call(MethodMessagesList, p, &out)
-	if out == nil {
-		out = []Message{}
-	}
-	return out, err
+	return collectAll(c, slowCallTimeout, func(ctx context.Context, api Mail) (iter.Seq2[Message, error], error) {
+		return api.Messages(ctx, request)
+	})
 }
 
+// GetSource is message id's source as text, for View Source.
 func (c *Client) GetSource(id MessageID) (string, error) {
-	var r sourceResult
-	err := c.call(MethodMessagesSource, messageIDParams{ID: id}, &r)
-	if err != nil {
-		return "", err
-	}
-	return r.RFC822, nil
+	raw, err := bytesOf(c, bodyCallTimeout, func(ctx context.Context, api Mail) (protocol.Buffer, error) { return api.Source(ctx, id) })
+	return string(raw), err
 }
 
 // SenderCheck checks message id's sender: the server's verdict on its
 // domain, and look-alikes of the people you write to.
 func (c *Client) SenderCheck(id MessageID) (SenderCheck, error) {
-	var r SenderCheck
-	err := c.call(MethodMessagesSender, messageIDParams{ID: id}, &r)
-	return r, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (SenderCheck, error) { return api.SenderCheck(ctx, id) })
 }
 
-// SecurityReport is message id's security report: the server's checks
-// of its sender and whose they are, what forwarders saw, its domain
+// SecurityReport is message id's security report: the server's checks of
+// its sender and whose they are, what forwarders saw, its domain
 // signatures — all but its signatures and encryption (MessageSecurity).
 func (c *Client) SecurityReport(id MessageID) (SecurityReport, error) {
-	var r SecurityReport
-	err := c.call(MethodMessagesReport, messageIDParams{ID: id}, &r)
-	return r, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (SecurityReport, error) { return api.SecurityReport(ctx, id) })
 }
 
 // CheckDomain looks up what domain publishes about its mail: MX, SPF,
 // DMARC, MTA-STS, TLS-RPT, BIMI, DANE, and whether DNSSEC vouched for it.
 func (c *Client) CheckDomain(domain string) (DomainReport, error) {
-	var r DomainReport
-	err := c.call(MethodDomainsCheck, domainParams{Domain: domain}, &r)
-	return r, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (DomainReport, error) { return api.CheckDomain(ctx, domain) })
 }
 
 // OwnKeys are your keys in secretvault, for each address you send from.
 func (c *Client) OwnKeys() (OwnKeys, error) {
-	var r OwnKeys
-	err := c.call(MethodKeysList, nil, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (OwnKeys, error) { return api.OwnKeys(ctx) })
 }
 
 // MakePGPKey has secretvault make an OpenPGP key for address.
 func (c *Client) MakePGPKey(address string) (OwnKeys, error) {
-	var r OwnKeys
-	err := c.call(MethodKeysMakePGP, makePGPParams{Address: address}, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (OwnKeys, error) { return api.MakePGPKey(ctx, address) })
 }
 
 // ImportSMIME hands a .p12 file and its password to secretvault. The
 // password is wiped once sent.
 func (c *Client) ImportSMIME(pkcs12, password []byte) (OwnKeys, error) {
 	defer clear(password)
-	var r OwnKeys
-	err := c.call(MethodKeysImportSMIME, importSMIMEParams{PKCS12: pkcs12, Password: password}, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (OwnKeys, error) {
+		return api.ImportSMIME(ctx, SMIMEImport{PKCS12: pkcs12, Password: password})
+	})
 }
 
 // KeysView is Settings › Security › Keys for format (FormatOpenPGP,
 // FormatSMIME).
 func (c *Client) KeysView(format string) (KeysView, error) {
-	var r KeysView
-	err := c.call(MethodKeysView, keysParams{Format: format}, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (KeysView, error) { return api.KeysView(ctx, format) })
 }
 
 // UseKeys keeps format's keys in store — Secret Vault, where secretvault
@@ -384,63 +399,65 @@ func (c *Client) KeysView(format string) (KeysView, error) {
 // once sent).
 func (c *Client) UseKeys(format, store, vault string, passphrase []byte) error {
 	defer clear(passphrase)
-	return c.call(MethodKeysUse, keysParams{Format: format, Store: store, Vault: vault, Passphrase: passphrase}, nil)
+	return do(c, bodyCallTimeout, func(ctx context.Context, api Mail) error {
+		return api.UseKeys(ctx, KeysRequest{Format: format, Store: store, Vault: vault, Passphrase: passphrase})
+	})
 }
 
 // UnlockKeys opens where comms-mail keeps format's keys, for this run.
 func (c *Client) UnlockKeys(format string, passphrase []byte) error {
 	defer clear(passphrase)
-	return c.call(MethodKeysUnlock, keysParams{Format: format, Passphrase: passphrase}, nil)
+	return do(c, bodyCallTimeout, func(ctx context.Context, api Mail) error {
+		return api.UnlockKeys(ctx, KeysRequest{Format: format, Passphrase: passphrase})
+	})
 }
 
 // ImportKeys brings in keys of format from data; passphrase opens a
 // protected key or a .p12 (ErrPassphraseNeeded's text when one is needed).
 func (c *Client) ImportKeys(format string, data, passphrase []byte) (int, error) {
 	defer clear(passphrase)
-	var r struct {
-		Imported int `json:"imported"`
-	}
-	err := c.call(MethodKeysImport, keysParams{Format: format, Data: data, Passphrase: passphrase}, &r)
-	return r.Imported, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (int, error) {
+		return api.ImportKeys(ctx, KeysRequest{Format: format, Data: data, Passphrase: passphrase})
+	})
 }
 
 // RemoveKey forgets a key of format: yours (own) or someone else's.
 func (c *Client) RemoveKey(format, id string, own bool) error {
-	return c.call(MethodKeysRemove, keysParams{Format: format, ID: id, Own: own}, nil)
+	return do(c, bodyCallTimeout, func(ctx context.Context, api Mail) error {
+		return api.RemoveKey(ctx, KeysRequest{Format: format, ID: id, Own: own})
+	})
 }
 
 // KeyBackup is your key of format with id, locked with passphrase, and the
 // file name to save it as.
 func (c *Client) KeyBackup(format, id string, passphrase []byte) ([]byte, string, error) {
 	defer clear(passphrase)
-	var r keyBackup
-	err := c.call(MethodKeysBackup, keysParams{Format: format, ID: id, Passphrase: passphrase}, &r)
+	r, err := call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (KeyBackup, error) {
+		return api.KeyBackup(ctx, KeysRequest{Format: format, ID: id, Passphrase: passphrase})
+	})
 	return r.Data, r.Name, err
 }
 
-// SigningKeys says whether secretvault can sign as from (and whether it
-// is in use at all, or locked).
+// SigningKeys says whether secretvault can sign as from (and whether it is
+// in use at all, or locked).
 func (c *Client) SigningKeys(from string) (SigningKeys, error) {
-	var r SigningKeys
-	err := c.call(MethodComposeKeys, composeKeysParams{From: from}, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (SigningKeys, error) { return api.SigningKeys(ctx, from) })
 }
 
 // MessageSecurity has secretvault check message id and, with decrypt,
 // decrypt it (it may ask the person first). The decrypted content is the
 // caller's to hold, and is not cached here.
 func (c *Client) MessageSecurity(id MessageID, decrypt bool) (MessageSecurity, error) {
-	var r MessageSecurity
-	err := c.call(MethodMessagesSecurity, securityParams{ID: id, Decrypt: decrypt}, &r)
-	return r, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (MessageSecurity, error) {
+		return api.MessageSecurity(ctx, SecurityRequest{ID: id, Decrypt: decrypt})
+	})
 }
 
 func (c *Client) GetMessage(id MessageID) (Message, bool, error) {
 	if m, ok := c.cachedBody(id); ok {
 		return m, true, nil
 	}
-	var m Message
-	err := c.call(MethodMessagesGet, messageIDParams{ID: id}, &m)
+	m, err := call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (Message, error) { return api.Message(ctx, id) })
 	if err != nil {
 		return Message{}, false, err
 	}
@@ -451,60 +468,46 @@ func (c *Client) GetMessage(id MessageID) (Message, bool, error) {
 // ImportScan finds the mail clients installed for this user and what each
 // has: accounts (passwords blank) and on-disk mail.
 func (c *Client) ImportScan() ([]ImportSource, error) {
-	var out []ImportSource
-	err := c.call(MethodImportScan, nil, &out)
-	return out, err
+	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) ([]ImportSource, error) { return api.ImportScan(ctx) })
 }
 
 // ImportScanPath finds the mail in a file or folder the user chose.
 func (c *Client) ImportScanPath(path string) (ImportSource, error) {
-	var out ImportSource
-	err := c.call(MethodImportScanPath, importPathParams{Path: path}, &out)
-	return out, err
+	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) (ImportSource, error) { return api.ImportScanPath(ctx, path) })
 }
 
 // ImportFilters adds other clients' filters as rules.
 func (c *Client) ImportFilters(sets []FilterSet) (FilterImport, error) {
-	var r FilterImport
-	err := c.call(MethodImportFilters, importFiltersParams{Sets: sets}, &r)
-	return r, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (FilterImport, error) { return api.ImportFilters(ctx, sets) })
 }
 
 // ImportContacts adds contacts to the address book; it returns how many
 // were new.
 func (c *Client) ImportContacts(cs []Contact) (int, error) {
-	var r countResult
-	err := c.call(MethodImportContacts, importContactsParams{Contacts: cs}, &r)
-	return r.Count, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (int, error) { return api.ImportContacts(ctx, cs) })
 }
 
 // ImportMail reads the chosen on-disk stores into the local account.
 func (c *Client) ImportMail(stores []LocalMailStore) (ImportResult, error) {
-	var r ImportResult
-	err := c.call(MethodImportMail, importMailParams{Stores: stores}, &r)
-	return r, err
+	return call(c, longCallTimeout, func(ctx context.Context, api Mail) (ImportResult, error) { return api.ImportMail(ctx, stores) })
 }
 
 // DeleteFolder removes a user-created folder.
 func (c *Client) DeleteFolder(id FolderID) error {
-	return c.call(MethodFoldersDelete, folderIDParams{FolderID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteFolder(ctx, id) })
 }
 
 // MoveFolder puts a user-created folder under parent ("" = top level).
 func (c *Client) MoveFolder(id, parent FolderID) (Folder, error) {
-	var f Folder
-	err := c.call(MethodFoldersMove, folderMoveParams{FolderID: id, Parent: parent}, &f)
-	return f, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Folder, error) {
+		return api.MoveFolder(ctx, FolderMove{FolderID: id, Parent: parent})
+	})
 }
 
-// FocusFolder tells the daemon which folder the window shows, so changes to
-// it arrive at once (IDLE), not at the next poll.
 // SecretsStatus says where the secrets are kept and whether they can be
 // read now.
 func (c *Client) SecretsStatus() (SecretsStatus, error) {
-	var st SecretsStatus
-	err := c.call(MethodSecretsStatus, struct{}{}, &st)
-	return st, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (SecretsStatus, error) { return api.SecretsStatus(ctx) })
 }
 
 // UseStore moves every saved secret to store (keyring, encrypted, plain)
@@ -516,68 +519,76 @@ func (c *Client) UseStore(store, passphrase string) error {
 // UseStoreIn is UseStore, naming secretvault's vault for the secretvault
 // store ("" for its default vault).
 func (c *Client) UseStoreIn(store, passphrase, vault string) error {
-	return c.call(MethodSecretsUse, vaultParams{Store: store, Passphrase: passphrase, Vault: vault}, nil)
+	_, err := call(c, callTimeout, func(ctx context.Context, api Mail) (SecretsStatus, error) {
+		return api.UseSecrets(ctx, SecretsRequest{Store: store, Passphrase: passphrase, Vault: vault})
+	})
+	return err
 }
 
 // UnlockSecrets unlocks the store for this run of the daemon: the
 // encrypted file with the passphrase, the desktop keyring with its prompt.
 func (c *Client) UnlockSecrets(passphrase string) error {
-	return c.call(MethodSecretsUnlock, vaultParams{Passphrase: passphrase}, nil)
+	_, err := call(c, callTimeout, func(ctx context.Context, api Mail) (SecretsStatus, error) {
+		return api.UnlockSecrets(ctx, SecretsRequest{Passphrase: passphrase})
+	})
+	return err
 }
 
 // ChangePassphrase locks the secrets with next instead of old.
 func (c *Client) ChangePassphrase(old, next string) error {
-	return c.call(MethodVaultChange, vaultParams{Passphrase: old, Next: next}, nil)
+	_, err := call(c, callTimeout, func(ctx context.Context, api Mail) (SecretsStatus, error) {
+		return api.ChangePassphrase(ctx, SecretsRequest{Passphrase: old, Next: next})
+	})
+	return err
 }
 
 // ResetVault deletes every saved password and sign-in (a forgotten
 // passphrase).
 func (c *Client) ResetVault() error {
-	return c.call(MethodVaultReset, struct{}{}, nil)
+	_, err := call(c, callTimeout, func(ctx context.Context, api Mail) (SecretsStatus, error) { return api.ResetVault(ctx) })
+	return err
 }
 
+// FocusFolder tells the daemon which folder the window shows, so changes to
+// it arrive at once (IDLE), not at the next poll.
 func (c *Client) FocusFolder(id FolderID) error {
-	return c.call(MethodFoldersFocus, folderIDParams{FolderID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.FocusFolder(ctx, id) })
 }
 
 // CompactFolder removes what is marked deleted in a folder, on the server.
 func (c *Client) CompactFolder(id FolderID) error {
-	return c.call(MethodFoldersCompact, folderIDParams{FolderID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.CompactFolder(ctx, id) })
 }
 
 // RenameFolder gives a user-created folder a new name.
 func (c *Client) RenameFolder(id FolderID, name string) (Folder, error) {
-	var f Folder
-	err := c.call(MethodFoldersRename, folderRenameParams{FolderID: id, Name: name}, &f)
-	return f, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Folder, error) {
+		return api.RenameFolder(ctx, FolderRename{FolderID: id, Name: name})
+	})
 }
 
 // MarkFolderRead marks every message in a folder read.
 func (c *Client) MarkFolderRead(id FolderID) error {
-	return c.call(MethodFoldersMarkRead, folderIDParams{FolderID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.MarkFolderRead(ctx, id) })
 }
 
 // SuggestContacts completes a recipient from the address book.
 func (c *Client) SuggestContacts(query string, limit int) ([]Contact, error) {
-	var out []Contact
-	err := c.call(MethodContactsSuggest, contactsSuggestParams{Query: query, Limit: limit}, &out)
-	if out == nil {
-		out = []Contact{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Contact, error) {
+		return api.SuggestContacts(ctx, ContactQuery{Query: query, Limit: limit})
+	})
 }
 
 func (c *Client) Search(q SearchQuery) ([]Message, error) {
-	var out []Message
-	err := c.call(MethodMessagesSearch, searchParams{AccountID: q.AccountID, FolderID: q.Folder, Filter: q.Filter}, &out)
-	if out == nil {
-		out = []Message{}
-	}
-	return out, err
+	return collectAll(c, slowCallTimeout, func(ctx context.Context, api Mail) (iter.Seq2[Message, error], error) {
+		return api.Search(ctx, MessageSearch{AccountID: q.AccountID, FolderID: q.Folder, Filter: q.Filter})
+	})
 }
 
 func (c *Client) SetFlags(id MessageID, patch FlagPatch) error {
-	err := c.call(MethodMessagesFlags, setFlagsParams{ID: id, Patch: patchToWire(patch)}, nil)
+	err := do(c, callTimeout, func(ctx context.Context, api Mail) error {
+		return api.SetFlags(ctx, FlagChange{ID: id, Patch: FlagPatch{Read: patch.Read, Starred: patch.Starred, Tags: patch.Tags}})
+	})
 	if err == nil {
 		c.patchCachedBody(id, patch)
 	}
@@ -585,7 +596,7 @@ func (c *Client) SetFlags(id MessageID, patch FlagPatch) error {
 }
 
 func (c *Client) Move(ids []MessageID, dest FolderID) error {
-	err := c.call(MethodMessagesMove, moveParams{IDs: ids, Dest: dest}, nil)
+	err := do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.Move(ctx, MessageMove{IDs: ids, Dest: dest}) })
 	if err == nil {
 		c.dropCachedBodies(ids...)
 	}
@@ -593,7 +604,7 @@ func (c *Client) Move(ids []MessageID, dest FolderID) error {
 }
 
 func (c *Client) Delete(ids []MessageID) error {
-	err := c.call(MethodMessagesDelete, deleteParams{IDs: ids}, nil)
+	err := do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.Delete(ctx, ids) })
 	if err == nil {
 		c.dropCachedBodies(ids...)
 	}
@@ -601,44 +612,35 @@ func (c *Client) Delete(ids []MessageID) error {
 }
 
 func (c *Client) Append(folder FolderID, msg Message) (MessageID, error) {
-	var r appendResult
-	err := c.call(MethodMessagesAppend, appendParams{FolderID: folder, Message: msg}, &r)
-	return r.ID, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (MessageID, error) {
+		return api.Append(ctx, MessageAppend{FolderID: folder, Message: msg})
+	})
 }
 
 func (c *Client) Update(id MessageID, msg Message) error {
-	err := c.call(MethodMessagesUpdate, updateParams{ID: id, Message: msg}, nil)
+	err := do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.Update(ctx, MessageUpdate{ID: id, Message: msg}) })
 	c.dropCachedBodies(id)
 	return err
 }
 
 func (c *Client) Fetch(accountID string) (int, error) {
-	var r fetchResult
-	err := c.call(MethodMessagesFetch, fetchParams{AccountID: accountID}, &r)
-	return r.Count, err
+	return call(c, longCallTimeout, func(ctx context.Context, api Mail) (int, error) { return api.Fetch(ctx, accountID) })
 }
 
 func (c *Client) Unread(folder FolderID) (int, error) {
-	var r unreadResult
-	err := c.call(MethodUnreadGet, unreadParams{FolderID: folder}, &r)
-	return r.Count, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (int, error) { return api.Unread(ctx, folder) })
 }
 
 // UnreadAll returns every folder's unread count in one round trip.
 func (c *Client) UnreadAll() (map[FolderID]int, int, error) {
-	var r unreadAllResult
-	err := c.call(MethodUnreadAll, nil, &r)
+	r, err := call(c, callTimeout, func(ctx context.Context, api Mail) (UnreadCounts, error) { return api.UnreadAll(ctx) })
 	if r.Counts == nil {
 		r.Counts = map[FolderID]int{}
 	}
 	return r.Counts, r.Total, err
 }
 
-func (c *Client) UnreadTotal() (int, error) {
-	var r unreadResult
-	err := c.call(MethodUnreadGet, unreadParams{}, &r)
-	return r.Count, err
-}
+func (c *Client) UnreadTotal() (int, error) { return c.Unread("") }
 
 func (c *Client) Send(accountID string, msg Message, draftID MessageID) (MessageID, error) {
 	return c.SendIdent(accountID, "", msg, draftID, nil)
@@ -654,9 +656,9 @@ func (c *Client) SendIdent(accountID, identityID string, msg Message, draftID Me
 	return c.SendFiles(accountID, identityID, msg, draftID, files)
 }
 
-// SendFiles is SendIdent with the attachment bytes already in hand.
-// SendFiles submits a message. A *QueuedError means it was not sent now
-// but waits in the Outbox to be sent again: done, not failed.
+// SendFiles submits a message with the attachment bytes already in hand. A
+// *QueuedError means it was not sent now but waits in the Outbox to be sent
+// again: done, not failed.
 func (c *Client) SendFiles(accountID, identityID string, msg Message, draftID MessageID, files []AttachedFile) (MessageID, error) {
 	return c.SendForward(accountID, identityID, msg, draftID, files, "")
 }
@@ -664,14 +666,27 @@ func (c *Client) SendFiles(accountID, identityID string, msg Message, draftID Me
 // SendForward is SendFiles for a message that forwards forwardOf, which is
 // marked forwarded once it is sent.
 func (c *Client) SendForward(accountID, identityID string, msg Message, draftID MessageID, files []AttachedFile, forwardOf MessageID) (MessageID, error) {
-	var r appendResult
-	err := c.call(MethodComposeSend, ComposeParams{
-		AccountID: accountID, IdentityID: identityID, Message: msg, ID: draftID, Attachments: files, ForwardOf: forwardOf,
-	}, &r)
+	compose, buffer := ComposeWith(Compose{
+		AccountID: accountID, IdentityID: identityID, Message: msg, ID: draftID, ForwardOf: forwardOf,
+	}, files)
+	r, err := call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (Sent, error) { return api.Send(ctx, compose, buffer) })
 	if err == nil && r.Queued != "" {
 		err = &QueuedError{Reason: r.Queued}
 	}
 	return r.ID, err
+}
+
+// ComposeWith is message with files attached as Mail.Send takes them: each
+// file named in message.Attachments with its Size, their bytes one after
+// another in the buffer.
+func ComposeWith(message Compose, files []AttachedFile) (Compose, protocol.Buffer) {
+	var data bytes.Buffer
+	message.Attachments = make([]AttachedFile, 0, len(files))
+	for _, f := range files {
+		data.Write(f.Data)
+		message.Attachments = append(message.Attachments, AttachedFile{Name: f.Name, MIME: f.MIME, Method: f.Method, Size: len(f.Data)})
+	}
+	return message, protocol.BufferOf(data.Bytes())
 }
 
 // ReadAttachments loads compose attachments in the UI process.
@@ -691,93 +706,73 @@ func ReadAttachments(paths []string) ([]AttachedFile, error) {
 	return out, nil
 }
 
-// maxAttachmentBytes caps one compose attachment (the RPC line limit is
-// larger so a few of these still fit in one request).
+// maxAttachmentBytes caps one compose attachment (the attachments travel
+// together in one buffer, outside JSON).
 const maxAttachmentBytes = 32 << 20
 
 func (c *Client) SaveDraft(accountID string, msg Message, draftID MessageID) (MessageID, error) {
-	var r appendResult
-	err := c.call(MethodComposeDraft, ComposeParams{AccountID: accountID, Message: msg, ID: draftID}, &r)
+	r, err := call(c, callTimeout, func(ctx context.Context, api Mail) (Sent, error) {
+		return api.SaveDraft(ctx, Compose{AccountID: accountID, Message: msg, ID: draftID})
+	})
 	// The draft's old text must not come back from the body cache.
 	c.dropCachedBodies(draftID, r.ID)
 	return r.ID, err
 }
 
 func (c *Client) Identities(accountID string) ([]Identity, error) {
-	var out []Identity
-	err := c.call(MethodIdentitiesList, identityListParams{AccountID: accountID}, &out)
-	if out == nil {
-		out = []Identity{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Identity, error) { return api.Identities(ctx, accountID) })
 }
 
 func (c *Client) PutIdentity(id Identity) (Identity, error) {
-	var out Identity
-	err := c.call(MethodIdentitiesPut, id, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Identity, error) { return api.PutIdentity(ctx, id) })
 }
 
 func (c *Client) DeleteIdentity(id string) error {
-	return c.call(MethodIdentitiesDel, identityIDParams{ID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteIdentity(ctx, id) })
 }
 
 func (c *Client) Tags() ([]Tag, error) {
-	var out []Tag
-	err := c.call(MethodTagsList, nil, &out)
-	if out == nil {
-		out = []Tag{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Tag, error) { return api.Tags(ctx) })
 }
 
 func (c *Client) PutTag(t Tag) (Tag, error) {
-	var out Tag
-	err := c.call(MethodTagsPut, t, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (Tag, error) { return api.PutTag(ctx, t) })
 }
 
 func (c *Client) DeleteTag(name string) error {
-	return c.call(MethodTagsDel, tagNameParams{Name: name}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteTag(ctx, name) })
 }
 
 func (c *Client) VirtualFolders() ([]Folder, error) {
-	var out []Folder
-	err := c.call(MethodFoldersVirtual, nil, &out)
-	if out == nil {
-		out = []Folder{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]Folder, error) { return api.VirtualFolders(ctx) })
 }
 
 func (c *Client) Rules() ([]FilterRule, error) {
-	var out []FilterRule
-	err := c.call(MethodFiltersList, nil, &out)
-	if out == nil {
-		out = []FilterRule{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]FilterRule, error) { return api.Rules(ctx) })
 }
 
 func (c *Client) PutRule(r FilterRule) (FilterRule, error) {
-	var out FilterRule
-	err := c.call(MethodFiltersPut, r, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (FilterRule, error) { return api.PutRule(ctx, r) })
 }
 
 func (c *Client) DeleteRule(id string) error {
-	return c.call(MethodFiltersDel, ruleIDParams{ID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteRule(ctx, id) })
 }
 
 func (c *Client) ApplyRules(folder FolderID) (int, error) {
-	var r applyResult
-	err := c.call(MethodFiltersApply, applyRulesParams{FolderID: folder}, &r)
-	return r.Count, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (int, error) { return api.ApplyRules(ctx, folder) })
 }
 
+// GetPart is a part of message id with its bytes.
 func (c *Client) GetPart(id MessageID, partID string) (PartData, error) {
-	var p PartData
-	err := c.call(MethodMessagesPart, partParams{ID: id, PartID: partID}, &p)
+	request := PartRequest{ID: id, PartID: partID}
+	p, err := call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (PartData, error) { return api.Part(ctx, request) })
+	if err != nil {
+		return PartData{}, err
+	}
+	p.Data, err = bytesOf(c, bodyCallTimeout, func(ctx context.Context, api Mail) (protocol.Buffer, error) {
+		return api.PartBytes(ctx, request)
+	})
 	return p, err
 }
 
@@ -785,53 +780,49 @@ func (c *Client) GetPart(id MessageID, partID string) (PartData, error) {
 // query — in folder, or every folder when it is empty — including mail
 // whose body is not downloaded.
 func (c *Client) SearchServer(folder FolderID, query string) ([]Message, error) {
-	var out []Message
-	err := c.call(MethodSearchServer, searchServerParams{FolderID: folder, Query: query}, &out)
-	return out, err
+	return collectAll(c, slowCallTimeout, func(ctx context.Context, api Mail) (iter.Seq2[Message, error], error) {
+		return api.SearchServer(ctx, ServerSearch{FolderID: folder, Query: query})
+	})
 }
 
 // Raw returns message id exactly as stored (the bytes of its .eml).
 func (c *Client) Raw(id MessageID) ([]byte, error) {
-	var raw []byte
-	err := c.call(MethodMessagesRaw, messageIDParams{ID: id}, &raw)
-	return raw, err
+	return bytesOf(c, bodyCallTimeout, func(ctx context.Context, api Mail) (protocol.Buffer, error) { return api.Raw(ctx, id) })
 }
 
-// InlineImages returns message id's image parts by Content-ID, for the
-// HTML view's cid: images.
+// InlineImages returns message id's image parts by Content-ID, for the HTML
+// view's cid: images.
 func (c *Client) InlineImages(id MessageID) ([]InlineImage, error) {
-	var out []InlineImage
-	err := c.call(MethodMessagesImages, messageIDParams{ID: id}, &out)
-	return out, err
+	return collectAll(c, bodyCallTimeout, func(ctx context.Context, api Mail) (iter.Seq2[InlineImage, error], error) {
+		return api.InlineImages(ctx, id)
+	})
 }
 
 // FetchImages has the daemon download remote images (public addresses
 // only, bounded in size and time).
 func (c *Client) FetchImages(urls []string) ([]RemoteImage, error) {
-	var out []RemoteImage
-	err := c.call(MethodImagesFetch, imagesFetchParams{URLs: urls}, &out)
-	return out, err
+	return collectAll(c, slowCallTimeout, func(ctx context.Context, api Mail) (iter.Seq2[RemoteImage, error], error) {
+		return api.FetchImages(ctx, urls)
+	})
 }
 
 // RemoteImageSenders lists the senders whose remote images load without
 // asking.
 func (c *Client) RemoteImageSenders() ([]string, error) {
-	var out []string
-	err := c.call(MethodImagesSenders, nil, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]string, error) { return api.RemoteImageSenders(ctx) })
 }
 
 // AllowRemoteImages remembers (or forgets) a sender whose remote images
 // load without asking.
 func (c *Client) AllowRemoteImages(address string, allow bool) error {
-	return c.call(MethodImagesAllow, imagesAllowParams{Address: address, Allow: allow}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error {
+		return api.AllowRemoteImages(ctx, ImageSender{Address: address, Allow: allow})
+	})
 }
 
 // Invite returns the calendar invitation message id carries, or nil.
 func (c *Client) Invite(id MessageID) (*Invite, error) {
-	var inv *Invite
-	err := c.call(MethodMessagesInvite, messageIDParams{ID: id}, &inv)
-	return inv, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (*Invite, error) { return api.Invite(ctx, id) })
 }
 
 // ReplyInvite answers the invitation in message id — ACCEPTED, TENTATIVE
@@ -844,18 +835,19 @@ func (c *Client) ReplyInvite(id MessageID, partstat string) (Invite, error) {
 // identity, or without telling the organizer; DECLINECOUNTER turns down a
 // guest's proposed new time.
 func (c *Client) AnswerInvite(id MessageID, ans InviteAnswer) (Invite, error) {
-	var inv Invite
-	err := c.call(MethodInviteReply, inviteReplyParams{ID: id, PartStat: ans.PartStat, Comment: ans.Comment,
-		NoSend: ans.NoSend, IdentityID: ans.IdentityID}, &inv)
-	return inv, err
+	return call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (Invite, error) {
+		return api.AnswerInvite(ctx, InviteReply{ID: id, PartStat: ans.PartStat, Comment: ans.Comment,
+			NoSend: ans.NoSend, IdentityID: ans.IdentityID})
+	})
 }
 
 // OpenPart has the daemon write a part to its cache and open it. When the
 // daemon could not open it (started without a display), this process —
 // the window's, same user and machine — opens the file it wrote.
 func (c *Client) OpenPart(id MessageID, partID string) (PartData, error) {
-	var p PartData
-	err := c.call(MethodMessagesOpen, partParams{ID: id, PartID: partID}, &p)
+	p, err := call(c, bodyCallTimeout, func(ctx context.Context, api Mail) (PartData, error) {
+		return api.OpenPart(ctx, PartRequest{ID: id, PartID: partID})
+	})
 	if err == nil && p.Path != "" && !p.Opened {
 		p.Opened = openCachedFile(p.Path)
 	}
@@ -863,143 +855,98 @@ func (c *Client) OpenPart(id MessageID, partID string) (PartData, error) {
 }
 
 func (c *Client) Sync(accountID string) (SyncResult, error) {
-	var r SyncResult
-	err := c.call(MethodSyncRun, fetchParams{AccountID: accountID}, &r)
-	return r, err
+	return call(c, longCallTimeout, func(ctx context.Context, api Mail) (SyncResult, error) { return api.Sync(ctx, accountID) })
 }
 
 func (c *Client) SetOnline(online bool) (int, error) {
-	var r fetchResult
-	err := c.call(MethodStatusSet, onlineParams{Online: online}, &r)
-	return r.Count, err
+	return call(c, longCallTimeout, func(ctx context.Context, api Mail) (int, error) { return api.SetOnline(ctx, online) })
 }
 
 func (c *Client) Outbox() ([]OutboxOp, error) {
-	var out []OutboxOp
-	err := c.call(MethodOutboxList, nil, &out)
-	if out == nil {
-		out = []OutboxOp{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]OutboxOp, error) { return api.Outbox(ctx) })
 }
 
 func (c *Client) FlushOutbox() (int, error) {
-	var r fetchResult
-	err := c.call(MethodOutboxFlush, nil, &r)
-	return r.Count, err
+	return call(c, longCallTimeout, func(ctx context.Context, api Mail) (int, error) { return api.FlushOutbox(ctx) })
 }
 
 func (c *Client) SmartFolders() ([]SmartFolder, error) {
-	var out []SmartFolder
-	err := c.call(MethodSmartList, nil, &out)
-	if out == nil {
-		out = []SmartFolder{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]SmartFolder, error) { return api.SmartFolders(ctx) })
 }
 
 func (c *Client) PutSmartFolder(sf SmartFolder) (SmartFolder, error) {
-	var out SmartFolder
-	err := c.call(MethodSmartPut, sf, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (SmartFolder, error) { return api.PutSmartFolder(ctx, sf) })
 }
 
 func (c *Client) DeleteSmartFolder(id string) error {
-	return c.call(MethodSmartDel, ruleIDParams{ID: id}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteSmartFolder(ctx, id) })
 }
 
 func (c *Client) MuteThread(threadID string, muted bool) error {
-	return c.call(MethodThreadMute, muteParams{ThreadID: threadID, Muted: muted}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error {
+		return api.MuteThread(ctx, ThreadMute{ThreadID: threadID, Muted: muted})
+	})
 }
 
 func (c *Client) MutedThreads() ([]string, error) {
-	var out []string
-	err := c.call(MethodThreadMuted, nil, &out)
-	if out == nil {
-		out = []string{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]string, error) { return api.MutedThreads(ctx) })
 }
 
 func (c *Client) VIPs() ([]VIP, error) {
-	var out []VIP
-	err := c.call(MethodVIPList, nil, &out)
-	if out == nil {
-		out = []VIP{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]VIP, error) { return api.VIPs(ctx) })
 }
 
 func (c *Client) PutVIP(v VIP) (VIP, error) {
-	var out VIP
-	err := c.call(MethodVIPPut, v, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (VIP, error) { return api.PutVIP(ctx, v) })
 }
 
 func (c *Client) DeleteVIP(address string) error {
-	return c.call(MethodVIPDel, vipDelParams{Address: address}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.DeleteVIP(ctx, address) })
 }
 
 func (c *Client) NotifyPrefs() (NotifyPrefs, error) {
-	var p NotifyPrefs
-	err := c.call(MethodNotifyGet, nil, &p)
-	return p, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (NotifyPrefs, error) { return api.NotifyPrefs(ctx) })
 }
 
 func (c *Client) PutNotifyPrefs(p NotifyPrefs) (NotifyPrefs, error) {
-	var out NotifyPrefs
-	err := c.call(MethodNotifyPut, p, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (NotifyPrefs, error) { return api.PutNotifyPrefs(ctx, p) })
 }
 
 func (c *Client) SetSenderCategory(address, category string) error {
-	return c.call(MethodCategorySet, categoryParams{Address: address, Category: category}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error {
+		return api.SetSenderCategory(ctx, SenderCategory{Address: address, Category: category})
+	})
 }
 
 func (c *Client) SenderCategories() ([]SenderCat, error) {
-	var out []SenderCat
-	err := c.call(MethodCategoryList, nil, &out)
-	if out == nil {
-		out = []SenderCat{}
-	}
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) ([]SenderCat, error) { return api.SenderCategories(ctx) })
 }
 
 func (c *Client) StartOAuth(provider, address, name, clientID, clientSecret, flow string) (OAuthStart, error) {
-	var out OAuthStart
-	err := c.call(MethodOAuthStart, oauthReq{
-		Provider: provider, Address: address, Name: name,
-		ClientID: clientID, ClientSecret: clientSecret, Flow: flow,
-	}, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (OAuthStart, error) {
+		return api.StartOAuth(ctx, OAuthRequest{Provider: provider, Address: address, Name: name,
+			ClientID: clientID, ClientSecret: clientSecret, Flow: flow})
+	})
 }
 
 func (c *Client) PollOAuth(sessionID string) (OAuthPoll, error) {
-	var out OAuthPoll
-	err := c.call(MethodOAuthPoll, oauthPollParams{SessionID: sessionID}, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (OAuthPoll, error) { return api.PollOAuth(ctx, sessionID) })
 }
 
 func (c *Client) CancelOAuth(sessionID string) error {
-	return c.call(MethodOAuthCancel, oauthPollParams{SessionID: sessionID}, nil)
+	return do(c, callTimeout, func(ctx context.Context, api Mail) error { return api.CancelOAuth(ctx, sessionID) })
 }
 
 func (c *Client) GuessHosts(address string) (GuessedHosts, error) {
-	var out GuessedHosts
-	err := c.call(MethodHostsGuess, guessParams{Address: address}, &out)
-	return out, err
+	return call(c, callTimeout, func(ctx context.Context, api Mail) (GuessedHosts, error) { return api.GuessHosts(ctx, address) })
 }
 
 func (c *Client) TestAccount(req ProbeRequest) (ProbeResult, error) {
-	var out ProbeResult
-	err := c.call(MethodAccountsTest, req, &out)
-	return out, err
+	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) (ProbeResult, error) { return api.TestAccount(ctx, req) })
 }
 
 func (c *Client) ProbeHosts(req ProbeRequest) (ProbeResult, error) {
-	var out ProbeResult
-	err := c.call(MethodHostsProbe, req, &out)
-	return out, err
+	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) (ProbeResult, error) { return api.ProbeHosts(ctx, req) })
 }
 
 func filterEmpty(f Filter) bool {
@@ -1066,8 +1013,8 @@ func (c *Client) dropCachedBodies(ids ...MessageID) {
 	}
 }
 
-// SpecialFolderClient asks the daemon for an account's top-level folder
-// of the given kind.
+// SpecialFolderClient asks the daemon for an account's top-level folder of
+// the given kind.
 func SpecialFolderClient(cli *Client, accountID string, kind FolderKind) (Folder, bool) {
 	folders, err := cli.ListFolders(accountID)
 	if err != nil {

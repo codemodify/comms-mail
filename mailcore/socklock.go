@@ -1,88 +1,98 @@
-//go:build linux
-
 package mailcore
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"goframework.io/vfs"
+	disk "goframework.io/vfs-source-disk"
+	userx "goframework.io/xtend-user"
 )
 
 // Socket hardening for comms-maild.
 //
 // The daemon exposes every account, every message and the send path over
-// this socket with no authentication of its own, so the socket itself is
-// the authorisation boundary:
+// its socket, so the socket is the boundary:
 //
-//   - the parent directory is created 0700 and re-chmodded on every start
-//   - the socket file is chmodded 0600 immediately after bind
-//   - a lock file keeps a second daemon from stealing the path from a
-//     running one (the old code unconditionally removed the socket)
-//   - every accepted connection must come from our own uid (peerAllowed,
-//     peer.go)
+//   - the folder holding it is made 0700 and, where it is this program's
+//     own, checked to be the user's on every start;
+//   - a lock file keeps a second daemon from taking the path from a
+//     running one (vfs-source-disk's Lock: flock, LockFileEx), on every
+//     system;
+//   - the socket is made 0600, a socket left by a daemon that is gone
+//     removed (app-spec's unix transport);
+//   - every connection must come from the user (peerAllowed, peer.go,
+//     through clienthost's Admit);
+//   - the WebSocket, which every user of the machine reaches, wants the
+//     token only the user may read (listen.go).
 
-// socketLock is an advisory lock held for the lifetime of a listener.
+// socketLock is the lock held for the lifetime of a listener. The lock file
+// stays when it is released: removing it would let two daemons lock two
+// files.
 type socketLock struct {
-	f *os.File
+	lock *disk.Lock
 }
 
 func (l *socketLock) release() {
-	if l == nil || l.f == nil {
+	if l == nil || l.lock == nil {
 		return
 	}
-	_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
-	_ = l.f.Close()
-	l.f = nil
+	_ = l.lock.Unlock()
+	l.lock = nil
 }
 
-// lockSocket takes the per-socket lock file. An error means another
-// comms-maild is already serving that path.
-func lockSocket(socket string) (*socketLock, error) {
-	path := socket + ".lock"
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+// lockSocket takes socket's lock file in folder. ErrDaemonRunning means
+// another comms-maild serves that path.
+func lockSocket(ctx context.Context, folder *disk.FS, socket string) (*socketLock, error) {
+	held, err := folder.Lock(ctx, filepath.Base(socket)+".lock")
+	if errors.Is(err, vfs.ErrLocked) {
+		return nil, fmt.Errorf("comms-maild: another daemon is already serving %s: %w", socket, ErrDaemonRunning)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("comms-maild: another daemon is already serving %s: %w (%v)", socket, ErrDaemonRunning, err)
-	}
-	if err := f.Truncate(0); err == nil {
-		_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
-	}
-	return &socketLock{f: f}, nil
+	return &socketLock{lock: held.(*disk.Lock)}, nil
 }
 
-// prepareSocketDir makes sure the directory holding the socket is ours and
-// owner-only. A world-writable directory (for example /tmp when
-// XDG_RUNTIME_DIR is unset) would let another user pre-create the path.
-func prepareSocketDir(socket string) error {
+// prepareSocketDir makes sure the folder holding the socket exists and,
+// where it is this program's own, is the user's and theirs alone. A folder
+// another user owns would let them put a socket of theirs in its place.
+func prepareSocketDir(ctx context.Context, socket string) (*disk.FS, error) {
 	dir := filepath.Dir(socket)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	st, err := os.Stat(dir)
+	folder, err := disk.Create(dir, 0o700)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if ok && int(sys.Uid) != os.Getuid() {
-		return fmt.Errorf("comms-maild: socket directory %s is owned by uid %d, not %d", dir, sys.Uid, os.Getuid())
+	if !isPrivateSocketDir(dir) || folder.Caps().Owner != vfs.Native {
+		// A shared root (/tmp, $XDG_RUNTIME_DIR itself) is the system's or
+		// the session's: tightening it would break every program using it.
+		return folder, nil
 	}
-	// Only tighten a directory we own and that is not a shared root such as
-	// /tmp or $XDG_RUNTIME_DIR itself.
-	if ok && st.Mode().Perm()&0o077 != 0 && isPrivateSocketDir(dir) {
+	entry, err := folder.Stat(ctx, ".")
+	if err != nil {
+		folder.Close()
+		return nil, err
+	}
+	me, err := userx.Current()
+	if err != nil {
+		folder.Close()
+		return nil, err
+	}
+	if entry.Owner != me.Name && entry.Owner != me.EffectiveID {
+		folder.Close()
+		return nil, fmt.Errorf("comms-maild: socket folder %s is owned by %s, not %s", dir, entry.Owner, me.Name)
+	}
+	if entry.Mode.Perm()&0o077 != 0 {
 		_ = os.Chmod(dir, 0o700)
 	}
-	return nil
+	return folder, nil
 }
 
-// isPrivateSocketDir is true for directories this package creates for its
-// own socket (never for /tmp or an XDG runtime root shared with other apps).
-// isPrivateSocketDir is true for a directory this package owns exclusively.
-// Shared roots (/tmp, $XDG_RUNTIME_DIR itself) are never re-chmodded.
+// isPrivateSocketDir is true for a folder this program owns alone. Shared
+// roots (/tmp, $XDG_RUNTIME_DIR itself) are never chmodded.
 func isPrivateSocketDir(dir string) bool {
 	clean := filepath.Clean(dir)
 	for _, shared := range []string{filepath.Clean(os.TempDir()), "/", "/run", "/var/run"} {
@@ -95,32 +105,22 @@ func isPrivateSocketDir(dir string) bool {
 	}
 	return true
 }
-func listenSocket(socket string) (net.Listener, *socketLock, error) {
-	if err := prepareSocketDir(socket); err != nil {
-		return nil, nil, err
-	}
-	lock, err := lockSocket(socket)
+
+// DaemonRunning reports whether a comms-maild holds socket's lock now.
+func DaemonRunning(socket string) (bool, error) {
+	ctx := context.Background()
+	folder, err := prepareSocketDir(ctx, socket)
 	if err != nil {
-		return nil, nil, err
+		return false, err
 	}
-	// The lock is ours, so any socket file left behind is stale.
-	if err := os.RemoveAll(socket); err != nil {
-		lock.release()
-		return nil, nil, err
+	defer folder.Close()
+	lock, err := lockSocket(ctx, folder, socket)
+	if errors.Is(err, ErrDaemonRunning) {
+		return true, nil
 	}
-	// Bind with a restrictive umask so there is no window in which the
-	// socket is connectable by another user.
-	old := syscall.Umask(0o177)
-	ln, err := net.Listen("unix", socket)
-	syscall.Umask(old)
 	if err != nil {
-		lock.release()
-		return nil, nil, err
+		return false, err
 	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		_ = ln.Close()
-		lock.release()
-		return nil, nil, err
-	}
-	return ln, lock, nil
+	lock.release()
+	return false, nil
 }

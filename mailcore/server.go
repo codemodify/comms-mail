@@ -1,57 +1,35 @@
 package mailcore
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"os"
+	"iter"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"goframework.io/app-spec/kit/clienthost"
+	"goframework.io/app-spec/protocol"
 )
 
-// Server is comms-maild: one Store, many Unix-socket JSON-RPC clients.
+// Server is comms-maild's side of Mail: one Store, any number of front
+// ends, reached through goframework's application protocol (Listen). Every
+// method answers from the Store; every change is published to every front
+// end as an event, so two windows open at once agree.
 type Server struct {
 	Store  Store
 	Socket string
 
 	mu      sync.Mutex
-	conns   map[*rpcConn]struct{}
-	serving bool
+	clients *clienthost.Clients // nil until Listen
 	oauth   *oauthHub
 }
 
-type rpcConn struct {
-	net.Conn
-	mu sync.Mutex
-	w  *bufio.Writer
-}
+var _ Mail = (*Server)(nil)
 
-func (c *rpcConn) send(v any) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return writeJSON(c.w, v)
-}
-
-// sendTimeout writes an event with a deadline and drops the client when it
-// stops reading, so a wedged UI cannot stall the daemon's event fan-out.
-func (c *rpcConn) sendTimeout(v any, d time.Duration) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(d))
-	defer func() { _ = c.Conn.SetWriteDeadline(time.Time{}) }()
-	if err := writeJSON(c.w, v); err != nil {
-		_ = c.Conn.Close()
-		return err
-	}
-	return nil
-}
-
-// NewServer owns store and advertises socket in status.get.
+// NewServer owns store and advertises socket in Status.
 func NewServer(store Store, socket string) *Server {
 	if store == nil {
 		store = NewMemoryStore(time.Time{})
@@ -59,142 +37,910 @@ func NewServer(store Store, socket string) *Server {
 	if socket == "" {
 		socket = DefaultSocket()
 	}
-	return &Server{Store: store, Socket: socket, conns: map[*rpcConn]struct{}{}, oauth: newOAuthHub()}
+	return &Server{Store: store, Socket: socket, oauth: newOAuthHub()}
 }
 
-// ListenAndServe binds a Unix socket and serves until ctx is cancelled.
-// ListenAndServe binds a hardened Unix socket and serves until ctx is
-// cancelled. The socket lives in an owner-only directory, is chmodded 0600,
-// is protected by a lock file, and every connection is checked against our
-// own uid — it is the only authorisation boundary the daemon has.
-func ListenAndServe(ctx context.Context, socket string, store Store) error {
-	ln, lock, err := listenSocket(socket)
+// clientCount is how many front ends are connected.
+func (s *Server) clientCount() int {
+	s.mu.Lock()
+	clients := s.clients
+	s.mu.Unlock()
+	if clients == nil {
+		return 0
+	}
+	return len(clients.Clients())
+}
+
+// broadcast tells every front end of an event. A front end that stops
+// reading has its events dropped (clienthost's queue), never the others'.
+func (s *Server) broadcast(event string, data EventData) {
+	s.mu.Lock()
+	clients := s.clients
+	s.mu.Unlock()
+	if clients != nil {
+		_ = clients.Publish(event, data)
+	}
+}
+
+// failed logs a call's failure (the method, never its input) and returns
+// the error as it is.
+func failed(method string, err error) error {
+	if err != nil {
+		Logf("rpc %s: %v", method, err)
+	}
+	return err
+}
+
+// rows is a list of messages as a sequence.
+func rows[T any](items []T) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		for _, item := range items {
+			if !yield(item, nil) {
+				return
+			}
+		}
+	}
+}
+
+// local is the store when it is the real one (accounts, keys, secrets),
+// false for the demo's MemoryStore.
+func (s *Server) local() (*LocalStore, bool) {
+	ls, ok := s.Store.(*LocalStore)
+	return ls, ok
+}
+
+// ---------------------------------------------------------------- status
+
+func (s *Server) Ping(context.Context) error { return nil }
+
+func (s *Server) Status(context.Context) (DaemonStatus, error) {
+	st := DaemonStatus{
+		Backend:  s.Store.Backend(),
+		Socket:   s.Socket,
+		Online:   true,
+		Accounts: len(s.Store.Accounts()),
+	}
+	if ex := asExtra(s.Store); ex != nil {
+		st.Online = ex.Online()
+		st.Outbox = len(ex.ListOutbox())
+	}
+	if err := s.Store.Health(); err != nil {
+		st.Online = false
+		st.Health = err.Error()
+	}
+	return st, nil
+}
+
+// ---------------------------------------------------------------- accounts
+
+func (s *Server) Accounts(context.Context) ([]Account, error) { return s.Store.Accounts(), nil }
+
+func (s *Server) PutAccount(_ context.Context, config AccountConfig) (Account, error) {
+	acct, err := s.Store.PutAccount(config)
+	if err != nil {
+		return Account{}, failed("PutAccount", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "account"})
+	return acct, nil
+}
+
+func (s *Server) AccountConfig(_ context.Context, account string) (AccountConfig, error) {
+	out, err := accountSettings(s.Store, account)
+	return out, failed("AccountConfig", err)
+}
+
+func (s *Server) DeleteAccount(_ context.Context, account string) error {
+	if err := s.Store.DeleteAccount(account); err != nil {
+		return failed("DeleteAccount", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "account"})
+	return nil
+}
+
+func (s *Server) TestAccount(_ context.Context, request ProbeRequest) (ProbeResult, error) {
+	return ProbeAccount(request), nil
+}
+
+func (s *Server) ProbeHosts(_ context.Context, request ProbeRequest) (ProbeResult, error) {
+	return ProbeAccount(request), nil
+}
+
+func (s *Server) GuessHosts(_ context.Context, address string) (GuessedHosts, error) {
+	return GuessMailHosts(address), nil
+}
+
+func (s *Server) StartOAuth(_ context.Context, request OAuthRequest) (OAuthStart, error) {
+	out, err := s.oauth.start(request)
+	return out, failed("StartOAuth", err)
+}
+
+func (s *Server) PollOAuth(_ context.Context, session string) (OAuthPoll, error) {
+	poll, err := s.oauth.poll(session)
+	if err != nil {
+		return poll, failed("PollOAuth", err)
+	}
+	if poll.Done && poll.Error == "" {
+		if cfg, ok := s.oauth.takeConfig(session); ok {
+			acct, err := s.Store.PutAccount(cfg)
+			if err != nil {
+				return OAuthPoll{}, failed("PollOAuth", err)
+			}
+			poll.Account = acct
+			s.broadcast(EventChanged, EventData{Reason: "account"})
+		}
+	}
+	return poll, nil
+}
+
+func (s *Server) CancelOAuth(_ context.Context, session string) error {
+	s.oauth.cancel(session)
+	return nil
+}
+
+// ---------------------------------------------------------------- folders
+
+func (s *Server) Folders(_ context.Context, account string) ([]Folder, error) {
+	return s.Store.ListFolders(account), nil
+}
+
+func (s *Server) VirtualFolders(context.Context) ([]Folder, error) {
+	out := s.Store.VirtualFolders()
+	if out == nil {
+		out = []Folder{}
+	}
+	return out, nil
+}
+
+func (s *Server) Folder(_ context.Context, folder FolderID) (Folder, error) {
+	f, ok := s.Store.GetFolder(folder)
+	if !ok {
+		return Folder{}, failed("Folder", fmt.Errorf("mail: no folder %s", folder))
+	}
+	return f, nil
+}
+
+func (s *Server) CreateFolder(_ context.Context, request FolderCreate) (Folder, error) {
+	f, err := s.Store.CreateFolder(request.AccountID, request.Name, request.Parent)
+	if err != nil {
+		return Folder{}, failed("CreateFolder", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: f.ID, Reason: "create-folder"})
+	return f, nil
+}
+
+func (s *Server) DeleteFolder(_ context.Context, folder FolderID) error {
+	if err := s.Store.DeleteFolder(folder); err != nil {
+		return failed("DeleteFolder", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: folder, Reason: "folder"})
+	return nil
+}
+
+func (s *Server) RenameFolder(_ context.Context, request FolderRename) (Folder, error) {
+	f, err := s.Store.RenameFolder(request.FolderID, request.Name)
+	if err != nil {
+		return Folder{}, failed("RenameFolder", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: request.FolderID, Reason: "folder"})
+	return f, nil
+}
+
+func (s *Server) MoveFolder(_ context.Context, request FolderMove) (Folder, error) {
+	f, err := s.Store.MoveFolder(request.FolderID, request.Parent)
+	if err != nil {
+		return Folder{}, failed("MoveFolder", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: request.FolderID, Reason: "folder"})
+	return f, nil
+}
+
+func (s *Server) CompactFolder(_ context.Context, folder FolderID) error {
+	if ls, ok := s.local(); ok {
+		if err := ls.CompactFolder(folder); err != nil {
+			return failed("CompactFolder", err)
+		}
+	}
+	s.broadcast(EventChanged, EventData{FolderID: folder, Reason: "folder"})
+	return nil
+}
+
+func (s *Server) MarkFolderRead(_ context.Context, folder FolderID) error {
+	if err := s.Store.MarkFolderRead(folder); err != nil {
+		return failed("MarkFolderRead", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: folder, Reason: "flags"})
+	return nil
+}
+
+func (s *Server) FocusFolder(_ context.Context, folder FolderID) error {
+	if ls, ok := s.local(); ok {
+		ls.Focus(folder)
+	}
+	return nil
+}
+
+func (s *Server) Unread(_ context.Context, folder FolderID) (int, error) {
+	if folder == "" {
+		return s.Store.UnreadTotal(), nil
+	}
+	return s.Store.Unread(folder), nil
+}
+
+func (s *Server) UnreadAll(context.Context) (UnreadCounts, error) {
+	counts := map[FolderID]int{}
+	for _, a := range s.Store.Accounts() {
+		for _, f := range s.Store.ListFolders(a.ID) {
+			counts[f.ID] = s.Store.Unread(f.ID)
+		}
+	}
+	for _, f := range s.Store.VirtualFolders() {
+		counts[f.ID] = s.Store.Unread(f.ID)
+	}
+	return UnreadCounts{Counts: counts, Total: s.Store.UnreadTotal()}, nil
+}
+
+// ---------------------------------------------------------------- reading
+
+func (s *Server) Messages(_ context.Context, request MessageList) (iter.Seq2[Message, error], error) {
+	var all []Message
+	switch ls, ok := s.local(); {
+	case request.Filter != nil && ok:
+		all = ls.ListMatching(request.FolderID, *request.Filter)
+	case request.Filter != nil:
+		for _, m := range s.Store.ListMessages(request.FolderID) {
+			if request.Filter.Match(m) {
+				all = append(all, m)
+			}
+		}
+	default:
+		all = s.Store.ListMessages(request.FolderID)
+	}
+	return rows(listRows(all)), nil
+}
+
+func (s *Server) Search(_ context.Context, request MessageSearch) (iter.Seq2[Message, error], error) {
+	found := s.Store.Search(SearchQuery{AccountID: request.AccountID, Folder: request.FolderID, Filter: request.Filter})
+	return rows(listRows(found)), nil
+}
+
+func (s *Server) SearchServer(_ context.Context, request ServerSearch) (iter.Seq2[Message, error], error) {
+	ls, ok := s.local()
+	if !ok {
+		return rows([]Message{}), nil
+	}
+	found, err := ls.SearchServer(request.FolderID, request.Query)
+	if len(found) == 0 && err != nil {
+		return nil, failed("SearchServer", err)
+	}
+	// What was found is worth showing even when a folder could not be
+	// searched.
+	return rows(listRows(found)), nil
+}
+
+func (s *Server) Message(_ context.Context, message MessageID) (Message, error) {
+	m, ok := s.Store.GetMessage(message)
+	if !ok {
+		return Message{}, failed("Message", fmt.Errorf("mail: no message %s", message))
+	}
+	return fullMessage(m), nil
+}
+
+func (s *Server) Source(_ context.Context, message MessageID) (protocol.Buffer, error) {
+	raw, err := s.Store.GetRaw(message)
+	if err != nil {
+		return protocol.Buffer{}, failed("Source", err)
+	}
+	return protocol.BufferOf([]byte(rawAsText(raw))), nil
+}
+
+func (s *Server) Raw(_ context.Context, message MessageID) (protocol.Buffer, error) {
+	raw, err := s.Store.GetRaw(message)
+	if err != nil {
+		return protocol.Buffer{}, failed("Raw", err)
+	}
+	return protocol.BufferOf(raw), nil
+}
+
+func (s *Server) Part(_ context.Context, request PartRequest) (PartData, error) {
+	p, err := s.Store.GetPart(request.ID, request.PartID)
+	if err != nil {
+		return PartData{}, failed("Part", err)
+	}
+	p.Data = nil // PartBytes carries them, outside JSON
+	return p, nil
+}
+
+func (s *Server) PartBytes(_ context.Context, request PartRequest) (protocol.Buffer, error) {
+	p, err := s.Store.GetPart(request.ID, request.PartID)
+	if err != nil {
+		return protocol.Buffer{}, failed("PartBytes", err)
+	}
+	return protocol.BufferOf(p.Data), nil
+}
+
+func (s *Server) OpenPart(_ context.Context, request PartRequest) (PartData, error) {
+	p, err := s.Store.OpenPart(request.ID, request.PartID)
+	if err != nil {
+		return PartData{}, failed("OpenPart", err)
+	}
+	p.Data = nil
+	return p, nil
+}
+
+func (s *Server) InlineImages(_ context.Context, message MessageID) (iter.Seq2[InlineImage, error], error) {
+	raw, err := s.Store.GetRaw(message)
+	if err != nil {
+		return nil, failed("InlineImages", err)
+	}
+	return rows(InlineImages(raw)), nil
+}
+
+func (s *Server) FetchImages(ctx context.Context, urls []string) (iter.Seq2[RemoteImage, error], error) {
+	if ex := asExtra(s.Store); ex != nil && !ex.Online() {
+		return nil, failed("FetchImages", errors.New("mail: working offline — images are not fetched"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return rows(FetchRemoteImages(ctx, urls)), nil
+}
+
+func (s *Server) RemoteImageSenders(context.Context) ([]string, error) {
+	out := []string{}
+	if ex := asExtra(s.Store); ex != nil {
+		if senders := ex.RemoteImageSenders(); senders != nil {
+			out = senders
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) AllowRemoteImages(_ context.Context, request ImageSender) error {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return failed("AllowRemoteImages", errors.New("mail: not supported"))
+	}
+	return failed("AllowRemoteImages", ex.AllowRemoteImages(request.Address, request.Allow))
+}
+
+// ---------------------------------------------------------------- changing
+
+func (s *Server) SetFlags(_ context.Context, request FlagChange) error {
+	patch := request.Patch
+	patch.Answered, patch.Forwarded = nil, nil // the daemon's own, when a reply or forward goes
+	if err := s.Store.SetFlags(request.ID, patch); err != nil {
+		return failed("SetFlags", err)
+	}
+	if f, ok := messageFolder(s.Store, request.ID); ok {
+		s.broadcast(EventChanged, EventData{FolderID: f, Reason: "flags"})
+	}
+	return nil
+}
+
+func (s *Server) Move(_ context.Context, request MessageMove) error {
+	if err := s.Store.Move(request.IDs, request.Dest); err != nil {
+		return failed("Move", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: request.Dest, Reason: "move"})
+	return nil
+}
+
+func (s *Server) Delete(_ context.Context, messages []MessageID) error {
+	if err := s.Store.Delete(messages); err != nil {
+		return failed("Delete", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "delete"})
+	return nil
+}
+
+func (s *Server) Append(_ context.Context, request MessageAppend) (MessageID, error) {
+	id, err := s.Store.Append(request.FolderID, request.Message)
+	if err != nil {
+		return "", failed("Append", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: request.FolderID, Reason: "append"})
+	return id, nil
+}
+
+func (s *Server) Update(_ context.Context, request MessageUpdate) error {
+	if err := s.Store.Update(request.ID, request.Message); err != nil {
+		return failed("Update", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "update"})
+	return nil
+}
+
+func (s *Server) Fetch(_ context.Context, account string) (int, error) {
+	n, err := s.Store.Fetch(account)
+	if err != nil {
+		return 0, failed("Fetch", err)
+	}
+	s.broadcast(EventFetched, EventData{AccountID: account, Count: n})
+	s.maybeNotify(account, n)
+	return n, nil
+}
+
+func (s *Server) Sync(_ context.Context, account string) (SyncResult, error) {
+	r, err := s.Store.Sync(account)
+	if err != nil {
+		return SyncResult{}, failed("Sync", err)
+	}
+	s.broadcast(EventSynced, EventData{AccountID: account, Count: r.New, Reason: "sync"})
+	s.broadcast(EventFetched, EventData{AccountID: account, Count: r.New})
+	s.maybeNotify(account, r.New)
+	return r, nil
+}
+
+func (s *Server) SetOnline(_ context.Context, online bool) (int, error) {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return 0, nil
+	}
+	ex.SetOnline(online)
+	if !online {
+		return 0, nil
+	}
+	n, err := ex.FlushOutbox()
+	return n, failed("SetOnline", err)
+}
+
+func (s *Server) Outbox(context.Context) ([]OutboxOp, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		if out := ex.ListOutbox(); out != nil {
+			return out, nil
+		}
+	}
+	return []OutboxOp{}, nil
+}
+
+func (s *Server) FlushOutbox(context.Context) (int, error) {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return 0, nil
+	}
+	n, err := ex.FlushOutbox()
+	return n, failed("FlushOutbox", err)
+}
+
+func (s *Server) ApplyRules(_ context.Context, folder FolderID) (int, error) {
+	n, err := s.Store.ApplyRules(folder)
+	if err != nil {
+		return 0, failed("ApplyRules", err)
+	}
+	s.broadcast(EventChanged, EventData{FolderID: folder, Reason: "filters"})
+	return n, nil
+}
+
+// ---------------------------------------------------------------- writing
+
+func (s *Server) Send(_ context.Context, message Compose, attachments protocol.Buffer) (Sent, error) {
+	data := attachments.Bytes()
+	for i := range message.Attachments {
+		size := message.Attachments[i].Size
+		if size < 0 || size > len(data) {
+			return Sent{}, failed("Send", fmt.Errorf("mail: attachment %d is %d bytes, %d left in the buffer", i+1, size, len(data)))
+		}
+		message.Attachments[i].Data, data = data[:size:size], data[size:]
+	}
+	if len(data) != 0 {
+		return Sent{}, failed("Send", fmt.Errorf("mail: %d bytes in the buffer belong to no attachment", len(data)))
+	}
+	out, err := s.send(message)
+	return out, failed("Send", err)
+}
+
+func (s *Server) SaveDraft(_ context.Context, message Compose) (Sent, error) {
+	out, err := s.saveDraft(message)
+	return out, failed("SaveDraft", err)
+}
+
+func (s *Server) SuggestContacts(_ context.Context, request ContactQuery) ([]Contact, error) {
+	out := s.Store.SuggestContacts(request.Query, request.Limit)
+	if out == nil {
+		out = []Contact{}
+	}
+	return out, nil
+}
+
+func (s *Server) Identities(_ context.Context, account string) ([]Identity, error) {
+	out := s.Store.Identities(account)
+	if out == nil {
+		out = []Identity{}
+	}
+	return out, nil
+}
+
+func (s *Server) PutIdentity(_ context.Context, identity Identity) (Identity, error) {
+	out, err := s.Store.PutIdentity(identity)
+	if err != nil {
+		return Identity{}, failed("PutIdentity", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "identity"})
+	return out, nil
+}
+
+func (s *Server) DeleteIdentity(_ context.Context, identity string) error {
+	return failed("DeleteIdentity", s.Store.DeleteIdentity(identity))
+}
+
+func (s *Server) SigningKeys(_ context.Context, from string) (SigningKeys, error) {
+	if ls, ok := s.local(); ok {
+		return ls.SigningKeys(from), nil
+	}
+	return SigningKeys{}, nil
+}
+
+func (s *Server) Invite(_ context.Context, message MessageID) (*Invite, error) {
+	out, err := s.invite(message)
+	return out, failed("Invite", err)
+}
+
+func (s *Server) AnswerInvite(_ context.Context, answer InviteReply) (Invite, error) {
+	out, err := s.replyInvite(answer.ID, InviteAnswer{PartStat: answer.PartStat, Comment: answer.Comment,
+		NoSend: answer.NoSend, IdentityID: answer.IdentityID})
+	return out, failed("AnswerInvite", err)
+}
+
+// ---------------------------------------------------------------- security
+
+func (s *Server) MessageSecurity(_ context.Context, request SecurityRequest) (MessageSecurity, error) {
+	if ls, ok := s.local(); ok {
+		out, err := ls.MessageSecurity(request.ID, request.Decrypt)
+		return out, failed("MessageSecurity", err)
+	}
+	raw, err := s.Store.GetRaw(request.ID)
+	if err != nil {
+		return MessageSecurity{}, failed("MessageSecurity", err)
+	}
+	return MessageSecurityOf(raw), nil
+}
+
+func (s *Server) SenderCheck(_ context.Context, message MessageID) (SenderCheck, error) {
+	if ls, ok := s.local(); ok {
+		out, err := ls.SenderCheck(message)
+		return out, failed("SenderCheck", err)
+	}
+	return SenderCheck{Auth: AuthNone}, nil // the demo: nobody to check against
+}
+
+func (s *Server) SecurityReport(_ context.Context, message MessageID) (SecurityReport, error) {
+	if ls, ok := s.local(); ok {
+		out, err := ls.SecurityReport(message)
+		return out, failed("SecurityReport", err)
+	}
+	raw, err := s.Store.GetRaw(message)
+	if err != nil {
+		return SecurityReport{}, failed("SecurityReport", err)
+	}
+	return SecurityReportOf(raw), nil // the demo: no provider to tell by
+}
+
+func (s *Server) CheckDomain(_ context.Context, domain string) (DomainReport, error) {
+	return CheckDomain(domain), nil
+}
+
+// keys is the store that keeps keys, and the format's check.
+func (s *Server) keys(method, format string) (*LocalStore, error) {
+	ls, ok := s.local()
+	if !ok {
+		return nil, failed(method, errors.New("mail: this store keeps no keys"))
+	}
+	if format != "" && !validFormat(format) {
+		return nil, failed(method, fmt.Errorf("mail: no key format %q", format))
+	}
+	return ls, nil
+}
+
+func (s *Server) OwnKeys(context.Context) (OwnKeys, error) {
+	if ls, ok := s.local(); ok {
+		return ls.OwnKeys(), nil
+	}
+	return OwnKeys{}, nil
+}
+
+func (s *Server) MakePGPKey(_ context.Context, address string) (OwnKeys, error) {
+	ls, err := s.keys("MakePGPKey", "")
+	if err != nil {
+		return OwnKeys{}, err
+	}
+	out, err := ls.MakePGPKey(address)
+	return out, failed("MakePGPKey", err)
+}
+
+func (s *Server) ImportSMIME(_ context.Context, request SMIMEImport) (OwnKeys, error) {
+	defer clear(request.Password)
+	ls, err := s.keys("ImportSMIME", "")
+	if err != nil {
+		return OwnKeys{}, err
+	}
+	out, err := ls.ImportSMIME(request.PKCS12, request.Password)
+	return out, failed("ImportSMIME", err)
+}
+
+func (s *Server) KeysView(_ context.Context, format string) (KeysView, error) {
+	if _, ok := s.local(); !ok {
+		return KeysView{Why: "the demo keeps no keys"}, nil
+	}
+	ls, err := s.keys("KeysView", format)
+	if err != nil {
+		return KeysView{}, err
+	}
+	return ls.KeysView(format), nil
+}
+
+func (s *Server) UseKeys(_ context.Context, request KeysRequest) error {
+	defer clear(request.Passphrase)
+	ls, err := s.keys("UseKeys", request.Format)
 	if err != nil {
 		return err
 	}
-	defer lock.release()
-	defer func() { _ = os.Remove(socket + ".lock") }()
-
-	srv := NewServer(store, socket)
-	if ls, ok := store.(*LocalStore); ok {
-		// Background work (IDLE, the periodic poll) tells connected clients
-		// what changed instead of leaving the UI to poll.
-		ls.SetOnChange(func(ev StoreEvent) {
-			if ev.Reason == "progress" {
-				srv.broadcast(EventProgress, eventParams{Title: ev.Title, Count: ev.Count})
-				return
-			}
-			srv.broadcast(EventChanged, eventParams{
-				FolderID: ev.FolderID, AccountID: ev.AccountID,
-				Count: ev.Count, Reason: ev.Reason,
-			})
-			if ev.Count > 0 {
-				srv.broadcast(EventFetched, eventParams{AccountID: ev.AccountID, Count: ev.Count})
-				srv.maybeNotify(ev.AccountID, ev.Count)
-			}
-		})
-		ls.StartPush(ctx)
-		defer ls.StopPush()
-		defer ls.SetOnChange(nil)
-	}
-	go func() {
-		<-ctx.Done()
-		_ = ln.Close()
-	}()
-	return srv.Serve(ln)
+	return failed("UseKeys", ls.UseKeys(request.Format, request.Store, string(request.Passphrase), request.Vault))
 }
-func (s *Server) Serve(ln net.Listener) error {
-	s.mu.Lock()
-	s.serving = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.serving = false
-		s.mu.Unlock()
-	}()
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			if s.ctxClosed(err) {
-				return nil
-			}
-			return err
+
+func (s *Server) UnlockKeys(_ context.Context, request KeysRequest) error {
+	defer clear(request.Passphrase)
+	ls, err := s.keys("UnlockKeys", request.Format)
+	if err != nil {
+		return err
+	}
+	return failed("UnlockKeys", ls.UnlockKeys(request.Format, string(request.Passphrase)))
+}
+
+func (s *Server) ImportKeys(_ context.Context, request KeysRequest) (int, error) {
+	defer clear(request.Passphrase)
+	ls, err := s.keys("ImportKeys", request.Format)
+	if err != nil {
+		return 0, err
+	}
+	n, err := ls.ImportKeys(request.Format, request.Data, request.Passphrase)
+	return n, failed("ImportKeys", err)
+}
+
+func (s *Server) RemoveKey(_ context.Context, request KeysRequest) error {
+	ls, err := s.keys("RemoveKey", request.Format)
+	if err != nil {
+		return err
+	}
+	return failed("RemoveKey", ls.RemoveKey(request.Format, request.ID, request.Own))
+}
+
+func (s *Server) KeyBackup(_ context.Context, request KeysRequest) (KeyBackup, error) {
+	defer clear(request.Passphrase)
+	ls, err := s.keys("KeyBackup", request.Format)
+	if err != nil {
+		return KeyBackup{}, err
+	}
+	var out KeyBackup
+	out.Data, out.Name, err = ls.KeyBackup(request.Format, request.ID, request.Passphrase)
+	return out, failed("KeyBackup", err)
+}
+
+// ---------------------------------------------------------------- secrets
+
+func (s *Server) SecretsStatus(context.Context) (SecretsStatus, error) {
+	if ls, ok := s.local(); ok {
+		return ls.SecretsStatus(), nil
+	}
+	return SecretsStatus{}, nil
+}
+
+// secrets runs a change of where the secrets are kept, and says where they
+// are now.
+func (s *Server) secrets(method string, change func(ls *LocalStore) error) (SecretsStatus, error) {
+	ls, ok := s.local()
+	if !ok {
+		return SecretsStatus{}, failed(method, errors.New("mail: this store keeps no secrets"))
+	}
+	if err := change(ls); err != nil {
+		return SecretsStatus{}, failed(method, err)
+	}
+	return ls.SecretsStatus(), nil
+}
+
+func (s *Server) UseSecrets(_ context.Context, request SecretsRequest) (SecretsStatus, error) {
+	return s.secrets("UseSecrets", func(ls *LocalStore) error {
+		return ls.UseStoreIn(request.Store, request.Passphrase, request.Vault)
+	})
+}
+
+func (s *Server) UnlockSecrets(_ context.Context, request SecretsRequest) (SecretsStatus, error) {
+	return s.secrets("UnlockSecrets", func(ls *LocalStore) error { return ls.UnlockSecrets(request.Passphrase) })
+}
+
+func (s *Server) ChangePassphrase(_ context.Context, request SecretsRequest) (SecretsStatus, error) {
+	return s.secrets("ChangePassphrase", func(ls *LocalStore) error {
+		return ls.ChangePassphrase(request.Passphrase, request.Next)
+	})
+}
+
+func (s *Server) ResetVault(context.Context) (SecretsStatus, error) {
+	return s.secrets("ResetVault", func(ls *LocalStore) error { return ls.ResetVault() })
+}
+
+// ---------------------------------------------------------------- organising
+
+func (s *Server) Tags(context.Context) ([]Tag, error) {
+	out := s.Store.ListTags()
+	if out == nil {
+		out = []Tag{}
+	}
+	return out, nil
+}
+
+func (s *Server) PutTag(_ context.Context, tag Tag) (Tag, error) {
+	out, err := s.Store.PutTag(tag)
+	if err != nil {
+		return Tag{}, failed("PutTag", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "tags"})
+	return out, nil
+}
+
+func (s *Server) DeleteTag(_ context.Context, name string) error {
+	if err := s.Store.DeleteTag(name); err != nil {
+		return failed("DeleteTag", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "tags"})
+	return nil
+}
+
+func (s *Server) Rules(context.Context) ([]FilterRule, error) {
+	out := s.Store.ListRules()
+	if out == nil {
+		out = []FilterRule{}
+	}
+	return out, nil
+}
+
+func (s *Server) PutRule(_ context.Context, rule FilterRule) (FilterRule, error) {
+	out, err := s.Store.PutRule(rule)
+	return out, failed("PutRule", err)
+}
+
+func (s *Server) DeleteRule(_ context.Context, rule string) error {
+	return failed("DeleteRule", s.Store.DeleteRule(rule))
+}
+
+func (s *Server) SmartFolders(context.Context) ([]SmartFolder, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		if out := ex.ListSmartFolders(); out != nil {
+			return out, nil
 		}
-		go s.handleConn(c)
 	}
+	return []SmartFolder{}, nil
 }
 
-func (s *Server) ctxClosed(err error) bool {
-	return err != nil && (isClosed(err) || !s.isServing())
-}
-
-func (s *Server) clientCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.conns)
-}
-
-func (s *Server) isServing() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.serving
-}
-
-func isClosed(err error) bool {
-	if err == nil {
-		return false
+func (s *Server) PutSmartFolder(_ context.Context, folder SmartFolder) (SmartFolder, error) {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return SmartFolder{}, failed("PutSmartFolder", errors.New("mail: smart folders not supported"))
 	}
-	return err == net.ErrClosed || strings.Contains(err.Error(), "use of closed network connection")
+	out, err := ex.PutSmartFolder(folder)
+	if err != nil {
+		return SmartFolder{}, failed("PutSmartFolder", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "smart"})
+	return out, nil
 }
 
-func (s *Server) handleConn(raw net.Conn) {
-	if ok, err := peerAllowed(raw); err != nil || !ok {
-		// Another local user must not be able to read the mailbox or send
-		// mail through this daemon.
-		_ = raw.Close()
-		return
+func (s *Server) DeleteSmartFolder(_ context.Context, folder string) error {
+	if ex := asExtra(s.Store); ex != nil {
+		return failed("DeleteSmartFolder", ex.DeleteSmartFolder(folder))
 	}
-	c := &rpcConn{Conn: raw, w: bufio.NewWriter(raw)}
-	s.mu.Lock()
-	s.conns[c] = struct{}{}
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.conns, c)
-		s.mu.Unlock()
-		_ = c.Close()
-	}()
-	// Requests on one connection run concurrently and answer by id, so a
-	// minutes-long sync.run does not hold every later call from the same
-	// window behind it. A caller that needs order waits for the reply.
-	inflight := make(chan struct{}, maxInflightPerConn)
-	sc := bufio.NewScanner(c)
-	sc.Buffer(make([]byte, 0, 64*1024), maxRPCLine)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
+	return nil
+}
+
+func (s *Server) MuteThread(_ context.Context, request ThreadMute) error {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return failed("MuteThread", errors.New("mail: mute not supported"))
+	}
+	return failed("MuteThread", ex.MuteThread(request.ThreadID, request.Muted))
+}
+
+func (s *Server) MutedThreads(context.Context) ([]string, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		if out := ex.MutedThreads(); out != nil {
+			return out, nil
 		}
-		var req Request
-		if err := json.Unmarshal(line, &req); err != nil {
-			_ = c.send(Response{JSONRPC: RPCVersion, Error: &RPCError{Code: -32700, Message: err.Error()}})
-			continue
-		}
-		inflight <- struct{}{}
-		go func(req Request) {
-			defer func() { <-inflight }()
-			resp := s.dispatch(req)
-			if req.ID == nil {
-				return
-			}
-			resp.JSONRPC = RPCVersion
-			resp.ID = req.ID
-			if err := c.send(resp); err != nil {
-				_ = c.Close()
-			}
-		}(req)
 	}
+	return []string{}, nil
 }
+
+func (s *Server) VIPs(context.Context) ([]VIP, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		if out := ex.ListVIPs(); out != nil {
+			return out, nil
+		}
+	}
+	return []VIP{}, nil
+}
+
+func (s *Server) PutVIP(_ context.Context, vip VIP) (VIP, error) {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return VIP{}, failed("PutVIP", errors.New("mail: VIP not supported"))
+	}
+	out, err := ex.PutVIP(vip)
+	if err != nil {
+		return VIP{}, failed("PutVIP", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "vip"})
+	return out, nil
+}
+
+func (s *Server) DeleteVIP(_ context.Context, address string) error {
+	if ex := asExtra(s.Store); ex != nil {
+		return failed("DeleteVIP", ex.DeleteVIP(address))
+	}
+	return nil
+}
+
+func (s *Server) NotifyPrefs(context.Context) (NotifyPrefs, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		return ex.NotifyPrefs(), nil
+	}
+	return NotifyPrefs{}, nil
+}
+
+func (s *Server) PutNotifyPrefs(_ context.Context, prefs NotifyPrefs) (NotifyPrefs, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		return ex.PutNotifyPrefs(prefs), nil
+	}
+	return prefs, nil
+}
+
+func (s *Server) SetSenderCategory(_ context.Context, request SenderCategory) error {
+	ex := asExtra(s.Store)
+	if ex == nil {
+		return failed("SetSenderCategory", errors.New("mail: categories not supported"))
+	}
+	return failed("SetSenderCategory", ex.SetSenderCategory(request.Address, request.Category))
+}
+
+func (s *Server) SenderCategories(context.Context) ([]SenderCat, error) {
+	if ex := asExtra(s.Store); ex != nil {
+		if out := ex.ListSenderCategories(); out != nil {
+			return out, nil
+		}
+	}
+	return []SenderCat{}, nil
+}
+
+// ---------------------------------------------------------------- importing
+
+func (s *Server) ImportScan(context.Context) ([]ImportSource, error) { return ScanImportSources(), nil }
+
+func (s *Server) ImportScanPath(_ context.Context, path string) (ImportSource, error) {
+	out, err := ScanPath(path)
+	return out, failed("ImportScanPath", err)
+}
+
+func (s *Server) ImportMail(_ context.Context, stores []LocalMailStore) (ImportResult, error) {
+	r, err := s.Store.ImportLocalMail(stores)
+	if err != nil {
+		return ImportResult{}, failed("ImportMail", err)
+	}
+	s.broadcast(EventChanged, EventData{Reason: "import"})
+	return r, nil
+}
+
+func (s *Server) ImportContacts(_ context.Context, contacts []Contact) (int, error) {
+	ci, ok := s.Store.(interface{ ImportContacts([]Contact) int })
+	if !ok {
+		return 0, failed("ImportContacts", errors.New("mail: this store keeps no address book"))
+	}
+	return ci.ImportContacts(contacts), nil
+}
+
+func (s *Server) ImportFilters(_ context.Context, sets []FilterSet) (FilterImport, error) {
+	ls, ok := s.local()
+	if !ok {
+		return FilterImport{}, failed("ImportFilters", errors.New("mail: this store takes no filters"))
+	}
+	return ls.ImportFilters(sets), nil
+}
+
+// ---------------------------------------------------------------- the work behind the calls
 
 // cachedMessager is a Store that can answer from its cache alone. GetMessage
 // on LocalStore downloads a body it does not have, which is what a preview
@@ -214,862 +960,6 @@ func messageFolder(st Store, id MessageID) (FolderID, bool) {
 	return m.Folder, ok
 }
 
-// maxInflightPerConn bounds the requests one connection may have running.
-const maxInflightPerConn = 32
-
-// maxRPCLine bounds one NDJSON request. Attachments travel as base64 inside
-// compose.send, so the limit has to accommodate a real message.
-const maxRPCLine = 64 * 1024 * 1024
-
-func writeJSON(w *bufio.Writer, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	if _, err := w.Write(b); err != nil {
-		return err
-	}
-	if err := w.WriteByte('\n'); err != nil {
-		return err
-	}
-	return w.Flush()
-}
-
-func (s *Server) dispatch(req Request) Response {
-	var (
-		result any
-		err    error
-	)
-	switch req.Method {
-	case MethodPing:
-		result = map[string]string{"pong": "ok"}
-	case MethodStatusGet:
-		result, err = s.status()
-	case MethodAccountsList:
-		result = s.Store.Accounts()
-	case MethodAccountsPut:
-		var p AccountConfig
-		p, err = decodeParams[AccountConfig](req.Params)
-		if err == nil {
-			var acct Account
-			acct, err = s.Store.PutAccount(p)
-			if err == nil {
-				result = acct
-				s.broadcast(EventChanged, eventParams{Reason: "account"})
-			}
-		}
-	case MethodAccountsGet:
-		var p accountDelParams
-		if p, err = decodeParams[accountDelParams](req.Params); err == nil {
-			result, err = accountSettings(s.Store, p.id())
-		}
-	case MethodAccountsDel:
-		var p accountDelParams
-		p, err = decodeParams[accountDelParams](req.Params)
-		if err == nil {
-			err = s.Store.DeleteAccount(p.id())
-			if err == nil {
-				result = map[string]bool{"ok": true}
-				s.broadcast(EventChanged, eventParams{Reason: "account"})
-			}
-		}
-	case MethodFoldersList:
-		var p folderListParams
-		p, err = decodeParams[folderListParams](req.Params)
-		if err == nil {
-			result = s.Store.ListFolders(p.AccountID)
-		}
-	case MethodFoldersGet:
-		var p folderGetParams
-		p, err = decodeParams[folderGetParams](req.Params)
-		if err == nil {
-			f, ok := s.Store.GetFolder(p.ID)
-			if !ok {
-				err = fmt.Errorf("mail: no folder %s", p.ID)
-			} else {
-				result = f
-			}
-		}
-	case MethodFoldersCreate:
-		var p folderCreateParams
-		p, err = decodeParams[folderCreateParams](req.Params)
-		if err == nil {
-			result, err = s.Store.CreateFolder(p.AccountID, p.Name, p.Parent)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: result.(Folder).ID, Reason: "create-folder"})
-			}
-		}
-	case MethodMessagesList:
-		var p messagesListParams
-		p, err = decodeParams[messagesListParams](req.Params)
-		if err == nil {
-			var all []Message
-			switch ls, ok := s.Store.(*LocalStore); {
-			case p.Filter != nil && ok:
-				all = ls.ListMatching(p.FolderID, *p.Filter)
-			case p.Filter != nil:
-				for _, m := range s.Store.ListMessages(p.FolderID) {
-					if p.Filter.Match(m) {
-						all = append(all, m)
-					}
-				}
-			default:
-				all = s.Store.ListMessages(p.FolderID)
-			}
-			result = listRows(all)
-		}
-	case MethodMessagesGet:
-		var p messageIDParams
-		p, err = decodeParams[messageIDParams](req.Params)
-		if err == nil {
-			m, ok := s.Store.GetMessage(p.ID)
-			if !ok {
-				err = fmt.Errorf("mail: no message %s", p.ID)
-			} else {
-				result = fullMessage(m)
-			}
-		}
-	case MethodMessagesSource:
-		var p messageIDParams
-		p, err = decodeParams[messageIDParams](req.Params)
-		if err == nil {
-			var raw []byte
-			raw, err = s.Store.GetRaw(p.ID)
-			if err == nil {
-				result = sourceResult{ID: p.ID, RFC822: rawAsText(raw)}
-			}
-		}
-	case MethodMessagesSender:
-		var p messageIDParams
-		if p, err = decodeParams[messageIDParams](req.Params); err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				result, err = ls.SenderCheck(p.ID)
-			} else {
-				result = SenderCheck{Auth: AuthNone} // the demo: nobody to check against
-			}
-		}
-	case MethodDomainsCheck:
-		var p domainParams
-		if p, err = decodeParams[domainParams](req.Params); err == nil {
-			result = CheckDomain(p.Domain)
-		}
-	case MethodMessagesReport:
-		var p messageIDParams
-		if p, err = decodeParams[messageIDParams](req.Params); err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				result, err = ls.SecurityReport(p.ID)
-			} else {
-				var raw []byte
-				if raw, err = s.Store.GetRaw(p.ID); err == nil {
-					result = SecurityReportOf(raw) // the demo: no provider to tell by
-				}
-			}
-		}
-	case MethodKeysList:
-		if ls, ok := s.Store.(*LocalStore); ok {
-			result = ls.OwnKeys()
-		} else {
-			result = OwnKeys{}
-		}
-	case MethodKeysView, MethodKeysUse, MethodKeysUnlock, MethodKeysImport, MethodKeysRemove, MethodKeysBackup:
-		ls, ok := s.Store.(*LocalStore)
-		if !ok {
-			if req.Method == MethodKeysView {
-				result = KeysView{Why: "the demo keeps no keys"}
-				break
-			}
-			err = fmt.Errorf("mail: this store keeps no keys")
-			break
-		}
-		var p keysParams
-		if p, err = decodeParams[keysParams](req.Params); err != nil {
-			break
-		}
-		if !validFormat(p.Format) {
-			err = fmt.Errorf("mail: no key format %q", p.Format)
-			break
-		}
-		switch req.Method {
-		case MethodKeysView:
-			result = ls.KeysView(p.Format)
-		case MethodKeysUse:
-			err = ls.UseKeys(p.Format, p.Store, string(p.Passphrase), p.Vault)
-			clear(p.Passphrase)
-		case MethodKeysUnlock:
-			err = ls.UnlockKeys(p.Format, string(p.Passphrase))
-			clear(p.Passphrase)
-		case MethodKeysImport:
-			var n int
-			n, err = ls.ImportKeys(p.Format, p.Data, p.Passphrase)
-			result = map[string]int{"imported": n}
-		case MethodKeysRemove:
-			err = ls.RemoveKey(p.Format, p.ID, p.Own)
-		case MethodKeysBackup:
-			var b keyBackup
-			b.Data, b.Name, err = ls.KeyBackup(p.Format, p.ID, p.Passphrase)
-			result = b
-		}
-		if err == nil && result == nil {
-			result = map[string]bool{"ok": true}
-		}
-	case MethodKeysMakePGP, MethodKeysImportSMIME:
-		ls, ok := s.Store.(*LocalStore)
-		if !ok {
-			err = fmt.Errorf("mail: this store keeps no keys")
-			break
-		}
-		if req.Method == MethodKeysMakePGP {
-			var p makePGPParams
-			if p, err = decodeParams[makePGPParams](req.Params); err == nil {
-				result, err = ls.MakePGPKey(p.Address)
-			}
-		} else {
-			var p importSMIMEParams
-			if p, err = decodeParams[importSMIMEParams](req.Params); err == nil {
-				result, err = ls.ImportSMIME(p.PKCS12, p.Password)
-			}
-		}
-	case MethodComposeKeys:
-		var p composeKeysParams
-		p, err = decodeParams[composeKeysParams](req.Params)
-		if err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				result = ls.SigningKeys(p.From)
-			} else {
-				result = SigningKeys{}
-			}
-		}
-	case MethodMessagesSecurity:
-		var p securityParams
-		p, err = decodeParams[securityParams](req.Params)
-		if err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				result, err = ls.MessageSecurity(p.ID, p.Decrypt)
-			} else {
-				var raw []byte
-				if raw, err = s.Store.GetRaw(p.ID); err == nil {
-					result = MessageSecurityOf(raw)
-				}
-			}
-		}
-	case MethodMessagesRaw:
-		var p messageIDParams
-		p, err = decodeParams[messageIDParams](req.Params)
-		if err == nil {
-			var raw []byte
-			if raw, err = s.Store.GetRaw(p.ID); err == nil {
-				result = raw
-			}
-		}
-	case MethodMessagesSearch:
-		var p searchParams
-		p, err = decodeParams[searchParams](req.Params)
-		if err == nil {
-			result = listRows(s.Store.Search(SearchQuery{AccountID: p.AccountID, Folder: p.FolderID, Filter: p.Filter}))
-		}
-	case MethodSearchServer:
-		var p searchServerParams
-		p, err = decodeParams[searchServerParams](req.Params)
-		if err == nil {
-			hits := []Message{}
-			if ls, ok := s.Store.(*LocalStore); ok {
-				var found []Message
-				found, err = ls.SearchServer(p.FolderID, p.Query)
-				if len(found) > 0 {
-					// What was found is worth showing even when a folder
-					// could not be searched.
-					hits, err = found, nil
-				}
-			}
-			if err == nil {
-				result = listRows(hits)
-			}
-		}
-	case MethodImportScan:
-		result = ScanImportSources()
-	case MethodImportScanPath:
-		var p importPathParams
-		p, err = decodeParams[importPathParams](req.Params)
-		if err == nil {
-			result, err = ScanPath(p.Path)
-		}
-	case MethodImportMail:
-		var p importMailParams
-		p, err = decodeParams[importMailParams](req.Params)
-		if err == nil {
-			var r ImportResult
-			r, err = s.Store.ImportLocalMail(p.Stores)
-			if err == nil {
-				result = r
-				s.broadcast(EventChanged, eventParams{Reason: "import"})
-			}
-		}
-	case MethodFoldersDelete:
-		var p folderIDParams
-		p, err = decodeParams[folderIDParams](req.Params)
-		if err == nil {
-			err = s.Store.DeleteFolder(p.FolderID)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "folder"})
-			}
-		}
-	case MethodFoldersMove:
-		var p folderMoveParams
-		p, err = decodeParams[folderMoveParams](req.Params)
-		if err == nil {
-			result, err = s.Store.MoveFolder(p.FolderID, p.Parent)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "folder"})
-			}
-		}
-	case MethodSecretsStatus:
-		if ls, ok := s.Store.(*LocalStore); ok {
-			result = ls.SecretsStatus()
-		} else {
-			result = SecretsStatus{}
-		}
-	case MethodSecretsUse, MethodSecretsUnlock, MethodVaultChange, MethodVaultReset:
-		var p vaultParams
-		p, err = decodeParams[vaultParams](req.Params)
-		ls, ok := s.Store.(*LocalStore)
-		if err == nil && !ok {
-			err = fmt.Errorf("mail: this store keeps no secrets")
-		}
-		if err == nil {
-			switch req.Method {
-			case MethodSecretsUse:
-				err = ls.UseStoreIn(p.Store, p.Passphrase, p.Vault)
-			case MethodSecretsUnlock:
-				err = ls.UnlockSecrets(p.Passphrase)
-			case MethodVaultChange:
-				err = ls.ChangePassphrase(p.Passphrase, p.Next)
-			case MethodVaultReset:
-				err = ls.ResetVault()
-			}
-		}
-		if err == nil {
-			result = ls.SecretsStatus()
-		}
-	case MethodFoldersFocus:
-		var p folderIDParams
-		p, err = decodeParams[folderIDParams](req.Params)
-		if err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				ls.Focus(p.FolderID)
-			}
-			result = map[string]bool{"ok": true}
-		}
-	case MethodFoldersCompact:
-		var p folderIDParams
-		p, err = decodeParams[folderIDParams](req.Params)
-		if err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				err = ls.CompactFolder(p.FolderID)
-			}
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "folder"})
-			}
-		}
-	case MethodFoldersRename:
-		var p folderRenameParams
-		p, err = decodeParams[folderRenameParams](req.Params)
-		if err == nil {
-			result, err = s.Store.RenameFolder(p.FolderID, p.Name)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "folder"})
-			}
-		}
-	case MethodFoldersMarkRead:
-		var p folderIDParams
-		p, err = decodeParams[folderIDParams](req.Params)
-		if err == nil {
-			err = s.Store.MarkFolderRead(p.FolderID)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "flags"})
-			}
-		}
-	case MethodContactsSuggest:
-		var p contactsSuggestParams
-		p, err = decodeParams[contactsSuggestParams](req.Params)
-		if err == nil {
-			result = s.Store.SuggestContacts(p.Query, p.Limit)
-		}
-	case MethodMessagesFlags:
-		var p setFlagsParams
-		p, err = decodeParams[setFlagsParams](req.Params)
-		if err == nil {
-			err = s.Store.SetFlags(p.ID, p.Patch.to())
-			if err == nil {
-				if f, ok := messageFolder(s.Store, p.ID); ok {
-					s.broadcast(EventChanged, eventParams{FolderID: f, Reason: "flags"})
-				}
-			}
-		}
-	case MethodMessagesMove:
-		var p moveParams
-		p, err = decodeParams[moveParams](req.Params)
-		if err == nil {
-			err = s.Store.Move(p.IDs, p.Dest)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{FolderID: p.Dest, Reason: "move"})
-			}
-		}
-	case MethodMessagesDelete:
-		var p deleteParams
-		p, err = decodeParams[deleteParams](req.Params)
-		if err == nil {
-			err = s.Store.Delete(p.IDs)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{Reason: "delete"})
-			}
-		}
-	case MethodMessagesAppend:
-		var p appendParams
-		p, err = decodeParams[appendParams](req.Params)
-		if err == nil {
-			var id MessageID
-			id, err = s.Store.Append(p.FolderID, p.Message)
-			if err == nil {
-				result = appendResult{ID: id}
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "append"})
-			}
-		}
-	case MethodMessagesUpdate:
-		var p updateParams
-		p, err = decodeParams[updateParams](req.Params)
-		if err == nil {
-			err = s.Store.Update(p.ID, p.Message)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{Reason: "update"})
-			}
-		}
-	case MethodMessagesFetch:
-		var p fetchParams
-		p, err = decodeParams[fetchParams](req.Params)
-		if err == nil {
-			var n int
-			n, err = s.Store.Fetch(p.AccountID)
-			if err == nil {
-				result = fetchResult{Count: n}
-				s.broadcast(EventFetched, eventParams{AccountID: p.AccountID, Count: n})
-				s.maybeNotify(p.AccountID, n)
-			}
-		}
-	case MethodUnreadGet:
-		var p unreadParams
-		p, err = decodeParams[unreadParams](req.Params)
-		if err == nil {
-			if p.FolderID == "" {
-				result = unreadResult{Count: s.Store.UnreadTotal()}
-			} else {
-				result = unreadResult{Count: s.Store.Unread(p.FolderID)}
-			}
-		}
-	case MethodUnreadAll:
-		counts := map[FolderID]int{}
-		for _, a := range s.Store.Accounts() {
-			for _, f := range s.Store.ListFolders(a.ID) {
-				counts[f.ID] = s.Store.Unread(f.ID)
-			}
-		}
-		for _, f := range s.Store.VirtualFolders() {
-			counts[f.ID] = s.Store.Unread(f.ID)
-		}
-		result = unreadAllResult{Counts: counts, Total: s.Store.UnreadTotal()}
-	case MethodComposeSend:
-		var p ComposeParams
-		p, err = decodeParams[ComposeParams](req.Params)
-		if err == nil {
-			result, err = s.send(p)
-		}
-	case MethodComposeDraft:
-		var p ComposeParams
-		p, err = decodeParams[ComposeParams](req.Params)
-		if err == nil {
-			result, err = s.saveDraft(p)
-		}
-	case MethodIdentitiesList:
-		var p identityListParams
-		p, err = decodeParams[identityListParams](req.Params)
-		if err == nil {
-			result = s.Store.Identities(p.AccountID)
-		}
-	case MethodIdentitiesPut:
-		var id Identity
-		id, err = decodeParams[Identity](req.Params)
-		if err == nil {
-			result, err = s.Store.PutIdentity(id)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{Reason: "identity"})
-			}
-		}
-	case MethodIdentitiesDel:
-		var p identityIDParams
-		p, err = decodeParams[identityIDParams](req.Params)
-		if err == nil {
-			err = s.Store.DeleteIdentity(p.ID)
-		}
-	case MethodTagsList:
-		result = s.Store.ListTags()
-	case MethodTagsPut:
-		var t Tag
-		t, err = decodeParams[Tag](req.Params)
-		if err == nil {
-			result, err = s.Store.PutTag(t)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{Reason: "tags"})
-			}
-		}
-	case MethodTagsDel:
-		var p tagNameParams
-		p, err = decodeParams[tagNameParams](req.Params)
-		if err == nil {
-			err = s.Store.DeleteTag(p.Name)
-			if err == nil {
-				s.broadcast(EventChanged, eventParams{Reason: "tags"})
-			}
-		}
-	case MethodFoldersVirtual:
-		result = s.Store.VirtualFolders()
-	case MethodFiltersList:
-		result = s.Store.ListRules()
-	case MethodFiltersPut:
-		var r FilterRule
-		r, err = decodeParams[FilterRule](req.Params)
-		if err == nil {
-			result, err = s.Store.PutRule(r)
-		}
-	case MethodFiltersDel:
-		var p ruleIDParams
-		p, err = decodeParams[ruleIDParams](req.Params)
-		if err == nil {
-			err = s.Store.DeleteRule(p.ID)
-		}
-	case MethodFiltersApply:
-		var p applyRulesParams
-		p, err = decodeParams[applyRulesParams](req.Params)
-		if err == nil {
-			var n int
-			n, err = s.Store.ApplyRules(p.FolderID)
-			if err == nil {
-				result = applyResult{Count: n}
-				s.broadcast(EventChanged, eventParams{FolderID: p.FolderID, Reason: "filters"})
-			}
-		}
-	case MethodMessagesPart:
-		var p partParams
-		p, err = decodeParams[partParams](req.Params)
-		if err == nil {
-			result, err = s.Store.GetPart(p.ID, p.PartID)
-		}
-	case MethodMessagesImages:
-		var p messageIDParams
-		p, err = decodeParams[messageIDParams](req.Params)
-		if err == nil {
-			var raw []byte
-			if raw, err = s.Store.GetRaw(p.ID); err == nil {
-				imgs := InlineImages(raw)
-				if imgs == nil {
-					imgs = []InlineImage{}
-				}
-				result = imgs
-			}
-		}
-	case MethodImportContacts:
-		var p importContactsParams
-		p, err = decodeParams[importContactsParams](req.Params)
-		if err == nil {
-			if ci, ok := s.Store.(interface{ ImportContacts([]Contact) int }); ok {
-				result = countResult{Count: ci.ImportContacts(p.Contacts)}
-			} else {
-				err = fmt.Errorf("mail: this store keeps no address book")
-			}
-		}
-	case MethodImportFilters:
-		var p importFiltersParams
-		p, err = decodeParams[importFiltersParams](req.Params)
-		if err == nil {
-			if ls, ok := s.Store.(*LocalStore); ok {
-				result = ls.ImportFilters(p.Sets)
-			} else {
-				err = fmt.Errorf("mail: this store takes no filters")
-			}
-		}
-	case MethodImagesFetch:
-		var p imagesFetchParams
-		p, err = decodeParams[imagesFetchParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil && !ex.Online() {
-				err = fmt.Errorf("mail: working offline — images are not fetched")
-			} else {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				result = FetchRemoteImages(ctx, p.URLs)
-				cancel()
-			}
-		}
-	case MethodImagesSenders:
-		if ex := asExtra(s.Store); ex != nil {
-			out := ex.RemoteImageSenders()
-			if out == nil {
-				out = []string{}
-			}
-			result = out
-		} else {
-			result = []string{}
-		}
-	case MethodImagesAllow:
-		var p imagesAllowParams
-		p, err = decodeParams[imagesAllowParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				err = ex.AllowRemoteImages(p.Address, p.Allow)
-			} else {
-				err = fmt.Errorf("mail: not supported")
-			}
-		}
-	case MethodMessagesInvite:
-		var p messageIDParams
-		p, err = decodeParams[messageIDParams](req.Params)
-		if err == nil {
-			result, err = s.invite(p.ID)
-		}
-	case MethodInviteReply:
-		var p inviteReplyParams
-		p, err = decodeParams[inviteReplyParams](req.Params)
-		if err == nil {
-			result, err = s.replyInvite(p.ID, InviteAnswer{PartStat: p.PartStat, Comment: p.Comment, NoSend: p.NoSend, IdentityID: p.IdentityID})
-		}
-	case MethodMessagesOpen:
-		var p partParams
-		p, err = decodeParams[partParams](req.Params)
-		if err == nil {
-			result, err = s.Store.OpenPart(p.ID, p.PartID)
-		}
-	case MethodSyncRun:
-		var p fetchParams
-		p, err = decodeParams[fetchParams](req.Params)
-		if err == nil {
-			var r SyncResult
-			r, err = s.Store.Sync(p.AccountID)
-			if err == nil {
-				result = r
-				s.broadcast(EventSynced, eventParams{AccountID: p.AccountID, Count: r.New, Reason: "sync"})
-				s.broadcast(EventFetched, eventParams{AccountID: p.AccountID, Count: r.New})
-				s.maybeNotify(p.AccountID, r.New)
-			}
-		}
-	case MethodStatusSet:
-		var p onlineParams
-		p, err = decodeParams[onlineParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				ex.SetOnline(p.Online)
-				if p.Online {
-					n, ferr := ex.FlushOutbox()
-					result = fetchResult{Count: n}
-					if ferr != nil && err == nil {
-						err = ferr
-					}
-				} else {
-					result = map[string]bool{"online": false}
-				}
-			} else {
-				result = map[string]bool{"online": p.Online}
-			}
-		}
-	case MethodOutboxList:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.ListOutbox()
-		} else {
-			result = []OutboxOp{}
-		}
-	case MethodOutboxFlush:
-		if ex := asExtra(s.Store); ex != nil {
-			var n int
-			n, err = ex.FlushOutbox()
-			result = fetchResult{Count: n}
-		} else {
-			result = fetchResult{}
-		}
-	case MethodSmartList:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.ListSmartFolders()
-		} else {
-			result = []SmartFolder{}
-		}
-	case MethodSmartPut:
-		var sf SmartFolder
-		sf, err = decodeParams[SmartFolder](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				result, err = ex.PutSmartFolder(sf)
-				if err == nil {
-					s.broadcast(EventChanged, eventParams{Reason: "smart"})
-				}
-			} else {
-				err = fmt.Errorf("mail: smart folders not supported")
-			}
-		}
-	case MethodSmartDel:
-		var p ruleIDParams
-		p, err = decodeParams[ruleIDParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				err = ex.DeleteSmartFolder(p.ID)
-			}
-		}
-	case MethodThreadMute:
-		var p muteParams
-		p, err = decodeParams[muteParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				err = ex.MuteThread(p.ThreadID, p.Muted)
-			} else {
-				err = fmt.Errorf("mail: mute not supported")
-			}
-		}
-	case MethodThreadMuted:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.MutedThreads()
-		} else {
-			result = []string{}
-		}
-	case MethodVIPList:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.ListVIPs()
-		} else {
-			result = []VIP{}
-		}
-	case MethodVIPPut:
-		var v VIP
-		v, err = decodeParams[VIP](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				result, err = ex.PutVIP(v)
-				if err == nil {
-					s.broadcast(EventChanged, eventParams{Reason: "vip"})
-				}
-			} else {
-				err = fmt.Errorf("mail: VIP not supported")
-			}
-		}
-	case MethodVIPDel:
-		var p vipDelParams
-		p, err = decodeParams[vipDelParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				err = ex.DeleteVIP(p.Address)
-			}
-		}
-	case MethodNotifyGet:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.NotifyPrefs()
-		} else {
-			result = NotifyPrefs{}
-		}
-	case MethodNotifyPut:
-		var p NotifyPrefs
-		p, err = decodeParams[NotifyPrefs](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				result = ex.PutNotifyPrefs(p)
-			} else {
-				result = p
-			}
-		}
-	case MethodCategorySet:
-		var p categoryParams
-		p, err = decodeParams[categoryParams](req.Params)
-		if err == nil {
-			if ex := asExtra(s.Store); ex != nil {
-				err = ex.SetSenderCategory(p.Address, p.Category)
-			} else {
-				err = fmt.Errorf("mail: categories not supported")
-			}
-		}
-	case MethodCategoryList:
-		if ex := asExtra(s.Store); ex != nil {
-			result = ex.ListSenderCategories()
-		} else {
-			result = []SenderCat{}
-		}
-	case MethodOAuthStart:
-		var p oauthReq
-		p, err = decodeParams[oauthReq](req.Params)
-		if err == nil {
-			result, err = s.oauth.start(p)
-		}
-	case MethodOAuthPoll:
-		var p oauthPollParams
-		p, err = decodeParams[oauthPollParams](req.Params)
-		if err == nil {
-			var poll OAuthPoll
-			poll, err = s.oauth.poll(p.SessionID)
-			if err == nil && poll.Done && poll.Error == "" {
-				if cfg, ok := s.oauth.takeConfig(p.SessionID); ok {
-					var acct Account
-					acct, err = s.Store.PutAccount(cfg)
-					if err == nil {
-						poll.Account = acct
-						s.broadcast(EventChanged, eventParams{Reason: "account"})
-					}
-				}
-			}
-			result = poll
-		}
-	case MethodOAuthCancel:
-		var p oauthPollParams
-		p, err = decodeParams[oauthPollParams](req.Params)
-		if err == nil {
-			s.oauth.cancel(p.SessionID)
-			result = map[string]bool{"ok": true}
-		}
-	case MethodHostsGuess:
-		var p guessParams
-		p, err = decodeParams[guessParams](req.Params)
-		if err == nil {
-			result = GuessMailHosts(p.Address)
-		}
-	case MethodHostsProbe, MethodAccountsTest:
-		var p ProbeRequest
-		p, err = decodeParams[ProbeRequest](req.Params)
-		if err == nil {
-			result = ProbeAccount(p)
-		}
-	default:
-		err = fmt.Errorf("unknown method %s", req.Method)
-	}
-	if err != nil {
-		Logf("rpc %s: %v", req.Method, err) // the method, never its params
-		return Response{Error: &RPCError{Code: -32000, Message: err.Error()}}
-	}
-	raw, jerr := json.Marshal(result)
-	if jerr != nil {
-		return Response{Error: &RPCError{Code: -32603, Message: jerr.Error()}}
-	}
-	return Response{Result: raw}
-}
-
-func (s *Server) status() (DaemonStatus, error) {
-	st := DaemonStatus{
-		Backend:  s.Store.Backend(),
-		Socket:   s.Socket,
-		Online:   true,
-		Accounts: len(s.Store.Accounts()),
-	}
-	if ex := asExtra(s.Store); ex != nil {
-		st.Online = ex.Online()
-		st.Outbox = len(ex.ListOutbox())
-	}
-	if err := s.Store.Health(); err != nil {
-		if st.Online {
-			st.Online = false
-		}
-		st.Health = err.Error()
-	}
-	return st, nil
-}
-
 func (s *Server) maybeNotify(accountID string, n int) {
 	if n <= 0 {
 		return
@@ -1087,10 +977,10 @@ func (s *Server) maybeNotify(accountID string, n int) {
 	if p.Desktop && s.clientCount() == 0 {
 		notifyDesktop(title, body)
 	}
-	s.broadcast(EventNotify, eventParams{AccountID: accountID, Count: n, Title: title, Body: body, VIP: vip})
+	s.broadcast(EventNotify, EventData{AccountID: accountID, Count: n, Title: title, Body: body, VIP: vip})
 }
 
-func (s *Server) send(p ComposeParams) (appendResult, error) {
+func (s *Server) send(p Compose) (Sent, error) {
 	accountID := p.AccountID
 	var ident Identity
 	if p.IdentityID != "" {
@@ -1138,11 +1028,11 @@ func (s *Server) send(p ComposeParams) (appendResult, error) {
 		msg.HasAttach = true
 		msg.Attachments = append(msg.Attachments, name)
 	}
-	if ls, ok := s.Store.(*LocalStore); ok && ls.hasConfiguredAccounts() {
+	if ls, ok := s.local(); ok && ls.hasConfiguredAccounts() {
 		id, err := ls.SendViaSMTP(accountID, ident.ID, msg, files)
 		var queued *QueuedError
 		if err != nil && !errors.As(err, &queued) {
-			return appendResult{}, err
+			return Sent{}, err
 		}
 		// Sent, or safely in the Outbox: either way the draft is done.
 		if p.ID != "" {
@@ -1150,8 +1040,8 @@ func (s *Server) send(p ComposeParams) (appendResult, error) {
 		}
 		s.markAnswered(accountID, msg.InReplyTo)
 		s.markForwarded(p.ForwardOf)
-		s.broadcast(EventChanged, eventParams{Reason: "send"})
-		r := appendResult{ID: id}
+		s.broadcast(EventChanged, EventData{Reason: "send"})
+		r := Sent{ID: id}
 		if queued != nil {
 			r.Queued = queued.Reason
 		}
@@ -1159,19 +1049,19 @@ func (s *Server) send(p ComposeParams) (appendResult, error) {
 	}
 	sent, ok := specialFolder(s.Store, accountID, FolderSent)
 	if !ok {
-		return appendResult{}, fmt.Errorf("mail: no Sent folder for %s", accountID)
+		return Sent{}, fmt.Errorf("mail: no Sent folder for %s", accountID)
 	}
 	id, err := s.Store.Append(sent.ID, msg)
 	if err != nil {
-		return appendResult{}, err
+		return Sent{}, err
 	}
 	if p.ID != "" {
 		_ = s.Store.Delete([]MessageID{p.ID})
 	}
 	s.markAnswered(accountID, msg.InReplyTo)
 	s.markForwarded(p.ForwardOf)
-	s.broadcast(EventChanged, eventParams{FolderID: sent.ID, Reason: "send"})
-	return appendResult{ID: id}, nil
+	s.broadcast(EventChanged, EventData{FolderID: sent.ID, Reason: "send"})
+	return Sent{ID: id}, nil
 }
 
 // markAnswered sets \Answered on the message a reply answers — here and on
@@ -1200,56 +1090,37 @@ func (s *Server) markForwarded(id MessageID) {
 	}
 }
 
-func (s *Server) saveDraft(p ComposeParams) (appendResult, error) {
+func (s *Server) saveDraft(p Compose) (Sent, error) {
 	drafts, ok := specialFolder(s.Store, p.AccountID, FolderDrafts)
 	if !ok {
-		return appendResult{}, fmt.Errorf("mail: no Drafts folder for %s", p.AccountID)
+		return Sent{}, fmt.Errorf("mail: no Drafts folder for %s", p.AccountID)
 	}
 	msg := p.Message
 	msg.Read = true
 	if p.ID != "" {
 		id := p.ID
-		if ls, ok := s.Store.(*LocalStore); ok {
+		if ls, ok := s.local(); ok {
 			// Replacing the server's copy gives the draft a new UID, and so
 			// a new id, which the Write window must save to next time.
 			next, err := ls.update(p.ID, msg)
 			if err != nil {
-				return appendResult{}, err
+				return Sent{}, err
 			}
 			id = next
 		} else if err := s.Store.Update(p.ID, msg); err != nil {
-			return appendResult{}, err
+			return Sent{}, err
 		}
-		s.broadcast(EventChanged, eventParams{FolderID: drafts.ID, Reason: "draft"})
-		return appendResult{ID: id}, nil
+		s.broadcast(EventChanged, EventData{FolderID: drafts.ID, Reason: "draft"})
+		return Sent{ID: id}, nil
 	}
 	id, err := s.Store.Append(drafts.ID, msg)
 	if err != nil {
-		return appendResult{}, err
+		return Sent{}, err
 	}
-	s.broadcast(EventChanged, eventParams{FolderID: drafts.ID, Reason: "draft"})
-	return appendResult{ID: id}, nil
+	s.broadcast(EventChanged, EventData{FolderID: drafts.ID, Reason: "draft"})
+	return Sent{ID: id}, nil
 }
 
-// broadcast fans an event out to every client. The connection list is copied
-// under the lock and the writes happen outside it with a deadline, so one
-// client that stops reading cannot freeze the daemon.
-func (s *Server) broadcast(method string, params eventParams) {
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return
-	}
-	note := Request{JSONRPC: RPCVersion, Method: method, Params: raw}
-	s.mu.Lock()
-	conns := make([]*rpcConn, 0, len(s.conns))
-	for c := range s.conns {
-		conns = append(conns, c)
-	}
-	s.mu.Unlock()
-	for _, c := range conns {
-		_ = c.sendTimeout(note, 5*time.Second)
-	}
-}
 func specialFolder(store Store, accountID string, kind FolderKind) (Folder, bool) {
 	for _, f := range store.ListFolders(accountID) {
 		if f.Kind == kind && f.Parent == "" {

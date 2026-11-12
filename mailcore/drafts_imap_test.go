@@ -168,7 +168,7 @@ func TestDraftSavedAgainReplacesTheServerCopy(t *testing.T) {
 	ds := newDraftServer(t, true)
 	st, srv := newDraftStore(t, ds)
 
-	r, err := srv.saveDraft(ComposeParams{AccountID: "home", Message: Message{Subject: "plan", To: "bob@example.org", Body: "v1\n"}})
+	r, err := srv.saveDraft(Compose{AccountID: "home", Message: Message{Subject: "plan", To: "bob@example.org", Body: "v1\n"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestDraftSavedAgainReplacesTheServerCopy(t *testing.T) {
 		t.Fatalf("draft id %q: not keyed to its server UID", r.ID)
 	}
 	for i := 2; i <= 3; i++ {
-		r, err = srv.saveDraft(ComposeParams{AccountID: "home", ID: r.ID, Message: Message{Subject: "plan", To: "bob@example.org", Body: fmt.Sprintf("v%d\n", i)}})
+		r, err = srv.saveDraft(Compose{AccountID: "home", ID: r.ID, Message: Message{Subject: "plan", To: "bob@example.org", Body: fmt.Sprintf("v%d\n", i)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +198,7 @@ func TestDraftSavedAgainReplacesTheServerCopy(t *testing.T) {
 func TestAppendedCopyAdoptedBySyncWithoutUIDPLUS(t *testing.T) {
 	ds := newDraftServer(t, false)
 	st, srv := newDraftStore(t, ds)
-	r, err := srv.saveDraft(ComposeParams{AccountID: "home", Message: Message{Subject: "plan", Body: "v1\n"}})
+	r, err := srv.saveDraft(Compose{AccountID: "home", Message: Message{Subject: "plan", Body: "v1\n"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,12 +227,12 @@ func TestDraftSavedOfflineReachesTheServer(t *testing.T) {
 	ds := newDraftServer(t, true)
 	st, srv := newDraftStore(t, ds)
 	st.SetOnline(false)
-	r, err := srv.saveDraft(ComposeParams{AccountID: "home", Message: Message{Subject: "plan", Body: "v1\n"}})
+	r, err := srv.saveDraft(Compose{AccountID: "home", Message: Message{Subject: "plan", Body: "v1\n"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	old := r.ID
-	if _, err := srv.saveDraft(ComposeParams{AccountID: "home", ID: old, Message: Message{Subject: "plan", Body: "v2\n"}}); err != nil {
+	if _, err := srv.saveDraft(Compose{AccountID: "home", ID: old, Message: Message{Subject: "plan", Body: "v2\n"}}); err != nil {
 		t.Fatal(err)
 	}
 	if n := ds.count("Drafts"); n != 0 {
@@ -249,7 +249,7 @@ func TestDraftSavedOfflineReachesTheServer(t *testing.T) {
 		t.Fatalf("the server's draft:\n%s", raw)
 	}
 	// The window still says `old`.
-	r, err = srv.saveDraft(ComposeParams{AccountID: "home", ID: old, Message: Message{Subject: "plan", Body: "v3\n"}})
+	r, err = srv.saveDraft(Compose{AccountID: "home", ID: old, Message: Message{Subject: "plan", Body: "v3\n"}})
 	if err != nil {
 		t.Fatalf("saving to the old id: %v", err)
 	}
