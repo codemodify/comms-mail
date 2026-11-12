@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"goframework.io/codecs-text-unicode/idna"
 	smtp "goframework.io/networking-smtp"
 )
 
@@ -65,9 +66,14 @@ func SendSMTP(cfg ServerConfig, from string, to []string, raw []byte) error {
 	if len(envelope.To) == 0 {
 		return fmt.Errorf("smtp: no usable recipient in To/Cc/Bcc")
 	}
-	envelope.UTF8 = !isASCII(envelope.From)
+	// A domain not in ASCII goes in the envelope as IDNA's A-labels
+	// (networking-smtp's ToASCII), so it needs no SMTPUTF8 there; a local
+	// part not in ASCII does, and so does a header holding UTF-8 (an
+	// address written in it as typed): the message is then UTF-8 mail.
+	settings.ToASCII = idna.ToASCII
+	envelope.UTF8 = !isASCII(localPart(envelope.From)) || !headerIsASCII(raw)
 	for _, rcpt := range envelope.To {
-		envelope.UTF8 = envelope.UTF8 || !isASCII(rcpt)
+		envelope.UTF8 = envelope.UTF8 || !isASCII(localPart(rcpt))
 	}
 
 	ctx := context.Background()
@@ -85,6 +91,32 @@ func SendSMTP(cfg ServerConfig, from string, to []string, raw []byte) error {
 		return smtpError(host, err)
 	}
 	return nil
+}
+
+// localPart is an address's part before its last "@" (the whole of one
+// without).
+func localPart(address string) string {
+	if at := strings.LastIndexByte(address, '@'); at >= 0 {
+		return address[:at]
+	}
+	return address
+}
+
+// headerIsASCII says whether raw's header (up to the first empty line)
+// is 7-bit.
+func headerIsASCII(raw []byte) bool {
+	header := raw
+	if end := bytes.Index(raw, []byte("\r\n\r\n")); end >= 0 {
+		header = raw[:end]
+	} else if end := bytes.Index(raw, []byte("\n\n")); end >= 0 {
+		header = raw[:end]
+	}
+	for _, c := range header {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // smtpError keeps comms-mail's own words for the refusals that need the

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	smtp "goframework.io/networking-smtp"
 )
 
 // scriptSMTP is a submission server on loopback that offers what ehlo
@@ -226,5 +228,54 @@ func TestDraftKeepsAddressesAsTyped(t *testing.T) {
 	msg.To = "bob\r\nX-Injected: yes"
 	if _, err := BuildRFC822Draft(msg, Identity{}, nil); err == nil {
 		t.Fatal("a draft let CR/LF into a header")
+	}
+}
+
+// A recipient at an internationalized domain goes to a server without
+// SMTPUTF8 with the domain in A-labels (networking-smtp's ToASCII, given
+// codecs-text-unicode/idna's): here a Bcc, which the header does not
+// name. A local part in UTF-8, or a header holding UTF-8, still needs
+// SMTPUTF8, and nothing goes without it.
+func TestSendSMTPInternationalDomainWithoutSMTPUTF8(t *testing.T) {
+	f := startScriptSMTP(t, []string{"8BITMIME"})
+	raw := []byte("From: ada@example.com\r\nTo: bob@example.org\r\nSubject: s\r\n\r\nb\r\n")
+	if err := SendSMTP(plainCfg(f.addr), "ada@example.com", []string{"bob@example.org", "zoë@bücher.example"}, raw); !errors.Is(err, smtp.ErrNoUTF8) {
+		t.Fatalf("a local part in UTF-8: %v", err)
+	}
+	utf8Header := []byte("From: ada@example.com\r\nTo: zoe@bücher.example\r\nSubject: s\r\n\r\nb\r\n")
+	if err := SendSMTP(plainCfg(f.addr), "ada@example.com", []string{"zoe@bücher.example"}, utf8Header); !errors.Is(err, smtp.ErrNoUTF8) {
+		t.Fatalf("a header in UTF-8: %v", err)
+	}
+	if _, got := f.seen(); len(got) != 0 {
+		t.Fatalf("delivered %d without SMTPUTF8", len(got))
+	}
+	if err := SendSMTP(plainCfg(f.addr), "ada@example.com", []string{"bob@example.org", "zoe@bücher.example"}, raw); err != nil {
+		t.Fatal(err)
+	}
+	lines, got := f.seen()
+	if len(got) != 1 {
+		t.Fatalf("delivered %d", len(got))
+	}
+	var rcpts []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "MAIL FROM:") && strings.Contains(l, "SMTPUTF8") {
+			t.Errorf("SMTPUTF8 asked of a server without it: %q", l)
+		}
+		if strings.HasPrefix(l, "RCPT TO:") {
+			rcpts = append(rcpts, l)
+		}
+	}
+	if want := "RCPT TO:<bob@example.org>|RCPT TO:<zoe@xn--bcher-kva.example>"; strings.Join(rcpts, "|") != want {
+		t.Fatalf("recipients %q, want %q", rcpts, want)
+	}
+
+	// A server with SMTPUTF8 takes the header in UTF-8.
+	g := startScriptSMTP(t, []string{"8BITMIME", "SMTPUTF8"})
+	if err := SendSMTP(plainCfg(g.addr), "ada@example.com", []string{"zoe@bücher.example"}, utf8Header); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ = g.seen()
+	if !strings.Contains(strings.Join(lines, "\n"), "SMTPUTF8") {
+		t.Fatalf("no SMTPUTF8 for a header in UTF-8: %q", lines)
 	}
 }

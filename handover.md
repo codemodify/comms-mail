@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-13, R129 adopted; see the last sections at the end)
+# Handover: comms-mail (as of 2026-11-13, R84 adopted and R28 closed as decided; see the last sections at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -758,7 +758,7 @@ mailtui's Start).
    codec needs a lenient mode and VTIMEZONE first).
 5. release-gaps' other comms-mail rows: OAuth client IDs (the owner's),
    VMs on six systems, start time and memory, user guide, screenshots,
-   R28, toasts.
+   toasts (R28 is decided: themes-all stays, the owner 2026-11-12).
 
 ## the first browser round, 2026-11-12 (desk VM)
 - Headless Chromium 156 in the desk VM (Debian 13), driven over the DevTools protocol from Node 24 (the round's scripts: the coordinating session's scratchpad, wuib/); the programs built for linux/amd64 into that scratchpad, never into bin/; run as an unprivileged user with its own HOME and XDG_RUNTIME_DIR. Collected: console errors, exceptions, failed loads and CSP violations (a securitypolicyviolation listener and Chromium's own log entries).
@@ -807,3 +807,32 @@ mailtui's Start).
   package at a time (e2e included; mailwui's Node test of the stub through
   the new client against a real comms-maild). Not run: a browser (none on
   the host).
+
+## R84 and R28, 2026-11-13 (the adoption round)
+- **R84 (networking-smtp's ToASCII):** mailcore/smtp.go's SendSMTP gives
+  `smtp.Settings.ToASCII = idna.ToASCII` (codecs-text-unicode/idna, linked
+  already for displayDomain), so an internationalized domain goes in the
+  envelope as A-labels. `Envelope.UTF8` (SMTPUTF8 asked) is now set by
+  what needs it: a local part not in ASCII, or a header holding 8-bit
+  bytes (headerIsASCII), no longer by any address not in ASCII. Today
+  that lets a Bcc (not in the header) at bücher.example reach a server
+  without SMTPUTF8; a To or Cc at such a domain is written as typed in
+  the header by codecs-text-email, so that message still needs SMTPUTF8,
+  as before (ErrNoUTF8 from a server without it, nothing sent). Whether
+  to write header domains as A-labels when sending, so every such message
+  goes through any server, is a question for the owner (below).
+  Checked: TestSendSMTPInternationalDomainWithoutSMTPUTF8 against the
+  loopback scriptSMTP without SMTPUTF8 (RCPT TO:<zoe@xn--bcher-kva.example>,
+  no SMTPUTF8 in MAIL FROM; a UTF-8 local part and a UTF-8 header refused
+  with nothing sent) and with it (SMTPUTF8 asked for the UTF-8 header).
+- **R28 closed as decided:** the owner kept desktop-ui-themes-all
+  (2026-11-12): mailui/desktop.go's import says why and no longer carries
+  the R28 tag.
+- Checked: go vet on linux, windows, darwin, freebsd; go test -race of
+  mailcore and mailui.
+- Open, for the owner: header domains as A-labels when sending? (a) keep
+  them as typed (UTF-8 mail, needs SMTPUTF8; today's behaviour);
+  (b) A-labels always in the header (any server takes it; readers show
+  xn-- unless they decode IDN); (c) as typed, and A-labels only on a
+  retry after ErrNoUTF8 (needs the message built again, not possible for
+  a signed or encrypted one). Recommended: (a) for now, (c) later.

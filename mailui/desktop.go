@@ -8,8 +8,10 @@ package mailui
 //     tray, notifications, portals) and the AT-SPI bridge on Linux, Win32,
 //     AppKit;
 //   - every theme engine, so the window draws whichever theme the person
-//     chose for all desktop-ui apps, or for comms-mail alone (a shared
-//     look.json can name any engine: themes on demand would do). // R28
+//     chose for all desktop-ui apps, or for comms-mail alone, and Settings ›
+//     Appearance offers every one: a stated feature (the owner kept
+//     desktop-ui-themes-all for comms-mail, 2026-11-12, over the smaller
+//     desktop-ui-themes-desktop).
 //   - complex text with colour emoji: mail comes in every script, so a rune
 //     the interface face lacks is borrowed from an installed face, Arabic,
 //     Hebrew and the Indic scripts are shaped and laid out right to left,
