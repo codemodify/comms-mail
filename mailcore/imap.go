@@ -680,7 +680,7 @@ func (s *IMAPStore) readLineLocked() (string, error) {
 	if s.r == nil {
 		return "", fmt.Errorf("imap: not connected")
 	}
-	ln, err := s.r.ReadString('\n')
+	ln, err := readServerLine(s.r, maxServerLine)
 	if err != nil {
 		return "", err
 	}

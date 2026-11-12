@@ -1338,7 +1338,7 @@ func (c *imapClient) readRawLocked() (string, error) {
 	}
 	var buf strings.Builder
 	for {
-		ln, err := c.r.ReadString('\n')
+		ln, err := readServerLine(c.r, maxServerLine)
 		if err != nil {
 			return buf.String(), err
 		}

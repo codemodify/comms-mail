@@ -217,7 +217,7 @@ func (c *pop3Client) cmd(s string) (string, error) {
 
 func (c *pop3Client) readLine() (string, error) {
 	c.touch()
-	ln, err := c.r.ReadString('\n')
+	ln, err := readServerLine(c.r, maxServerLine)
 	if err != nil {
 		return "", err
 	}
