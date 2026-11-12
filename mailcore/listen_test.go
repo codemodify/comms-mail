@@ -174,8 +174,9 @@ func TestEventsReachEveryFrontEnd(t *testing.T) {
 	defer other.Close()
 	heard := make(chan Event, 64)
 	other.OnEvent(func(ev Event) { heard <- ev })
-	// the other's subscription is made just after its connection: the
-	// change is made again until it hears of one
+	// R129: the other is counted among the clients taking events just
+	// after its connection is made: the change is made again until it
+	// hears of one
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := one.PutTag(Tag{Name: "travel", Color: "#336699"}); err != nil {

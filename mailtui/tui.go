@@ -164,6 +164,9 @@ func (u *UI) build() {
 // Start connects the events, shows what the daemon has and puts the cursor
 // in the message list. It runs on the app's goroutine (App.Do).
 func (u *UI) Start() {
+	// events from now on, then everything read: a change made just as the
+	// connection was made, which comms-maild may not have told this
+	// client of (R129), shows all the same
 	u.cli.OnEvent(u.onEvent)
 	u.cli.AutoReconnect(func(up bool) {
 		u.mu.Lock()

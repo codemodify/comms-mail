@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-09, commit 9a2fd82)
+# Handover: comms-mail (as of 2026-11-12 night, commit 60cddbd; see "the three front ends round" at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -24,16 +24,25 @@ thread list, message preview. IMAP (IDLE, QRESYNC, CONDSTORE) or POP3 in,
 SMTP out, OAuth for Google and Microsoft, an on-disk cache, an offline
 outbox, threading, tags, filters, smart folders, full-text search,
 calendar invitations, PGP and S/MIME, sender checks and a Security tab.
-It is split in two processes that talk NDJSON JSON-RPC 2.0 over a Unix
-socket (0600 in a 0700 folder, checked by the kernel's peer credentials
-through goframework's `connections.PeerOf`, with a lock file):
+A daemon owns the mail; three front ends show it, all on one API
+(`mailcore.Mail`, goframework's application protocol: app-spec's
+clienthost in the daemon, app-plugin's client and generated stubs in the
+front ends, since 474161c; until then the app's own NDJSON JSON-RPC):
 
 - `comms-maild`, the daemon: the only process that speaks IMAP, POP3,
-  SMTP or OAuth and touches the cache. It links no GUI code.
+  SMTP or OAuth and touches the cache. It links no UI code. Its Unix
+  socket (0600 in a 0700 folder, a lock file, each connection's peer
+  checked to be the user through clienthost's Admit and
+  `connections.PeerOf`) for the user's programs; a WebSocket on the
+  loopback interface (`ws://127.0.0.1:47784/clients`, the default socket
+  only) for comms-mail-wui, wanting the token in comms-maild.token.
 - `comms-mail`, the window and the tray item. It never connects to a mail
   server.
-- `comms-mail-demo`: both in one process, over a temp socket, against a
-  seeded in-memory store.
+- `comms-mail-tui`, the terminal UI (mailtui, on terminal-ui).
+- `comms-mail-wui`, the web UI's server (mailwui) and its page
+  (mailwui/web, TypeScript).
+- `comms-mail-demo`: the daemon and the window in one process, over a
+  temp socket, against a seeded in-memory store.
 
 The UI was ported from uitoolkit to goframework.io's desktop-ui on
 2026-10-23 (fe30fcf). The mail code was not ported: it is still the
@@ -44,7 +53,12 @@ app's own, on the standard library and a few third-party modules (see
 
 | Path | What |
 | --- | --- |
-| `cmd/comms-maild`, `cmd/comms-mail`, `cmd/comms-mail-demo` | the three binaries (`comms-maild install` / `uninstall` writes a systemd user unit or XDG autostart entry) |
+| `cmd/comms-maild`, `cmd/comms-mail`, `cmd/comms-mail-tui`, `cmd/comms-mail-wui`, `cmd/comms-mail-demo` | the binaries (`comms-maild install` / `uninstall` writes a systemd user unit or XDG autostart entry; `comms-mail-wui link` / `open` give the page's link) |
+| `mailcore/api.go`, `mail_stub.go`, `server.go`, `listen.go`, `client.go`, `pending.go`, `prepare.go`, `accountedit.go` | the API (`Mail`, its inputs, its events), the generated Go stub and method table (`go generate ./mailcore`, which also writes mailwui/web/src/mailapi.ts), the daemon's side of it, its listener (socket, WebSocket, Admit), the front ends' client, the undo window held by the daemon, replies and forwards started alike for every front end, account forms kept alike |
+| `mailtui/` | the terminal UI: index, reader, Write, accounts, help, the starting screen |
+| `mailwui/` | the web UI's server (`server.go`: Launch, Hosts, Origins, the proxy, /mail/html and /mail/part), the page's sources in `web/` (index.html, app.css, src/main.ts, src/mailapi.ts generated; `web/build.sh`, tsc and esbuild, into `frontend/`, which is embedded) |
+| `internal/mailtest` | an IMAP and an SMTP server on 127.0.0.1 for tests |
+| `e2e/` | the programs built and run with goframework's apptest against internal/mailtest |
 | `mailcore/` | everything without a UI: `Store` and its backends (`memory.go`, `sqlstore.go` on SQLite with FTS5), accounts and config (`config.go`), MIME (`mime.go`, `mimeraw.go`), IMAP (`imap.go`, `imapc.go`, `utf7.go`), POP3, SMTP (`smtp.go`, net/smtp), OAuth (`oauth.go`), the protocol and socket server (`proto.go`, `server.go`, `sock.go`, `daemon.go`), filters, search, threading, tags, iCalendar (`ical.go`), HTML to text and Markdown, sender and domain checks (`sender.go`, `domaincheck.go`), keys and secrets (`keyring_*.go`, `vault.go`, `secretvault.go`, `pgp*.go`, `smime*.go`), imports from Thunderbird, KMail, Apple Mail and other clients (`import_*.go`) |
 | `mailui/` | the three-pane window, the Write, account, settings and filter dialogs, the Security tab, the tray (`tray.go`), printing through the browser (`print.go`) |
 | `internal/cms` | the app's own CMS (S/MIME), standard library only |
@@ -264,6 +278,9 @@ When the owner asks "check for framework changes":
    ledger row to Closed with how it was checked.
 
 ## Next steps, in order (ask the owner before each)
+
+**Since 2026-11-12 night the list at the end of "the three front ends
+round" comes first;** the old list below is history.
 
 1. ~~Wiring~~: done in bb1c695.
 2. **Re-check goframework-gaps.md against 6227181** and move "No printing"
@@ -633,3 +650,112 @@ the old modules).
   mailcore (38 s) and mailui (170 s), one at a time, under the safe
   prefix. Not tried: a real first run (no UI is launched on the host);
   the TUI and WUI do not exist yet: they call mailcore.EnsureDaemon too.
+
+
+## the three front ends round, 2026-11-12 night (release-gaps "comms-mail")
+
+Commits (dev, not pushed): af2739f (fuzzing), 474161c (the API on app-spec),
+faf61b7 (the undo window in the daemon), 70b697e (comms-mail-tui), dd23da7
+(comms-mail-wui), e1979b0 (a server's line bounded), 60cddbd (e2e).
+
+- **The API (474161c).** `mailcore.Mail` (api.go) is what every front end
+  may ask; `go generate ./mailcore` writes the Go stub, its method table
+  and its drift test (mail_stub_test.go), and the web UI's TypeScript.
+  The interface lives in mailcore, beside its types and the Server, since
+  a package of its own would cycle (it needs mailcore's types, mailcore's
+  Server needs it). Lists of messages and images are streams
+  (iter.Seq2), sources, raw messages and parts are buffers, and Send's
+  attachments one buffer cut by their sizes: a JSON message is at most
+  16 MiB (app-plugin's client has no option for more; the old line limit
+  was 64 MiB). The Client keeps the old methods, so mailui changed in two
+  files only; it reconnects by itself. comms-maild is on cliflags and
+  app-as-service (READY=1); a second daemon still exits with 3 (checked
+  before app.Run with `mailcore.DaemonRunning`). The socket's lock is
+  vfs-source-disk's on every system now (socklock_other.go, which locked
+  nothing off Linux, is gone).
+- **The undo window (faf61b7).** `Remove`, `Undo`, `Commit`, `Pending`
+  and the `mail.pending` event: comms-maild holds a move or delete for
+  its window (6 s), lists leave it out for everyone, any front end
+  undoes it, a stopping daemon sends it on. The window shows and undoes
+  the daemon's (a window started while one waits shows it too).
+- **comms-mail-tui (70b697e).** mutt/aerc keys, `?` the help screen,
+  Ctrl+K the palette; reader with HTML as text (h), attachments listed,
+  saved (never over a file) or opened (v), E checks and opens a signed or
+  encrypted message; Write with To/Cc/Bcc, attachments (Ctrl+O, Ctrl+R),
+  the address book (Ctrl+L), drafts (Ctrl+P) and send (Ctrl+S);
+  accounts: add/edit (hosts guessed, Test, a masked PasswordField), sign
+  in with Google or Microsoft (the browser through system-open where one
+  can show, else the device code, which works over ssh), the secret store
+  chosen or unlocked first. Two daemon calls came with it so the three
+  front ends write alike: `Prepare` (replies and forwards) and
+  `EditAccount` (mailui's editedAccount moved to mailcore.EditedAccount).
+  terminal-ui-widgets' SecretInput (R125, wipeable bytes) came the same
+  night: the account form's password and the passphrase still go to
+  comms-maild as strings in the API, so it would gain little until the
+  API takes bytes; F4 is not needed for comms-mail.
+- **comms-mail-wui (dd23da7).** Its own program (127.0.0.1:47785) on
+  networking-http-server's Launch (R112), Hosts, Origins, Forward and a
+  strict policy (mailwui.Policy: default-src 'none', nothing inline). The
+  message's HTML is never in the page: a sandboxed iframe (no scripts, no
+  same origin) loads /mail/html, made by the server from comms-maild's
+  message under its own policy (HTMLPolicy: nothing from the network,
+  data: images only); scripts, frames and on… attributes stripped first
+  (mailcore.SanitizeHTMLKeepingStyles, which keeps <style>); cid: images
+  put in as data:; remote images blocked by default and, when asked,
+  fetched by comms-maild (public addresses only), never by the browser.
+  Attachments from /mail/part (attachment, octet-stream, sandbox). The
+  page has the window's main tasks and the terminal's keys; ARIA roles
+  for the tree, the listbox, the reader, live regions. **Not run in a
+  browser** (none on the host; no VM round this time): its protocol path
+  is tested in Node (mailwui/testdata/stub.ts through the generated stub
+  and goframework's TypeScript client against a real comms-maild).
+  Rebuild the page with `mailwui/web/build.sh` (tsc and esbuild; it
+  rebuilds the committed app.js byte for byte).
+- **Fuzzing (af2739f, by a helper agent; e1979b0).** 30 fuzz targets over
+  the app's own parsers (imapc, ical, bplist, pop3, mbox and mail files,
+  the importers, the security report, mimeraw, headers, markdown,
+  internal/cms); seven panics, four hangs and three quadratic readers
+  fixed, each with a regression seed or test. e1979b0 bounds a server's
+  line (16 MiB), which the round left open. codecs-text-icalendar could
+  replace ical.go's line reading, unescaping, durations, offsets, zones
+  and writer, but not yet: it refuses a whole object on one bad line or
+  non-UTF-8 value, does not read VTIMEZONE, reads floating times as UTC
+  (the helper's report, with file:lines, is summarised in the session's
+  final report; no ledger row filed: the owner's call whether ical.go
+  should move).
+- **e2e (60cddbd).** apptest builds comms-maild and comms-mail-wui (with
+  -race when the test runs with it) and starts them in the test's own
+  folders against internal/mailtest (IMAP and SMTP on 127.0.0.1): sync,
+  read, reply with a file through SMTP, undo, archive on the server; the
+  web UI's link, session and WebSocket through to comms-maild; a second
+  daemon's exit 3.
+
+Sizes (stripped, linux/amd64, CGO_ENABLED=0, -trimpath): comms-maild 17.64
+-> 19.24 MB (the WebSocket server, clienthost, app-as-service, cliflags),
+comms-mail 39.16 -> 40.49 MB, comms-mail-tui 14.85 MB, comms-mail-wui 14.17
+MB (both link mailcore whole, SQLite included, for the API's types and
+client; app.js 65.5 kB).
+
+Checked (each step): `go vet ./...` on linux, windows, darwin, freebsd;
+`go test -race` one package at a time (mailcore ~50 s, mailui ~210 s,
+mailtui, mailwui, e2e ~22 s, internal/..., cmd/...); goframework's
+footprint.py --check passes (no framework change).
+
+Ledger: R112 closed for comms-mail-wui; R129 filed (a client's Connect
+returns before clienthost counts it among those taking events: a change
+published in that instant is missed; tagged R129 in listen_test.go and
+mailtui's Start).
+
+**Next, in order:**
+1. A browser run of comms-mail-wui in a VM (desk), and screenshots of the
+   three UIs; a real first run of the TUI and the WUI starting comms-maild.
+2. Split the API's types and client out of mailcore (a package the front
+   ends link without the store, SQLite and the mail protocols): the TUI
+   and the WUI would lose most of their 14-15 MB.
+3. The window could take Prepare and EditAccount's siblings (it still
+   writes replies itself, as before, the same rules).
+4. ical.go onto codecs-text-icalendar, if the owner wants it (above: the
+   codec needs a lenient mode and VTIMEZONE first).
+5. release-gaps' other comms-mail rows: OAuth client IDs (the owner's),
+   VMs on six systems, start time and memory, user guide, screenshots,
+   R28, toasts.
