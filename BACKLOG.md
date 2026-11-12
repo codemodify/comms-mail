@@ -170,9 +170,9 @@ that preceded it, in git history (uitoolkit-gaps.md last at f8f7cdc).
   dialog (Attach, Insert › File…) opens in the home folder and takes
   several files; what is attached is listed under the fields, each with a
   remove button; a dropped file is attached once
-  (TestWriteListsAndRemovesAttachments). Still not built in Write: undo
-  in the body (desktop-ui-widgets' TextArea has none; ledger row), HTML
-  compose, spell check.
+  (TestWriteListsAndRemovesAttachments). Undo and Redo in the body
+  since goframework R104 (Edit menu, Ctrl+Z). Still not built in Write:
+  HTML compose, spell check.
 - **A move waiting for Undo is missing from where it went**: it leaves
   the source folder at once, but reaches the destination only when it is
   committed (mailui/ui.go:1884–1907), so opening the destination during

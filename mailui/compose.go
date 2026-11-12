@@ -556,6 +556,11 @@ func ComposeApp(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts Co
 			widgets.ItemIcon(style.IconClose, "Close", closeWin),
 		),
 		widgets.NewMenu("&Edit",
+			// The body's history (desktop-ui-widgets R104); the keys work in
+			// every field, and these reach the body from anywhere.
+			widgets.ItemAccel("&Undo", "Ctrl+Z", func() { body.Undo() }),
+			widgets.ItemAccel("&Redo", "Ctrl+Shift+Z", func() { body.Redo() }),
+			widgets.Sep(),
 			widgets.ItemAccel("Select &All", "Ctrl+A", func() {
 				body.SetSelection(0, len([]rune(body.Text)))
 			}),
