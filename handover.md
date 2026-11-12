@@ -759,3 +759,24 @@ mailtui's Start).
 5. release-gaps' other comms-mail rows: OAuth client IDs (the owner's),
    VMs on six systems, start time and memory, user guide, screenshots,
    R28, toasts.
+
+## the first browser round, 2026-11-12 (desk VM)
+- Headless Chromium 156 in the desk VM (Debian 13), driven over the DevTools protocol from Node 24 (the round's scripts: the coordinating session's scratchpad, wuib/); the programs built for linux/amd64 into that scratchpad, never into bin/; run as an unprivileged user with its own HOME and XDG_RUNTIME_DIR. Collected: console errors, exceptions, failed loads and CSP violations (a securitypolicyviolation listener and Chromium's own log entries).
+- Before goframework app-spec 5ed414d no web UI connected: the page's WebSocket opened (the proxy presents the daemon's token at the handshake) and its plugin.connect, which carries none, was refused "no token or certificate"; clienthost now admits it by the handshake's token (R132). Rebuild the daemon against the workspace.
+- comms-mail-wui passes against internal/mailtest's IMAP and SMTP (a test binary
+  of a copy of the repository, holding the servers; mail.json written as e2e
+  does): launch link and session, Get messages, the Inbox's three messages, the
+  reader, Write and Send (the SMTP server got it), a archives with the undo bar
+  (the IMAP server's Archive got it), search, help, Sign out then the page
+  refused; no console error, no CSP violation. Not seen there: an HTML message
+  in the sandboxed frame (the test server's messages are plain text).
+- Seen: a daemon started on an account written to mail.json by hand shows no
+  folders until its first poll (2 minutes) or Get messages: the push watchers
+  start for folders already known. A first run through Accounts syncs; worth a
+  sync at start in comms-maild if the owner wants one.
+- R129 (an event published as a front end connects) is fixed on the framework
+  side (app-spec a6ff7bc, app-plugin 6de02ea, app-client-typescript 9f36d67):
+  adopting it is in goframework's ledger, "Apps to adopt" (listen_test.go's
+  repeated change, the TUI's and the page's re-read on connect; the page's
+  bundle needs rebuilding with web/build.sh to carry the TypeScript client's
+  plugin.ready).
