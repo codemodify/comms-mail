@@ -174,24 +174,17 @@ func TestEventsReachEveryFrontEnd(t *testing.T) {
 	defer other.Close()
 	heard := make(chan Event, 64)
 	other.OnEvent(func(ev Event) { heard <- ev })
-	// R129: the other is counted among the clients taking events just
-	// after its connection is made: the change is made again until it
-	// hears of one
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := one.PutTag(Tag{Name: "travel", Color: "#336699"}); err != nil {
-			t.Fatal(err)
+	// once: its Connect returned only once comms-maild counted it among
+	// the clients taking events (goframework's plugin.ready, R129)
+	if _, err := one.PutTag(Tag{Name: "travel", Color: "#336699"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-heard:
+		if ev.Method != EventChanged || ev.Reason != "tags" {
+			t.Fatalf("heard %+v", ev)
 		}
-		select {
-		case ev := <-heard:
-			if ev.Method != EventChanged || ev.Reason != "tags" {
-				t.Fatalf("heard %+v", ev)
-			}
-			return
-		case <-time.After(200 * time.Millisecond):
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the other front end heard nothing")
-		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the other front end heard nothing")
 	}
 }
