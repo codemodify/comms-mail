@@ -37,6 +37,7 @@ func decodeBinaryPlist(b []byte) (any, error) {
 		offSize:  int(t[6]),
 		refSize:  int(t[7]),
 		nObjects: binary.BigEndian.Uint64(t[8:16]),
+		budget:   16*len(b) + 4096,
 	}
 	top := binary.BigEndian.Uint64(t[16:24])
 	p.table = binary.BigEndian.Uint64(t[24:32])
@@ -52,6 +53,18 @@ type bplist struct {
 	b                []byte
 	offSize, refSize int
 	nObjects, table  uint64
+	// budget is what is left of the work a decode may do: one for each
+	// object read, and one for each byte copied out. Objects are shared by
+	// reference, so without it an array holding itself twice, 64 deep, was
+	// 2^64 reads, and many references to one large string as many copies.
+	budget int
+}
+
+// fits reports whether n items of size bytes each start at off and end
+// within the list, with no sum or product overflowing.
+func (p *bplist) fits(off, n, size uint64) bool {
+	l := uint64(len(p.b))
+	return off <= l && n <= (l-off)/size
 }
 
 // uint reads an n-byte big-endian number at off.
@@ -67,9 +80,10 @@ func (p *bplist) uint(off uint64, n int) (uint64, bool) {
 }
 
 func (p *bplist) object(ref uint64, depth int) (any, error) {
-	if ref >= p.nObjects || depth > 64 {
+	if ref >= p.nObjects || depth > 64 || p.budget <= 0 {
 		return nil, errBadBplist
 	}
+	p.budget--
 	off, ok := p.uint(p.table+ref*uint64(p.offSize), p.offSize)
 	if !ok || off < 8 || off >= uint64(len(p.b)) {
 		return nil, errBadBplist
@@ -135,18 +149,20 @@ func (p *bplist) object(ref uint64, depth int) (any, error) {
 		return plistTime(math.Float64frombits(v)), nil
 	case 0x4, 0x5, 0x7:
 		n, ok := count()
-		if !ok || off+n > uint64(len(p.b)) {
+		if !ok || !p.fits(off, n, 1) || n > uint64(p.budget) {
 			return nil, errBadBplist
 		}
+		p.budget -= int(n)
 		if kind == 0x4 {
 			return append([]byte(nil), p.b[off:off+n]...), nil
 		}
 		return string(p.b[off : off+n]), nil
 	case 0x6:
 		n, ok := count()
-		if !ok || off+2*n > uint64(len(p.b)) {
+		if !ok || !p.fits(off, n, 2) || n > uint64(p.budget) {
 			return nil, errBadBplist
 		}
+		p.budget -= int(n)
 		u := make([]uint16, n)
 		for i := range u {
 			u[i] = binary.BigEndian.Uint16(p.b[off+2*uint64(i):])
@@ -164,7 +180,7 @@ func (p *bplist) object(ref uint64, depth int) (any, error) {
 		if kind == 0xd {
 			refs = 2 * n
 		}
-		if !ok || n > p.nObjects || off+refs*uint64(p.refSize) > uint64(len(p.b)) {
+		if !ok || n > p.nObjects || !p.fits(off, refs, uint64(p.refSize)) {
 			return nil, errBadBplist
 		}
 		ref := func(i uint64) uint64 {
@@ -229,11 +245,15 @@ func unarchiveKeyed(v any) (any, bool) {
 	if !ok {
 		return nil, false
 	}
+	// budget bounds the objects resolved: they are shared by reference, so
+	// an array holding the same array twice, 32 deep, was 2^32 of them.
+	budget := 64*len(objs) + 1024
 	var resolve func(x any, depth int) any
 	resolve = func(x any, depth int) any {
-		if depth > 32 {
+		if depth > 32 || budget <= 0 {
 			return nil
 		}
+		budget--
 		u, isUID := x.(plistUID)
 		if !isUID {
 			return x

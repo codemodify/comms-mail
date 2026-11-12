@@ -778,9 +778,10 @@ func parseFetchLines(lines []string, folder FolderID) []Message {
 			if strings.Contains(u, `\FLAGGED`) {
 				m.Starred = true
 			}
-			if i := strings.Index(u, "RFC822.SIZE "); i >= 0 {
-				rest := ln[i+len("RFC822.SIZE "):]
-				m.Size, _ = strconv.Atoi(strings.Fields(rest)[0])
+			if i := indexFold(ln, "RFC822.SIZE "); i >= 0 {
+				if f := strings.Fields(ln[i+len("RFC822.SIZE "):]); len(f) > 0 {
+					m.Size, _ = strconv.Atoi(f[0])
+				}
 			}
 			cur = &m
 			continue

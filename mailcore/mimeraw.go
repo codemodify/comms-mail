@@ -54,16 +54,25 @@ func splitEntity(raw []byte) (fields []mimeField, body []byte) {
 	} else if bytes.HasPrefix(raw, []byte("\r\n")) {
 		head, body = nil, raw[2:]
 	}
-	for _, line := range strings.SplitAfter(string(head), "\r\n") {
-		if line == "" {
-			continue
+	// A folded field is the header's text from its first line to its
+	// last, cut out once: adding each continuation to the field's text so
+	// far was quadratic in a field folded many times.
+	h := string(head)
+	start := 0
+	for pos := 0; pos < len(h); {
+		end := len(h)
+		if i := strings.Index(h[pos:], "\r\n"); i >= 0 {
+			end = pos + i + 2
 		}
+		line := h[pos:end]
 		if (line[0] == ' ' || line[0] == '\t') && len(fields) > 0 {
-			fields[len(fields)-1].raw += line
-			continue
+			fields[len(fields)-1].raw = h[start:end]
+		} else {
+			name, _, _ := strings.Cut(line, ":")
+			fields = append(fields, mimeField{name: strings.TrimSpace(name), raw: line})
+			start = pos
 		}
-		name, _, _ := strings.Cut(line, ":")
-		fields = append(fields, mimeField{name: strings.TrimSpace(name), raw: line})
+		pos = end
 	}
 	return fields, body
 }

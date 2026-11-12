@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("* 0 FETCH 0000000000000000000000RFC822.SIZE \n")

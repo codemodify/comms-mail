@@ -298,8 +298,13 @@ func parseMHSequences(text string) map[string]map[int]bool {
 					continue
 				}
 			}
-			for n := a; n <= b; n++ {
+			// The loop ends at n == b, before n++ could wrap past
+			// math.MaxInt: "n <= b" held for ever when b was it.
+			for n := a; ; n++ {
 				set[n] = true
+				if n >= b {
+					break
+				}
 			}
 		}
 		out[strings.ToLower(strings.TrimSpace(name))] = set

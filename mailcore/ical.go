@@ -495,14 +495,27 @@ func unfoldICS(data []byte) []string {
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	var out []string
+	// last is the line continuations are joined to, built up in one
+	// buffer: joining each to a string of the line so far was quadratic in
+	// a line folded many times.
+	var last strings.Builder
+	open := false
 	for _, l := range strings.Split(text, "\n") {
-		if (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")) && len(out) > 0 {
-			out[len(out)-1] += l[1:]
+		if (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")) && open {
+			last.WriteString(l[1:])
 			continue
 		}
 		if strings.TrimSpace(l) != "" {
-			out = append(out, l)
+			if open {
+				out = append(out, last.String())
+			}
+			last.Reset()
+			last.WriteString(l)
+			open = true
 		}
+	}
+	if open {
+		out = append(out, last.String())
 	}
 	return out
 }
@@ -960,6 +973,11 @@ func (w *icsWriter) line(s string) {
 		cut := width
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
+		}
+		if cut == 0 {
+			// No character starts in the line's width (it is not UTF-8):
+			// cut at the width, or the loop never moves on.
+			cut = width
 		}
 		w.b.WriteString(s[:cut])
 		w.b.WriteString("\r\n ")

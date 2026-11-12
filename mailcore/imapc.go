@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/mail"
 	"regexp"
@@ -507,8 +508,7 @@ func (c *imapClient) uidVanished(meta folderMeta) ([]uint32, error) {
 func parseVanished(lines []string) []uint32 {
 	var out []uint32
 	for _, ln := range lines {
-		u := strings.ToUpper(ln)
-		i := strings.Index(u, "VANISHED")
+		i := indexFold(ln, "VANISHED")
 		if i < 0 {
 			continue
 		}
@@ -523,7 +523,7 @@ func parseVanished(lines []string) []uint32 {
 			}
 			if a, b, ok := strings.Cut(part, ":"); ok {
 				lo, hi := atoi(a), atoi(b)
-				if hi-lo > 100000 {
+				if hi > math.MaxUint32 || hi-lo > 100000 {
 					continue
 				}
 				for n := lo; n <= hi; n++ {
@@ -531,7 +531,7 @@ func parseVanished(lines []string) []uint32 {
 				}
 				continue
 			}
-			if n := atoi(part); n > 0 {
+			if n := atoi(part); n > 0 && n <= math.MaxUint32 {
 				out = append(out, uint32(n))
 			}
 		}
@@ -562,15 +562,44 @@ func parseSelect(lines []string) imapSelect {
 	return st
 }
 
+// atoi reads the digits s starts with. A number too large for an int is
+// math.MaxInt, never one that wrapped around to a small or negative one.
 func atoi(s string) int {
 	n := 0
 	for _, r := range s {
 		if r < '0' || r > '9' {
 			break
 		}
+		if n > (math.MaxInt-9)/10 {
+			return math.MaxInt
+		}
 		n = n*10 + int(r-'0')
 	}
 	return n
+}
+
+// indexFold is the index in s of substr (ASCII), ignoring ASCII case. It
+// is an index into s itself: one found in strings.ToUpper(s) cannot cut s,
+// whose invalid UTF-8 bytes ToUpper writes as three bytes each.
+func indexFold(s, substr string) int {
+	n := len(substr)
+next:
+	for i := 0; i+n <= len(s); i++ {
+		for j := 0; j < n; j++ {
+			a, b := s[i+j], substr[j]
+			if 'a' <= a && a <= 'z' {
+				a -= 'a' - 'A'
+			}
+			if 'a' <= b && b <= 'z' {
+				b -= 'a' - 'A'
+			}
+			if a != b {
+				continue next
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 type imapMeta struct {
@@ -650,7 +679,7 @@ var fetchUIDRe = regexp.MustCompile(`(?i)\bUID (\d+)`)
 // HEADER.FIELDS (…)]) out of a FETCH response line, and returns it and
 // the line without it, where the UID is looked for.
 func cutHeaderLiteral(ln string) (block, rest string) {
-	i := strings.Index(strings.ToUpper(ln), "HEADER.FIELDS")
+	i := indexFold(ln, "HEADER.FIELDS")
 	if i < 0 {
 		return "", ln
 	}
@@ -674,9 +703,9 @@ func cutHeaderLiteral(ln string) (block, rest string) {
 	} else if strings.HasPrefix(ln[start:], "\n") {
 		start++
 	}
-	end := start + n
-	if end > len(ln) {
-		end = len(ln)
+	end := len(ln)
+	if n < len(ln)-start {
+		end = start + n
 	}
 	return ln[start:end], ln[:open] + ln[end:]
 }
@@ -921,8 +950,7 @@ func (c *imapClient) purgeSet(uids []uint32) error {
 // source UID → destination UID (RFC 4315: the two sets pair up in order).
 func copyUIDMap(lines []string) map[uint32]uint32 {
 	for _, ln := range lines {
-		up := strings.ToUpper(ln)
-		i := strings.Index(up, "[COPYUID ")
+		i := indexFold(ln, "[COPYUID ")
 		if i < 0 {
 			continue
 		}
@@ -953,7 +981,7 @@ func expandUIDSet(set string) []uint32 {
 	for _, part := range strings.Split(set, ",") {
 		lo, hi, isRange := strings.Cut(part, ":")
 		a := atoi(lo)
-		if a <= 0 {
+		if a <= 0 || a > math.MaxUint32 {
 			return nil
 		}
 		if !isRange {
@@ -961,7 +989,7 @@ func expandUIDSet(set string) []uint32 {
 			continue
 		}
 		b := atoi(hi)
-		if b <= 0 || b-a > 100000 || a-b > 100000 {
+		if b <= 0 || b > math.MaxUint32 || b-a > 100000 || a-b > 100000 {
 			return nil
 		}
 		if a <= b {
@@ -999,8 +1027,7 @@ func (c *imapClient) expungeUID(uid uint32) error {
 // parseCopyUID pulls the destination UID out of an [COPYUID valid src dst]
 // response code (RFC 4315). Only single-UID copies are issued here.
 func parseCopyUID(line string) (uint32, bool) {
-	up := strings.ToUpper(line)
-	i := strings.Index(up, "[COPYUID ")
+	i := indexFold(line, "[COPYUID ")
 	if i < 0 {
 		return 0, false
 	}
@@ -1020,7 +1047,7 @@ func parseCopyUID(line string) (uint32, bool) {
 		last = last[k+1:]
 	}
 	n := atoi(last)
-	if n <= 0 {
+	if n <= 0 || n > math.MaxUint32 {
 		return 0, false
 	}
 	return uint32(n), true
@@ -1059,8 +1086,7 @@ func (c *imapClient) appendRaw(mbox string, raw []byte, flags string) (uint32, e
 // parseAppendUID pulls the new message's UID out of an
 // [APPENDUID uidvalidity uid] response code (RFC 4315).
 func parseAppendUID(line string) (uint32, bool) {
-	up := strings.ToUpper(line)
-	i := strings.Index(up, "[APPENDUID ")
+	i := indexFold(line, "[APPENDUID ")
 	if i < 0 {
 		return 0, false
 	}
@@ -1073,7 +1099,7 @@ func parseAppendUID(line string) (uint32, bool) {
 		return 0, false
 	}
 	n := atoi(fields[1])
-	if n <= 0 {
+	if n <= 0 || n > math.MaxUint32 {
 		return 0, false
 	}
 	return uint32(n), true
@@ -1377,7 +1403,7 @@ func extractLiteralBody(lines []string) []byte {
 			start++
 		}
 	}
-	if start+n > len(joined) {
+	if n > len(joined)-start {
 		n = len(joined) - start
 	}
 	if n < 0 {
@@ -1387,8 +1413,7 @@ func extractLiteralBody(lines []string) []byte {
 }
 
 func extractQuotedAfter(s, key string) string {
-	u := strings.ToUpper(s)
-	i := strings.Index(u, key)
+	i := indexFold(s, key)
 	if i < 0 {
 		return ""
 	}
@@ -1429,8 +1454,7 @@ func fetchAttrStart(ln string) int {
 	if !strings.HasPrefix(strings.TrimSpace(ln), "*") {
 		return -1
 	}
-	up := strings.ToUpper(ln)
-	i := strings.Index(up, " FETCH ")
+	i := indexFold(ln, " FETCH ")
 	if i < 0 {
 		return -1
 	}
@@ -1509,7 +1533,19 @@ type sexp struct {
 	Atom bool
 }
 
+// maxSexpDepth is how deeply a FETCH response's lists may nest: a body
+// structure nests a level for each multipart, an envelope three. Deeper is
+// a server's error, or an attack on the reader's stack.
+const maxSexpDepth = 100
+
 func parseSexp(s string, i int) (sexp, int, error) {
+	return parseSexpDepth(s, i, 0)
+}
+
+func parseSexpDepth(s string, i, depth int) (sexp, int, error) {
+	if depth > maxSexpDepth {
+		return sexp{Nil: true}, i, fmt.Errorf("imap: lists nested too deep")
+	}
 	for i < len(s) && (s[i] == ' ' || s[i] == '\r' || s[i] == '\n' || s[i] == '\t') {
 		i++
 	}
@@ -1530,7 +1566,7 @@ func parseSexp(s string, i int) (sexp, int, error) {
 			if s[i] == ')' {
 				return sexp{List: list}, i + 1, nil
 			}
-			el, ni, err := parseSexp(s, i)
+			el, ni, err := parseSexpDepth(s, i, depth+1)
 			if err != nil {
 				return sexp{List: list}, ni, err
 			}
@@ -1571,13 +1607,15 @@ func parseSexp(s string, i int) (sexp, int, error) {
 		if i < len(s) && s[i] == '\n' {
 			i++
 		}
-		end := i + n
-		if end > len(s) {
-			end = len(s)
+		end := len(s)
+		if n < len(s)-i {
+			end = i + n
 		}
 		return sexp{Str: s[i:end]}, end, nil
 	default:
-		if strings.HasPrefix(strings.ToUpper(s[i:]), "NIL") && (i+3 == len(s) || !isAtomChar(s[i+3])) {
+		// Three bytes compared, not the rest of the line upper-cased: that
+		// made a line of many atoms quadratic.
+		if len(s)-i >= 3 && strings.EqualFold(s[i:i+3], "NIL") && (i+3 == len(s) || !isAtomChar(s[i+3])) {
 			return sexp{Nil: true}, i + 3, nil
 		}
 		j := i
