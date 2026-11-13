@@ -894,3 +894,7 @@ mailtui's Start).
   comms-maild included) and e2e, one at a time (pass). Not run: a browser.
   The coordinator's round (desk VM) drives it with wuib's mail.mjs, which
   now calls common.mjs's signout.
+
+## browser round, 2026-11-13 (apps round: Sign out)
+- comms-mail-wui against mailtest's IMAP/SMTP: 20/20 (Get messages, read, send, archive + undo, search, help, Sign out: Session ended naming `comms-mail-wui open`), SENT and ARCHIVE seen on the servers; no console/CSP problem.
+- How: headless Chromium in the desk VM (Debian 13, Node 22.23 restored there: the VM had lost /opt/wuib-node), each app at HEAD (git archive, built on the host with GOPROXY=off); the drive scripts and shots: the coordinating session's scratchpad, wuib/drive and wuib/shots/<app>.
