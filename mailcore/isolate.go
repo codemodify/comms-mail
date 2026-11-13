@@ -9,7 +9,8 @@ import (
 // IsolateTestEnv points mail config, cache, chrome prefs, and runtime
 // sockets at dir and forces the in-memory backend.
 //
-// It never reads the user's ~/.config/comms-mail/mail.json or connects to
+// It never reads the user's ~/.config/comms-mail/mail.json (HOME and
+// USERPROFILE are moved to dir/home) or connects to
 // a live IMAP/POP3 account. Automated tests and uitest-driver MUST call
 // this (or IsolateTestEnvTB) before constructing Mail UI.
 func IsolateTestEnv(dir string) error {
@@ -19,11 +20,17 @@ func IsolateTestEnv(dir string) error {
 	cfg := filepath.Join(dir, "config")
 	data := filepath.Join(dir, "data")
 	run := filepath.Join(dir, "run")
-	for _, p := range []string{cfg, data, run} {
+	home := filepath.Join(dir, "home")
+	for _, p := range []string{cfg, data, run, home} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
 	}
+	// a home of its own: ConfigDir and DataDir follow HOME (USERPROFILE on
+	// Windows) alone, as goframework's UserPlaces does; XDG_CONFIG_HOME
+	// stays for desktop-ui's look.json
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("USERPROFILE", home)
 	_ = os.Setenv("XDG_CONFIG_HOME", cfg)
 	_ = os.Setenv("XDG_DATA_HOME", data)
 	_ = os.Setenv("XDG_RUNTIME_DIR", run)
@@ -65,11 +72,14 @@ func IsolateTestEnvTB(t envTB) {
 	cfg := filepath.Join(dir, "config")
 	data := filepath.Join(dir, "data")
 	run := filepath.Join(dir, "run")
-	for _, p := range []string{cfg, data, run} {
+	home := filepath.Join(dir, "home")
+	for _, p := range []string{cfg, data, run, home} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv("HOME", home) // ConfigDir and DataDir follow HOME alone
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("XDG_DATA_HOME", data)
 	t.Setenv("XDG_RUNTIME_DIR", run)

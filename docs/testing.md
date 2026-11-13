@@ -35,7 +35,10 @@ tools/testenv.sh go test ./...
 `testenv.sh` gives the command no `WAYLAND_DISPLAY`, `DISPLAY` or
 `WAYLAND_SOCKET`, a private D-Bus session bus with no service directory
 (so nothing can be auto-started), and its own `XDG_RUNTIME_DIR`,
-`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`. Unsetting
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` (desktop-ui's
+look.json still follows `XDG_CONFIG_HOME`; comms-mail's own folders follow
+`HOME` alone, which every test package's TestMain moves to a temporary
+folder through `mailcore.IsolateTestEnv`). Unsetting
 `DBUS_SESSION_BUS_ADDRESS` alone is not enough — goframework's system-dbus
 (the keyring, desktop-ui's freedesktop services) falls back to
 `$XDG_RUNTIME_DIR/bus`. The keyring's tests need no `dbus-daemon`: they

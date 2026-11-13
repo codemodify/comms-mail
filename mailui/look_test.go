@@ -12,7 +12,7 @@ import (
 )
 
 func TestMailRebuildDoesNotClobberLookJSON(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	want := style.Appearance{Theme: style.ThemeLight, Corners: style.CornersSquare, Icons: style.IconSetSharp}
 	if err := style.SaveAppearance(want); err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestMailRebuildDoesNotClobberLookJSON(t *testing.T) {
 }
 
 func TestMailWatchLookAppliesSettingsPack(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	if err := style.SaveAppearance(style.DefaultAppearance().WithPalette(style.ThemeDark)); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestMailWatchLookAppliesSettingsPack(t *testing.T) {
 // View Light picks comms-mail's own theme; the theme every desktop-ui app
 // shares (look.json) is not touched.
 func TestMailViewLightKeepsItsOwnTheme(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	start := style.Appearance{Theme: style.ThemeDark, Corners: style.CornersSquare, Icons: style.IconSetSharp}
 	if err := style.SaveAppearance(start); err != nil {
 		t.Fatal(err)

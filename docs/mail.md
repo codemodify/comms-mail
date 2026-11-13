@@ -173,13 +173,14 @@ the port decides; an unrecognised port defaults to `ssl` for IMAP/POP3 and
 Config directory (`mail.json`, `mailui.json`):
 
 - `$COMMS_MAIL_CONFIG` overrides the account file path directly
-- else `$XDG_CONFIG_HOME/comms-mail`
-- else `~/.config/comms-mail`
+- else `~/.config/comms-mail`, on every system (`%USERPROFILE%\.config\comms-mail`
+  on Windows): goframework's UserPlaces, the home folder from `HOME`
+  (`USERPROFILE` on Windows) alone; `XDG_CONFIG_HOME` moves nothing
 
 Cache / offline store:
 
 - `$COMMS_MAIL_DATA`
-- else `~/.data/comms-mail`
+- else `~/.data/comms-mail`, on every system (UserPlaces' Data)
 
 The cache is deliberately not under the XDG `~/.local/share` default:
 config and data sit beside each other as `~/.config/comms-mail` and

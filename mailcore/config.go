@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	disk "goframework.io/vfs-source-disk"
 )
 
 // Env extras for the real client.
@@ -133,15 +135,18 @@ func (s ServerConfig) Password() string {
 	return os.Getenv(name)
 }
 
+// PlacesName is comms-mail's name among goframework's places
+// (vfs-source-disk's UserPlaces): ~/.config/comms-mail, ~/.data/comms-mail.
+const PlacesName = "comms-mail"
+
 // ConfigDir holds the things a person edits or backs up: the account file
-// (mail.json) and the window's own preferences (mailui.json). It is
-// XDG_CONFIG_HOME/comms-mail when that is set, else ~/.config/comms-mail.
+// (mail.json) and the window's own preferences (mailui.json):
+// ~/.config/comms-mail on every system, goframework's UserPlaces Config
+// (vfs-source-disk; the owner's rule, 2026-11-13: the home folder from
+// HOME, USERPROFILE on Windows, alone; XDG_CONFIG_HOME moves nothing).
 func ConfigDir() string {
-	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "comms-mail")
-	}
-	if home, _ := os.UserHomeDir(); home != "" {
-		return filepath.Join(home, ".config", "comms-mail")
+	if places, err := disk.UserPlaces(PlacesName); err == nil {
+		return places.Config
 	}
 	return filepath.Join(os.TempDir(), "comms-mail-config")
 }
@@ -157,16 +162,14 @@ func ConfigPath() string {
 
 // DataDir is the on-disk cache root: the SQLite database, the raw .eml
 // blobs, OAuth tokens and opened-attachment copies — everything a re-sync
-// can rebuild. COMMS_MAIL_DATA overrides it; otherwise ~/.data/comms-mail, a
-// sibling of ConfigDir. This is deliberately not the XDG ~/.local/share
-// default: the project keeps config and data as .config and .data beside
-// each other under home.
+// can rebuild. COMMS_MAIL_DATA overrides it; otherwise ~/.data/comms-mail
+// on every system, UserPlaces' Data, a sibling of ConfigDir.
 func DataDir() string {
 	if p := os.Getenv(EnvData); p != "" {
 		return p
 	}
-	if home, _ := os.UserHomeDir(); home != "" {
-		return filepath.Join(home, ".data", "comms-mail")
+	if places, err := disk.UserPlaces(PlacesName); err == nil {
+		return places.Data
 	}
 	return filepath.Join(os.TempDir(), "comms-mail-data")
 }

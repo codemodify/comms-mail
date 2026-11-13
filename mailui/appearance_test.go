@@ -14,7 +14,7 @@ import (
 // app, is not touched, and a change to it later does not undo the pick —
 // and "Use the shared theme" goes back to following it.
 func TestAppearanceTabGivesCommsMailItsOwnTheme(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	if err := style.SaveAppearance(style.Appearance{Theme: style.ThemeDark}); err != nil {
 		t.Fatal(err)
 	}

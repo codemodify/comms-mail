@@ -501,7 +501,7 @@ func TestHiddenFromFolderTree(t *testing.T) {
 }
 
 func TestMailChromeHidesStatusBarAndVIPFolder(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	a := ui.New(ui.Options{Look: style.DarkLook(), Headless: true})
 	w, err := a.NewWindow(platform.WindowOptions{
 		Title: "Mail", Width: 1280, Height: 800, Headless: true,
@@ -1526,7 +1526,7 @@ func assertNoUnreadFolderFooter(t *testing.T, root widget.Component) {
 }
 
 func TestMailAppMenu(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	a := ui.New(ui.Options{Look: style.DarkLook(), Headless: true})
 	w, err := a.NewWindow(platform.WindowOptions{
 		Title: "Mail", Width: 1280, Height: 800, Headless: true,

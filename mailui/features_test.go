@@ -258,7 +258,7 @@ func TestDisplayBodyPrefersPlainAndStripsHTML(t *testing.T) {
 
 func TestOpenStoreEmptyByDefault(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	isolateConfigAt(t, dir)
 	t.Setenv("XDG_DATA_HOME", dir)
 	t.Setenv(mailcore.EnvMail, "")
 	t.Setenv(mailcore.EnvHost, "")
@@ -643,13 +643,13 @@ func TestConfigFromEnv(t *testing.T) {
 
 func TestChromePrefsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	isolateConfigAt(t, dir)
 	saveChromePrefs(ChromePrefs{CardView: true, Density: "compact"})
 	p := loadChromePrefs()
 	if !p.CardView || p.density() != style.DensityCompact {
 		t.Fatalf("%+v", p)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "comms-mail", "mailui.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".config", "comms-mail", "mailui.json")); err != nil {
 		t.Fatal(err)
 	}
 }
