@@ -43,68 +43,6 @@ func TestLogFileWritesAndRotates(t *testing.T) {
 	Logf("after close") // no-op, no panic
 }
 
-// install writes and enables a systemd user unit (a stand-in systemctl
-// records the calls — the real user manager is never touched); uninstall
-// takes it away.
-func TestInstallServiceSystemd(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	t.Setenv(EnvSock, filepath.Join(t.TempDir(), "none.sock")) // nothing running
-	var calls []string
-	oldCtl, oldHas := systemctl, hasUserSystemd
-	systemctl = func(args ...string) ([]byte, error) { calls = append(calls, strings.Join(args, " ")); return nil, nil }
-	hasUserSystemd = func() bool { return true }
-	defer func() { systemctl, hasUserSystemd = oldCtl, oldHas }()
-
-	msg, err := InstallService("/opt/comms mail/comms-maild")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unit, err := os.ReadFile(filepath.Join(cfg, "systemd", "user", ServiceName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(unit), `ExecStart="/opt/comms mail/comms-maild"`) || !strings.Contains(string(unit), "WantedBy=default.target") ||
-		!strings.Contains(string(unit), "RestartPreventExitStatus=3") {
-		t.Fatalf("unit:\n%s", unit)
-	}
-	if strings.Join(calls, "|") != "--user daemon-reload|--user enable --now "+ServiceName || !strings.Contains(msg, "Started it now") {
-		t.Fatalf("calls %q msg %q", calls, msg)
-	}
-	if !ServiceInstalled() {
-		t.Fatal("ServiceInstalled after install")
-	}
-	calls = nil
-	if _, err := UninstallService(); err != nil {
-		t.Fatal(err)
-	}
-	if ServiceInstalled() || calls[0] != "--user disable "+ServiceName {
-		t.Fatalf("after uninstall: installed=%v calls %q", ServiceInstalled(), calls)
-	}
-	if _, err := InstallService("relative/comms-maild"); err == nil {
-		t.Fatal("installed a relative path")
-	}
-}
-
-func TestInstallServiceAutostartWithoutSystemd(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	t.Setenv(EnvSock, filepath.Join(t.TempDir(), "none.sock"))
-	old := hasUserSystemd
-	hasUserSystemd = func() bool { return false }
-	defer func() { hasUserSystemd = old }()
-	if _, err := InstallService("/usr/bin/comms-maild"); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(filepath.Join(cfg, "autostart", "comms-maild.desktop"))
-	if err != nil || !strings.Contains(string(b), "Exec=/usr/bin/comms-maild\n") || !strings.Contains(string(b), "NoDisplay=true") {
-		t.Fatalf("autostart %q %v", b, err)
-	}
-	if msg, _ := UninstallService(); !strings.Contains(msg, "no longer starts") {
-		t.Fatalf("uninstall: %q", msg)
-	}
-}
-
 // A running daemon is used as it is; with none and nothing to start, the
 // error says so, in the words the window shows.
 func TestEnsureDaemon(t *testing.T) {

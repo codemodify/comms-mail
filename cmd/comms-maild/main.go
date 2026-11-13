@@ -11,7 +11,7 @@
 //
 //	comms-maild
 //	comms-maild --web off             # no WebSocket: the socket alone
-//	comms-maild install               # start at every login (systemd user unit, or XDG autostart)
+//	comms-maild install               # start at every login, as the user's service (and now)
 //	comms-maild uninstall             # stop starting at login
 //	COMMS_MAIL=memory comms-maild     # seeded demo store
 //	# real account: File › Add Account in a window, or ~/.config/comms-mail/mail.json
@@ -19,7 +19,10 @@
 //
 // It runs as a user service as well as by hand (goframework.io's
 // app-as-service: systemd's readiness once the sockets are bound), and stops
-// on Ctrl+C or SIGTERM.
+// on Ctrl+C or SIGTERM. `install` makes that user service through
+// goframework's system-service-all/manage (install.go). A second comms-maild
+// on the same socket says so and ends with 3 (app-plugin's
+// ensure.ExitAnother), which the service is not restarted after.
 package main
 
 import (
@@ -33,6 +36,7 @@ import (
 
 	"github.com/codemodify/comms-mail/mailcore"
 	app "goframework.io/app-as-service"
+	"goframework.io/app-plugin/client/ensure"
 	"goframework.io/cliflags"
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
@@ -53,7 +57,7 @@ func main() {
 			Examples:    []string{mailcore.DaemonName, mailcore.DaemonName + " --web off", mailcore.DaemonName + " install"},
 			Flags:       &Flags{}, Handler: serve}
 		if err := root.AddCommand(
-			&cliflags.Command{Name: "install", Description: "Start comms-maild at every login (a systemd user unit, or XDG autostart)", Handler: install},
+			&cliflags.Command{Name: "install", Description: "Start comms-maild at every login, as your user service (a systemd user unit, a launchd agent, the Windows Run key, a crontab @reboot line), and now", Handler: install},
 			&cliflags.Command{Name: "uninstall", Description: "Stop starting comms-maild at login", Handler: uninstall},
 		); err != nil {
 			return nil, err
@@ -74,7 +78,7 @@ func install(*cliflags.Invocation) error {
 	if err != nil {
 		return err
 	}
-	msg, err := mailcore.InstallService(exe)
+	msg, err := installService(exe)
 	if err != nil {
 		return err
 	}
@@ -83,7 +87,7 @@ func install(*cliflags.Invocation) error {
 }
 
 func uninstall(*cliflags.Invocation) error {
-	msg, err := mailcore.UninstallService()
+	msg, err := uninstallService()
 	if err != nil {
 		return err
 	}
@@ -124,12 +128,13 @@ func serve(invocation *cliflags.Invocation) error {
 	if err != nil {
 		return err
 	}
-	// A second comms-maild on the same socket says so and ends with 3,
-	// which tells systemd not to restart into the same clash
-	// (RestartPreventExitStatus=3 in the unit `install` writes).
+	// A second comms-maild on the same socket says so and ends with 3
+	// (ensure.ExitAnother): the front ends' ensure waits for that one, and
+	// the user service is not restarted into the same clash
+	// (RestartPreventExitStatus=3 in the systemd unit `install` makes).
 	if running, err := mailcore.DaemonRunning(socket); err == nil && running {
 		fmt.Fprintf(os.Stderr, "%s: %v at %s\n", mailcore.DaemonName, mailcore.ErrDaemonRunning, socket)
-		os.Exit(3)
+		os.Exit(ensure.ExitAnother)
 	}
 	var listener *mailcore.Listener
 	app.Run(app.App[struct{}]{

@@ -45,21 +45,27 @@ stealing the path from the running one — if you see
 `another daemon is already serving …`, one is already up.
 
 **Starting the daemon.** `comms-mail` starts `comms-maild` itself when
-nothing answers on the socket — the systemd user unit if one is installed,
+nothing answers on the socket — the user service if one is installed,
 else the `comms-maild` beside `comms-mail` or on `PATH` — and the daemon
 keeps running after the window closes, so mail still syncs and notifies.
 To have it start at every login:
 
 ```bash
-comms-maild install     # systemd user unit (enabled; started now unless one runs),
-                        # or ~/.config/autostart/comms-maild.desktop without systemd
-comms-maild uninstall   # stop starting it at login
+comms-maild install     # the user service (started now unless one runs)
+comms-maild uninstall   # stop starting it at login (stops the one it ran)
 ```
 
-The unit restarts the daemon if it fails, but not when it exits because
-another one already holds the socket (exit status 3). Started by systemd the
-daemon may have no display; opening an attachment then happens in the
-window instead.
+`install` makes `comms-maild` your user service through goframework's
+system-service-all/manage, with whatever the system runs: a systemd user
+unit (`~/.config/systemd/user/comms-maild.service`), a launchd agent on
+macOS (`~/Library/LaunchAgents/comms-maild.plist`), the Windows Run key, or
+an `@reboot` line in your crontab (the BSDs, OpenRC, SysV: started at boot,
+not at login). Under systemd the service is restarted 5 s after a failure,
+but not when the daemon exits because another one already holds the socket
+(exit status 3, `RestartPreventExitStatus=3`). launchd cannot leave out exit
+status 3 alone, so the launchd agent is not restarted at all; the Run key
+and cron restart nothing. Started by the service manager the daemon may
+have no display; opening an attachment then happens in the window instead.
 
 **Log.** The daemon writes `~/.data/comms-mail/logs/comms-maild.log` (mode
 0600, rotated to `.log.1` at 4 MB): start and stop, connections lost and
