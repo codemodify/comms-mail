@@ -108,7 +108,10 @@ func get(t *testing.T, url string, session *http.Cookie) (*http.Response, string
 // page comes with its strict policy; another name is refused (DNS
 // rebinding); the page's WebSocket goes on to comms-maild with
 // comms-maild's token in place of the browser's guesses, and another
-// site's page's is refused.
+// site's page's is refused. POST /logout from another site is refused; from
+// the page it ends the session: the page, its WebSocket and /daemon refused
+// after it (what the page asks when its WebSocket is lost, to say the
+// session ended rather than reconnect).
 func TestTheSession(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
 	address := server.Listener.Addr().String()
@@ -170,6 +173,71 @@ func TestTheSession(t *testing.T) {
 	header := <-seen
 	if header.Get("Authorization") != "Bearer the-daemons-token" || header.Get("Cookie") != "" || strings.Contains(header.Get("Sec-WebSocket-Protocol"), "bearer.") {
 		t.Errorf("comms-maild saw Authorization %q, Cookie %q, Sec-WebSocket-Protocol %q", header.Get("Authorization"), header.Get("Cookie"), header.Get("Sec-WebSocket-Protocol"))
+	}
+
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	logout := func(origin string) int {
+		request, _ := http.NewRequest(http.MethodPost, "http://"+address+"/logout", nil)
+		request.Header.Set("Origin", origin)
+		request.AddCookie(session)
+		response, err := noFollow.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if got := logout("http://evil.example"); got != http.StatusForbidden {
+		t.Errorf("another site's logout: %d", got)
+	}
+	if response, _ := get(t, "http://"+address+"/", session); response.StatusCode != http.StatusOK {
+		t.Errorf("the page after another site's logout: %d", response.StatusCode)
+	}
+	if got := logout("http://" + address); got != http.StatusSeeOther {
+		t.Errorf("logout: %d", got)
+	}
+	for _, path := range []string{"/", "/daemon"} {
+		if response, _ := get(t, "http://"+address+path, session); response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s after logout: %d, want 401", path, response.StatusCode)
+		}
+	}
+	if got := upgrade(t, address, "http://"+address, session); got != http.StatusUnauthorized {
+		t.Errorf("the WebSocket after logout: %d", got)
+	}
+}
+
+// TestThePageCanSignOut: the built page has a Sign out item (id sign-out,
+// named "Sign out", no form: the page POSTs /logout itself, then shows the
+// notice whatever the answer) and a notice for a session that ended, naming
+// the command that opens a new one (comms-mail-wui open), which the page
+// shows in place of reconnecting when its WebSocket is lost and the page
+// itself is refused.
+func TestThePageCanSignOut(t *testing.T) {
+	index, err := fs.ReadFile(frontend.Files, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := fs.ReadFile(frontend.Files, "app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<button type="button" class="quiet" id="sign-out" title="End this browser's session">Sign out</button>`,
+		`<section id="session-ended" class="ended" role="alert" aria-labelledby="ended-title" hidden>`,
+		`<h2 id="ended-title">Session ended</h2>`,
+		`<p>This page's session has ended. To open a new one, run <code>comms-mail-wui open</code> in a terminal.</p>`,
+	} {
+		if !strings.Contains(string(index), want) {
+			t.Errorf("index.html has no %s", want)
+		}
+	}
+	if strings.Contains(string(index), `action="/logout"`) {
+		t.Error("index.html still signs out by a form, which leaves the page for the 303")
+	}
+	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("app.js has no %s", want)
+		}
 	}
 }
 

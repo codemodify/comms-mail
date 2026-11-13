@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-13, R84 adopted and R28 closed as decided; see the last sections at the end)
+# Handover: comms-mail (as of 2026-11-13, R84 adopted, R28 closed as decided, the WUI's Sign out and "Session ended"; see the last sections at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -854,3 +854,43 @@ mailtui's Start).
 - GitHub's dev is still 9a2fd82 of 2026-10-23, which holds email-clients-report/: the rewrite does not reach it. What to do there is the owner's.
 - .git: 25.6 MB -> 4.0 MB (after `git gc --prune=now`).
 - Checked: `git log --all -- <path>` empty for every removed path, no object of theirs reachable; go build and go vet on linux, windows, darwin, freebsd pass (only documents were removed; no Go file names them).
+
+## WUI sign out, 2026-11-13 (suite queue item 4)
+- **The item:** the header's "Sign out" (nav.actions, after Help) is now a
+  button (`id="sign-out"`, its text its accessible name, no keyboard
+  shortcut). It used to be `<form action="/logout">`, which left the page
+  for Launch's 303. The page POSTs /logout itself (same origin, credentials
+  same-origin, redirect manual) and then shows the ended notice whatever
+  the answer.
+- **The ended notice:** `#session-ended` (a section, role="alert", in
+  mailwui/web/index.html, styled `.ended` in app.css): "Session ended" and
+  "This page's session has ended. To open a new one, run `comms-mail-wui
+  open` in a terminal." The program's subcommand is `open`. When it shows,
+  the header, main, footer (with its "connecting…"), toast and skip link
+  are hidden, and the dialogs closed.
+- **How an ended session is detected** (web/src/main.ts, "the session"):
+  connect's `onStatus`. On "waiting" or "closed" the page probes
+  `fetch("/", {cache: "no-store", redirect: "manual"})` beside its
+  checkDaemon. A 401, a 403 or an opaque redirect means the session ended.
+  The page then aborts connect's `signal` (no more dials), closes the
+  connection, drops its Mail client and clears the refresh, OAuth-poll and
+  toast timers; `run` and the keys do nothing after that. Any other answer,
+  or a network error, keeps the existing reconnect and "can't reach
+  comms-maild" words. That covers signed out here or in another tab (the
+  session's end closes the proxied WebSocket), comms-mail-wui restarted,
+  and an expired session.
+- **Bundle:** first checked that the old source rebuilds the committed
+  frontend/ byte for byte with web/build.sh (tsc and esbuild, offline,
+  app-client-typescript 9f36d67), then rebuilt with it.
+- **Tests:** mailwui TestThePageCanSignOut (the embedded page has the item,
+  no logout form, the notice's exact text naming `comms-mail-wui open`, and
+  app.js POSTs /logout and probes with redirect manual; fails 10 ways on the
+  old page). TestTheSession now also covers logout: another site's 403, the
+  page's 303, then /, /daemon and the WebSocket are 401. e2e
+  TestTheWebUIReachesTheDaemon: the real comms-mail-wui serves the item and
+  the notice, and its POST /logout ends the session (/ 401 after it).
+- Checks: go vet ./... on linux, windows, darwin, freebsd (clean);
+  go test -race of mailwui (its Node test of the stub against a real
+  comms-maild included) and e2e, one at a time (pass). Not run: a browser.
+  The coordinator's round (desk VM) drives it with wuib's mail.mjs, which
+  now calls common.mjs's signout.

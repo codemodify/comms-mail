@@ -55,7 +55,12 @@ header.bar h1.app { font-size: 17px; margin: 0 6px 0 0; }
 .check { display: flex; gap: 6px; align-items: center; }
 .small { font-size: 13px; color: var(--muted); white-space: nowrap; }
 nav.actions { display: flex; gap: 4px; flex-wrap: wrap; }
-form.logout { display: inline; margin: 0; }
+
+/* the session ended (signed out, here or elsewhere; comms-mail-wui restarted;
+   expired): the notice in place of the window */
+.ended { grid-row: 1 / -1; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--muted); }
+.ended h2 { color: var(--text); margin: 0 0 8px; }
+.ended code { font-family: var(--mono); background: var(--side); color: var(--text); padding: 2px 6px; border-radius: 4px; }
 
 main { display: grid; grid-template-columns: minmax(180px, 240px) minmax(280px, 420px) 1fr; min-height: 0; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: auto 34% 1fr; } }

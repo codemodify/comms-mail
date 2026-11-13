@@ -21,7 +21,7 @@
       <button type="button" class="quiet" id="act-fetch" title="Get messages ($)">Get messages</button>
       <button type="button" class="quiet" id="act-accounts" title="Accounts (A)" aria-haspopup="dialog">Accounts</button>
       <button type="button" class="quiet" id="act-help" title="Keyboard shortcuts (?)" aria-haspopup="dialog">Help</button>
-      <form class="logout" method="post" action="/logout"><button type="submit" class="quiet" title="End this browser's session">Sign out</button></form>
+      <button type="button" class="quiet" id="sign-out" title="End this browser's session">Sign out</button>
     </nav>
   </header>
 
@@ -183,6 +183,13 @@
       <div class="buttons"><button type="button" data-close>Close</button></div>
     </div>
   </dialog>
+
+  <section id="session-ended" class="ended" role="alert" aria-labelledby="ended-title" hidden>
+    <div>
+      <h2 id="ended-title">Session ended</h2>
+      <p>This page's session has ended. To open a new one, run <code>comms-mail-wui open</code> in a terminal.</p>
+    </div>
+  </section>
 
   <div id="toast" role="alert" aria-live="assertive"></div>
   <script type="module" src="app.js"></script>

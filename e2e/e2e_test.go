@@ -9,6 +9,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -166,7 +167,8 @@ func TestTheDaemonSyncsReadsSendsAndUndoes(t *testing.T) {
 // TestTheWebUIReachesTheDaemon: comms-mail-wui, started as a user starts
 // it, gives a link good once; with it a browser has a session, the page,
 // and its WebSocket through to comms-maild (which takes the web UI's
-// token, from the file beside the socket, and the page's origin).
+// token, from the file beside the socket, and the page's origin). The
+// page has its Sign out item, and POST /logout ends the session.
 func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	r := start(t)
 	wui := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-wui", buildFlags...)
@@ -220,6 +222,42 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	refused.Body.Close()
 	if refused.StatusCode != http.StatusForbidden {
 		t.Fatalf("another site's page: %s", refused.Status)
+	}
+
+	// the page served has its Sign out item and the notice naming this
+	// program's open; POST /logout ends the session: the page is refused
+	pageRequest, _ := http.NewRequest(http.MethodGet, "http://"+r.wui+"/", nil)
+	pageRequest.AddCookie(session)
+	page, err := http.DefaultClient.Do(pageRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	for _, want := range []string{`id="sign-out"`, ">Sign out<", `id="session-ended"`, "Session ended", "<code>comms-mail-wui open</code>"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("the page has no %s", want)
+		}
+	}
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	logoutRequest, _ := http.NewRequest(http.MethodPost, "http://"+r.wui+"/logout", nil)
+	logoutRequest.Header.Set("Origin", "http://"+r.wui)
+	logoutRequest.AddCookie(session)
+	logout, err := noFollow.Do(logoutRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logout.Body.Close()
+	if logout.StatusCode != http.StatusSeeOther {
+		t.Errorf("logout: %s", logout.Status)
+	}
+	after, err := http.DefaultClient.Do(pageRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.Body.Close()
+	if after.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the page after logout: %s, want 401", after.Status)
 	}
 }
 

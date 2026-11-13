@@ -46,6 +46,7 @@ function words(error: unknown): string {
 }
 
 async function run<T>(what: string, work: (m: Mail) => Promise<T>): Promise<T | undefined> {
+	if (ended) return undefined;
 	if (!mail) {
 		toast(`${what}: not connected to comms-maild`);
 		return undefined;
@@ -804,6 +805,7 @@ function typing(target: EventTarget | null): boolean {
 }
 
 document.addEventListener("keydown", (e) => {
+	if (ended) return;
 	const writing = $<HTMLDialogElement>("dlg-write").open;
 	if (writing) {
 		if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -994,7 +996,7 @@ async function checkDaemon(): Promise<void> {
 		const answer = await fetch("/daemon", { cache: "no-store" });
 		if (!answer.ok) return;
 		const daemon = (await answer.json()) as { state: string; error?: string };
-		if (up) return;
+		if (up || ended) return;
 		if (daemon.state === "starting") link = { text: "starting comms-maild…", problem: false };
 		else if (daemon.state === "failed") link = { text: (daemon.error ?? "comms-maild could not be started") + " — trying again", problem: true };
 		else return;
@@ -1003,6 +1005,69 @@ async function checkDaemon(): Promise<void> {
 		// the server itself is away: the connection's own words stay
 	}
 }
+
+// --- the session -------------------------------------------------------------------
+//
+// The page is let in by comms-mail-wui's session. Sign out ends it (POST
+// /logout); it also ends in another tab, when comms-mail-wui restarts (the
+// cookie is unknown to it then) or when it expires. Each time the WebSocket
+// is lost the page asks for itself again: a 401 or 403 (or a redirect, to a
+// sign-in) means the session ended, and the page stops reconnecting and says
+// how to open a new one; anything else means comms-maild or the connection
+// is down, and the page reconnects as before.
+
+let ended = false;
+const stopConnecting = new AbortController();
+let live: Connection | undefined;
+let probing = false;
+
+async function sessionGone(): Promise<boolean> {
+	try {
+		const answer = await fetch("/", { cache: "no-store", redirect: "manual" });
+		return answer.status === 401 || answer.status === 403 || answer.type === "opaqueredirect";
+	} catch {
+		return false; // comms-mail-wui itself is away: not known to have ended
+	}
+}
+
+async function checkSession(): Promise<void> {
+	if (ended || probing) return;
+	probing = true;
+	try {
+		if (await sessionGone()) sessionEnded();
+	} finally {
+		probing = false;
+	}
+}
+
+function sessionEnded(): void {
+	if (ended) return;
+	ended = true;
+	stopConnecting.abort();
+	void live?.close().catch(() => {});
+	mail = undefined;
+	clearTimeout(refreshing);
+	clearInterval(oauthTimer);
+	clearTimeout(toastTimer);
+	for (const dialog of document.querySelectorAll("dialog")) dialog.close();
+	for (const part of document.querySelectorAll<HTMLElement>("body > header, body > main, body > footer, #toast, .skip")) part.hidden = true;
+	$("st-link").textContent = "";
+	$("session-ended").hidden = false;
+	document.title = "Session ended · Mail";
+}
+
+// signOut ends the session, then says so whatever the answer: the session is
+// over either way.
+async function signOut(): Promise<void> {
+	($("sign-out") as HTMLButtonElement).disabled = true;
+	try {
+		await fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store" });
+	} catch {
+		// over either way
+	}
+	sessionEnded();
+}
+$("sign-out").addEventListener("click", () => void signOut());
 
 let refreshing = 0;
 function onEvent(data: EventData, name: string): void {
@@ -1034,18 +1099,26 @@ function start(): void {
 		url,
 		name: "web",
 		reconnect: true,
+		signal: stopConnecting.signal,
 		onConnected: (connection: Connection) => {
+			live = connection;
+			if (ended) return;
 			mail ??= newMail(connection);
 		},
 		onStatus: (s) => {
+			if (ended) return;
 			link = statusText(s);
 			up = s.phase === "connected";
 			drawStatus();
-			if (!up && s.phase !== "connecting") void checkDaemon();
+			if (!up && s.phase !== "connecting") {
+				void checkSession();
+				void checkDaemon();
+			}
 		},
 		// comms-maild keeps no events for a client away: at each connection
 		// the page reads everything again
 		onReload: (connection: Connection) => {
+			if (ended) return Promise.resolve(undefined);
 			mail ??= newMail(connection);
 			return reloadAll().then(() => undefined);
 		},
@@ -1057,7 +1130,11 @@ function start(): void {
 			"mail.progress": (d) => onEvent(d, "mail.progress"),
 			"mail.pending": (d) => onEvent(d, "mail.pending"),
 		}),
+	}).then((connection) => {
+		live = connection;
+		if (ended) void connection.close().catch(() => {});
 	}).catch((error) => {
+		if (ended) return;
 		link = {
 			text: error instanceof RefusedError ? "comms-maild refused this page: is its token the one this server presents?" : words(error),
 			problem: true,
