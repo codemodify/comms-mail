@@ -65,7 +65,6 @@ app's own, on the standard library and a few third-party modules (see
 | `internal/svtest` | a fake secretvault for tests |
 | `tools/testenv.sh` | runs a command with no display, a private D-Bus bus that starts no services, and temp XDG folders |
 | `docs/` | `mail.md`, `tray.md`, `testing.md`, `security/` (the security primer, also as PDF and HTML), `screenshots/mail.png` |
-| `email-clients-report/` | research: mail client layouts 1971–2026, 79 screenshots of about 70 clients. Many images are not freely licensed: keep it private |
 | `BACKLOG.md` | the polish list, by area, including what the 2026-10-23 end-to-end run found |
 | `Makefile` | `build` (bin/ and the icon packs into share/), `install`, `test`, `vet`, `clean`, and `workspace` (writes go.work, see below) |
 
@@ -836,3 +835,22 @@ mailtui's Start).
   xn-- unless they decode IDN); (c) as typed, and A-labels only on a
   retry after ErrNoUTF8 (needs the message built again, not possible for
   a signed or encrypted one). Recommended: (a) for now, (c) later.
+
+## History rewrite, 2026-11-13 (the owner: "Yes, now, with backups")
+- **Removed from every commit** (all branches and refs, git-filter-repo
+  `--invert-paths`): email-clients-report/ (the whole folder: index.md and its screenshots, 86 paths over its history). The commit that only added it (b5ea593, 2026-10-06) is gone (empty).
+- **Backup** of the whole history before it: `/tmp/claude-1000/-home-user-go-src-github-com-codemodify/7b809a20-a0ed-4fba-a142-31a73b50fbf4/scratchpad/history-backup/comms-mail.bundle`
+  (`git bundle create --all`, verified with `git bundle verify` and a
+  mirror clone's fsck; checksums in bundles.sha256; the refs before in
+  comms-mail-refs-before.txt). `git clone comms-mail.bundle` restores it.
+  The folder is under /tmp: copy it somewhere kept before tmp cleaning.
+- **Every commit ID changed** (dev was c0f4bf5, is 89358d9 before this
+  section's commit). Commit IDs quoted above this section, in
+  suite-handover.md and in goframework.io's app-requests.md predate the
+  rewrite: translate them with `/tmp/claude-1000/-home-user-go-src-github-com-codemodify/7b809a20-a0ed-4fba-a142-31a73b50fbf4/scratchpad/history-backup/comms-mail-commit-map.txt`
+  (old new, one commit a line; filter-repo's own map).
+- origin re-added with its URL as it was; the remote-tracking refs are
+  gone (filter-repo drops them).
+- GitHub's dev is still 9a2fd82 of 2026-10-23, which holds email-clients-report/: the rewrite does not reach it. What to do there is the owner's.
+- .git: 25.6 MB -> 4.0 MB (after `git gc --prune=now`).
+- Checked: `git log --all -- <path>` empty for every removed path, no object of theirs reachable; go build and go vet on linux, windows, darwin, freebsd pass (only documents were removed; no Go file names them).
