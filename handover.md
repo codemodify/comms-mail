@@ -907,3 +907,13 @@ mailtui's Start).
 - Tests (stand-ins for manage.New/Open/System and the socket check: the user's service manager is never reached): cmd/comms-maild TestInstallService, TestInstallServiceWithADaemonRunning, TestInstallServiceWithoutRestarts (R173), TestTheServiceOnLaunchd (the workaround; launchd's Render: RunAtLoad, no KeepAlive), TestUninstallServiceNotInstalled, TestTheSystemdUnit (systemd's Render, nothing written). mailcore's TestInstallServiceSystemd and TestInstallServiceAutostartWithoutSystemd are gone with the code. docs/mail.md's "Starting the daemon" says what install makes per system.
 - Size: comms-maild stripped linux/amd64 19.33 -> 19.68 MB (+344 kB: manage's systemd, OpenRC and SysV backends, as office-calculatord's +323 kB).
 - Not run: a real install against a service manager (no user manager is touched on the host; a VM round could: desk for systemd --user, the Mac for launchd).
+
+## the folders, 2026-11-13 (suite-handover 6c, the owner's decision)
+goframework's UserPlaces now keeps every app in ~/.config/<app> and
+~/.data/<app> on every system (vfs-source-disk 8ca9fc0), the decision
+comms-mail already followed (mailcore.ConfigDir, DataDir). Not changed:
+ConfigDir still honours XDG_CONFIG_HOME (UserPlaces no longer does);
+IsolateTestEnv and several mailui tests isolate mailui.json through it, so
+dropping it means IsolateTestEnv sets HOME first. The share folder for
+icon packs ($XDG_DATA_HOME/comms-mail, an install location) and the other
+clients' folders read by the importers stay as they are.
