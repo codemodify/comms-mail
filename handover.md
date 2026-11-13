@@ -911,9 +911,24 @@ mailtui's Start).
 ## the folders, 2026-11-13 (suite-handover 6c, the owner's decision)
 goframework's UserPlaces now keeps every app in ~/.config/<app> and
 ~/.data/<app> on every system (vfs-source-disk 8ca9fc0), the decision
-comms-mail already followed (mailcore.ConfigDir, DataDir). Not changed:
-ConfigDir still honours XDG_CONFIG_HOME (UserPlaces no longer does);
-IsolateTestEnv and several mailui tests isolate mailui.json through it, so
-dropping it means IsolateTestEnv sets HOME first. The share folder for
+comms-mail already followed (mailcore.ConfigDir, DataDir). The share folder for
 icon packs ($XDG_DATA_HOME/comms-mail, an install location) and the other
 clients' folders read by the importers stay as they are.
+
+**Done 2026-11-13 (suite item 6d), fbb86a8:** ConfigDir and DataDir are
+UserPlaces' Config and Data (`mailcore.PlacesName` "comms-mail"; the
+TempDir fallback kept for a process with no home); XDG_CONFIG_HOME moves
+nothing; COMMS_MAIL_CONFIG and COMMS_MAIL_DATA as before. IsolateTestEnv
+and IsolateTestEnvTB move HOME and USERPROFILE to `<dir>/home` (every
+test package with a TestMain calls the first; XDG_CONFIG_HOME stays for
+desktop-ui's look.json, which still follows it). mailui's tests that
+wanted settings of their own call `isolateConfig(t)` / `isolateConfigAt`
+(main_test.go: XDG_CONFIG_HOME, HOME, USERPROFILE to one folder).
+Checked: every test package under a decoy HOME (go run with HOME at an
+empty scratch folder, GOPATH/GOCACHE the real ones), which held nothing
+of comms-mail's after; the real ~/.config/comms-mail and
+~/.data/comms-mail unchanged; `go test -race` of mailcore, mailui (whole,
+169 s), mailtui, mailwui, cmd/comms-maild; e2e (no -race); vet linux,
+windows, darwin, freebsd. No migration (the owner: nothing released, and
+the default was already ~/.config/comms-mail unless XDG_CONFIG_HOME was
+set).
