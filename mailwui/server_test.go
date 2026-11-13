@@ -239,7 +239,21 @@ func TestThePageCanSignOut(t *testing.T) {
 			t.Errorf("app.js has no %s", want)
 		}
 	}
+	// The notice comes on the click, not after the answer: the handler fires
+	// the logout (keepalive, not awaited, its failure dropped) and ends the
+	// page's session in its next statement.
+	if !signOutAtOnce.MatchString(string(script)) {
+		t.Errorf("app.js's Sign out does not fire the logout and end the page at once")
+	}
+	if strings.Contains(string(script), `await fetch("/logout"`) {
+		t.Errorf("app.js's Sign out waits for the logout's answer")
+	}
 }
+
+// signOutAtOnce is Sign out's click handler in the minified app.js: the
+// logout fetched with keepalive, its promise's failure dropped, then a call
+// (the page's end) right after, nothing chained to the answer.
+var signOutAtOnce = regexp.MustCompile(`"sign-out"\)\.addEventListener\("click",\(\)=>\{fetch\("/logout",\{[^}]*keepalive:!0[^}]*\}\)\.catch\(\(\)=>\{\}\),\w+\(\)\}\)`)
 
 // TestThePolicyIsStrict: the page's policy runs only its own scripts and
 // styles, nothing inline, frames of its own origin only; a message's frame
