@@ -932,3 +932,9 @@ of comms-mail's after; the real ~/.config/comms-mail and
 windows, darwin, freebsd. No migration (the owner: nothing released, and
 the default was already ~/.config/comms-mail unless XDG_CONFIG_HOME was
 set).
+
+## 2026-11-13: goframework fonts (fonts.md 2.3), step A and B (one commit)
+- **WUI fonts (step A):** the web UI serves goframework's graphics-fonts/webfonts under /fonts/ (mailwui/server.go): each face of `webfonts.Default()` (GoFrameworkUI-* and GoFrameworkCode-*, Regular, Italic, Bold, Bold Italic; font/woff2, cached a year) and `/fonts/fonts.css`, the `webfonts.CSS("/fonts/", faces)` @font-face rules (no-cache). The page links it (`<link rel="stylesheet" href="fonts/fonts.css">`) and names "GoFramework UI" first in its UI stacks and "GoFramework Code" first in its monospaced ones (mailwui/web/index.html and app.css; the copy under the embedded frontend folder is the same file, as build.sh copies it: no bundle rebuilt). Policy's font-src and style-src 'self' hold them; a message's HTML frame (HTMLPolicy) is unchanged. Test: mailwui TestThePagesFonts.
+- **monospace (step B):** mailui/mono.go imports `goframework.io/desktop-ui/fonts/monospace` (GoFramework Code) in place of the deprecated `jetbrainsmono` alias; the Source tab's status ("Source  ·  GoFramework Code") and Message Source's About text name the new face.
+- mailui's tests not run (the bus, as before); vet covers it.
+- Checked: vet on linux, windows, darwin, freebsd (./...); `go test -race`, one package at a time, of every package the change reaches and the handover calls safe: all pass; no font-only failures.

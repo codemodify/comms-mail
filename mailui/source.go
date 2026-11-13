@@ -13,7 +13,7 @@ import (
 )
 
 // OpenMessageSource is Thunderbird View → Message Source (Ctrl+U):
-// a read-only, selectable, JetBrains Mono window of the stored RFC822.
+// a read-only, selectable, GoFramework Code window of the stored RFC822.
 func OpenMessageSource(a *ui.Application, msg mailcore.Message, rfc822 string) (*ui.Window, error) {
 	title := "Message Source"
 	if subj := strings.TrimSpace(msg.Subject); subj != "" {
@@ -49,7 +49,7 @@ func MessageSourceApp(win *ui.Window, msg mailcore.Message, rfc822 string) widge
 			widgets.ItemIcon(style.IconInfo, "About Message Source", func() {
 				widgets.Info(win.Content(), "Message Source",
 					"Raw RFC822 as stored by comms-maild (IMAP FETCH / .eml).\n"+
-						"JetBrains Mono, read-only, selectable.",
+						"GoFramework Code, read-only, selectable.",
 					nil)
 			}),
 		),

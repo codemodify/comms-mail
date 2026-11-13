@@ -152,7 +152,7 @@ func newReader(s *session) *reader {
 	r.tabs.OnChange = func(i int) {
 		switch i {
 		case readerTabSource:
-			s.mark("Source  ·  JetBrains Mono")
+			s.mark("Source  ·  GoFramework Code")
 			r.loadSource()
 		case readerTabMarkdown:
 			s.mark("Markdown")
