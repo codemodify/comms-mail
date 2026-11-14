@@ -42,7 +42,9 @@ front ends, since 474161c; until then the app's own NDJSON JSON-RPC):
 - `comms-mail-wui`, the web UI's server (mailwui) and its page
   (mailwui/web, TypeScript).
 - `comms-mail-demo`: the daemon and the window in one process, over a
-  temp socket, against a seeded in-memory store.
+  temp socket, against a seeded in-memory store. Not part of the release
+  (the owner's D7, 2026-11-13): `make build` and `make install` leave it
+  out, `make demo` builds it.
 
 The UI was ported from uitoolkit to goframework.io's desktop-ui on
 2026-10-23 (fe30fcf). The mail code was not ported: it is still the
@@ -169,7 +171,7 @@ Running, only when the owner asks (not done this session):
 ```sh
 COMMS_MAIL=memory bin/comms-maild &   # seeded in-memory store, Unix socket only
 bin/comms-mail                        # the window
-bin/comms-mail-demo                   # or both in one process, no account needed
+bin/comms-mail-demo                   # (make demo) both in one process, no account needed
 ```
 
 The socket is `$COMMS_MAIL_SOCK`, else `$XDG_RUNTIME_DIR/comms-maild.sock`.
@@ -938,3 +940,10 @@ set).
 - **monospace (step B):** mailui/mono.go imports `goframework.io/desktop-ui/fonts/monospace` (GoFramework Code) in place of the deprecated `jetbrainsmono` alias; the Source tab's status ("Source  ·  GoFramework Code") and Message Source's About text name the new face.
 - mailui's tests not run (the bus, as before); vet covers it.
 - Checked: vet on linux, windows, darwin, freebsd (./...); `go test -race`, one package at a time, of every package the change reaches and the handover calls safe: all pass; no font-only failures.
+
+## Release cleanups, 2026-11-13 (the owner's D6, D7)
+- D7: comms-mail-demo is not part of the release. The Makefile's build and
+  install make the four release programs (comms-maild, comms-mail,
+  comms-mail-tui, comms-mail-wui) and `make demo` makes the demo; the
+  README's table and build lines say so. The folder stays where it was,
+  and `go build ./...` and the tests still cover it.

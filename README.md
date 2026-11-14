@@ -19,7 +19,7 @@ owns the mail, and a UI process draws it.
 | **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
 | **`comms-mail-tui`** | The terminal UI: folders, messages, reading (HTML as text), Write, search, accounts, keyboard first with mutt's and aerc's keys (`?` lists them). The same API as the window: both may be open at once, and agree. |
 | **`comms-mail-wui`** | The web UI: its own program serving the page on the loopback interface and passing it on to comms-maild's WebSocket. A launch link (good once, ten minutes) gives a browser a session; the page's policy is strict (its own scripts and styles only); a message's HTML shows in a sandboxed frame that runs nothing and loads nothing from the network, its remote images fetched by comms-maild only when asked. |
-| **`comms-mail-demo`** | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. |
+| `comms-mail-demo` | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. A development aid, not part of the release: `make demo` builds it. |
 
 They talk goframework's application protocol (one API, `mailcore.Mail`,
 with a generated client) over a Unix socket; comms-mail-wui reaches the
@@ -62,7 +62,8 @@ with `GOPROXY=off`.
 git clone https://github.com/codemodify/comms-mail
 cd comms-mail
 make workspace  # go.work, against ~/go/src/goframework.io
-make            # bin/comms-maild, bin/comms-mail, bin/comms-mail-demo
+make            # bin/comms-maild, bin/comms-mail, bin/comms-mail-tui, bin/comms-mail-wui
+make demo       # bin/comms-mail-demo (not part of the release)
 ```
 
 The window is built with every desktop-ui theme engine

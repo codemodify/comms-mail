@@ -31,7 +31,7 @@ ICON_SETS ?= heroicons lucide material-symbols phosphor tabler
 ICONS      = goframework.io/desktop-ui-icons
 GOFRAMEWORK ?= $(HOME)/go/src/goframework.io
 
-.PHONY: all build icons install test vet clean workspace
+.PHONY: all build demo icons install test vet clean workspace
 
 all: build
 
@@ -40,8 +40,13 @@ build:
 	$(GO) build -o $(BIN)/comms-mail ./cmd/comms-mail
 	$(GO) build -o $(BIN)/comms-mail-tui ./cmd/comms-mail-tui
 	$(GO) build -o $(BIN)/comms-mail-wui ./cmd/comms-mail-wui
-	$(GO) build -o $(BIN)/comms-mail-demo ./cmd/comms-mail-demo
 	$(MAKE) --no-print-directory icons SHARE='$(SHARE)'
+
+# demo builds comms-mail-demo (the daemon and the window in one process,
+# over a seeded in-memory store): for trying it out and for screenshots.
+# It is not part of the release, so build and install leave it out.
+demo:
+	$(GO) build -o $(BIN)/comms-mail-demo ./cmd/comms-mail-demo
 
 # The module cache is read-only, so the copies are made writable for the
 # next build to replace.
@@ -55,7 +60,7 @@ icons:
 	echo "icons: $(ICON_SETS) from $$src -> $(SHARE)/icons"
 
 install:
-	$(GO) install ./cmd/comms-maild ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-wui ./cmd/comms-mail-demo
+	$(GO) install ./cmd/comms-maild ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-wui
 	@gobin=$$($(GO) env GOBIN); [ -n "$$gobin" ] || gobin=$$($(GO) env GOPATH)/bin; \
 	$(MAKE) --no-print-directory icons SHARE="$$gobin/../share/comms-mail"
 
