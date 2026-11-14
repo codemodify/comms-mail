@@ -22,15 +22,28 @@ type AccountEdit struct {
 	// user); empty keeps the one saved while the server and user are the
 	// same.
 	Password string `json:"password,omitempty"`
+	// IncomingTLS and SMTPTLS are the servers' connection security (ssl,
+	// starttls) when Find settings said it; "" lets the port say.
+	IncomingTLS string `json:"incomingTls,omitempty"`
+	SMTPTLS     string `json:"smtpTls,omitempty"`
+}
+
+// encryptedMode is mode when it is one with TLS, else "": a form never
+// asks for a server without encryption this way.
+func encryptedMode(mode string) string {
+	if m := TLSMode(mode); m == TLSImplicit || m == TLSStartTLS {
+		return mode
+	}
+	return ""
 }
 
 // NewAccountConfig is a new account of the form's fields.
 func NewAccountConfig(e AccountEdit) AccountConfig {
 	cfg := AccountConfig{
 		Name: e.Name, Address: e.Address, Protocol: NormalizeProtocol(e.Protocol),
-		SMTP: ServerConfig{Host: e.SMTP, User: e.User, Pass: e.Password},
+		SMTP: ServerConfig{Host: e.SMTP, User: e.User, Pass: e.Password, TLSMode: encryptedMode(e.SMTPTLS)},
 	}
-	in := ServerConfig{Host: e.Incoming, User: e.User, Pass: e.Password}
+	in := ServerConfig{Host: e.Incoming, User: e.User, Pass: e.Password, TLSMode: encryptedMode(e.IncomingTLS)}
 	if cfg.Protocol == ProtoPOP3 {
 		cfg.POP = in
 	} else {
@@ -48,25 +61,28 @@ func NewAccountConfig(e AccountEdit) AccountConfig {
 func EditedAccount(base AccountConfig, e AccountEdit) AccountConfig {
 	cfg := base
 	cfg.Name, cfg.Address, cfg.Protocol = e.Name, e.Address, NormalizeProtocol(e.Protocol)
-	server := func(prev ServerConfig, host, user, pass string) ServerConfig {
+	server := func(prev ServerConfig, host, user, pass, mode string) ServerConfig {
 		next := prev
 		if !strings.EqualFold(strings.TrimSpace(prev.Host), host) {
 			next.TLSMode, next.TLS, next.StartTLS = "", nil, nil
+		}
+		if m := encryptedMode(mode); m != "" {
+			next.TLSMode, next.TLS, next.StartTLS = m, nil, nil
 		}
 		next.Host, next.User, next.Pass = host, user, pass
 		return next
 	}
 	oldIn := base.Incoming()
 	if cfg.Protocol == ProtoPOP3 {
-		cfg.POP = server(base.POP, e.Incoming, e.User, e.Password)
+		cfg.POP = server(base.POP, e.Incoming, e.User, e.Password, e.IncomingTLS)
 	} else {
-		cfg.IMAP = server(base.IMAP, e.Incoming, e.User, e.Password)
+		cfg.IMAP = server(base.IMAP, e.Incoming, e.User, e.Password, e.IncomingTLS)
 	}
 	smtpUser, smtpPass := base.SMTP.User, ""
 	if base.SMTP.User == "" || strings.EqualFold(base.SMTP.User, oldIn.User) {
 		smtpUser, smtpPass = e.User, e.Password
 	}
-	cfg.SMTP = server(base.SMTP, e.SMTP, smtpUser, smtpPass)
+	cfg.SMTP = server(base.SMTP, e.SMTP, smtpUser, smtpPass, e.SMTPTLS)
 	cfg.Identities = append([]Identity(nil), base.Identities...)
 	for i, id := range cfg.Identities {
 		if strings.EqualFold(strings.TrimSpace(id.Address), strings.TrimSpace(base.Address)) {

@@ -282,6 +282,8 @@ Default when **no** config and `COMMS_MAIL` is unset: **empty** LocalStore (no d
 
 The wizard has an explicit **IMAP** / **POP3** choice (default IMAP). It guesses hosts from the email domain (`gmail.com` → `imap.gmail.com:993` / `pop.gmail.com:995` / `smtp.gmail.com:465`, Outlook/Hotmail, Yahoo, iCloud, Fastmail, Proton, else `imap.<domain>:993` / `pop.<domain>:995` / `smtp.<domain>:587`). You can still edit the hosts.
 
+**Find settings** asks for more, when you press it (the domain is looked up and the provider's web server asked, so neither happens by itself), and shows what it found to confirm or edit: the providers comms-mail knows (no network), then Thunderbird's autoconfig (`https://autoconfig.<domain>/mail/config-v1.1.xml`, then `https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`; https only), then RFC 6186's SRV records (`_imaps._tcp`, `_imap._tcp`, `_pop3s._tcp`, `_pop3._tcp`, `_submissions._tcp`, `_submission._tcp`, through goframework's networking-dns), then the domain's MX: a Google Workspace or Microsoft 365 domain gets its provider's servers and its sign-in; else `imap.`, `mail.`, `pop.`, `smtp.` of the domain and of the MX's domain are tried on their TLS ports. A server offered only without encryption is never chosen: it is left out and the note says so. The TLS mode found goes with the host while it is left as found (mailcore/autoconfig.go).
+
 **Test connection** dials the typed user/password and reports success or failure (which protocol worked, `host:port`, TLS mode: `ssl` / `starttls` / `plain`). After email + password are entered, a background auto-detect may also probe common `imap.` / `pop.` / `mail.` names on 993/143/995/110 (timeout + status line; it does not freeze the form).
 
 Type the incoming/SMTP password (masked field); **Save account** writes `protocol` plus `password` into `mail.json` (file mode `0600`). `passEnv` is optional fallback only. Account Central and Settings → Accounts show **IMAP** or **POP3** after save.
@@ -399,27 +401,15 @@ an attacker could complete the flow with their own code and attach their
 mailbox to the account. Provider error text echoed into the browser tab is
 HTML-escaped and served as `text/plain`.
 
-**Honest gap:** comms-mail does **not** ship Google or Microsoft client IDs. You must register an app and supply credentials:
+The release build carries comms-mail's own Google and Microsoft clients, so **Sign in with Google / Microsoft** works with nothing to type; your own app's client id (form, `COMMS_MAIL_OAUTH_*` variables or `~/.config/comms-mail/oauth-clients.json`) takes their place. What is registered, the scopes, and how the build injects the ids without them ever being in the repository: [oauth.md](oauth.md).
 
-| Provider | Register | Env (or wizard fields) |
-| --- | --- | --- |
-| Google | [Google Cloud Console](https://console.cloud.google.com/apis/credentials) — OAuth client (Desktop or Web). Redirect: `http://127.0.0.1:<port>/oauth/callback`. Scope: `https://mail.google.com/` | `COMMS_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `COMMS_MAIL_OAUTH_GOOGLE_CLIENT_SECRET` |
-| Microsoft | [Azure AD app registration](https://portal.azure.com/) — public client is fine. Redirect same loopback URL, or device code (no redirect). Scopes: `offline_access`, `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` | `COMMS_MAIL_OAUTH_MS_CLIENT_ID`, `COMMS_MAIL_OAUTH_MS_CLIENT_SECRET` (secret optional for public clients) |
-
-```bash
-export COMMS_MAIL_OAUTH_GOOGLE_CLIENT_ID='….apps.googleusercontent.com'
-export COMMS_MAIL_OAUTH_GOOGLE_CLIENT_SECRET='…'   # if the client is confidential
-go run ./cmd/comms-maild
-# UI: File → Add Account → Sign in with Google
-```
-
-Device flow: **Device code…** on the same dialog (useful when loopback cannot bind or the app only allows device).
+Device flow: **Device code…** on the same dialog (useful when loopback cannot bind, or over ssh). Microsoft only: Google gives Gmail's scope to no device client.
 
 ### Token storage
 
 Refresh/access tokens are **never** written to `mail.json`. They are kept beside the passwords, in the store you chose ([Where passwords are kept](#where-passwords-are-kept)). The OAuth **client id** (and secret, when the app is confidential) is stored with the token, so refreshing an hour later works even if the `COMMS_MAIL_OAUTH_*` variables are no longer exported.
 
-Expired access tokens are refreshed with the stored refresh token.
+Access tokens are refreshed a minute before they expire, once per account for every IMAP and SMTP connection waiting (auth-oauth2's Source), and a rotated refresh token is saved before use. A refresh token the provider no longer takes asks you to sign in again.
 
 ## Sync (IDLE / QRESYNC / CONDSTORE)
 
@@ -1067,7 +1057,7 @@ Known gaps:
 
 - BODYSTRUCTURE walker covers common multipart/alternative + mixed; exotic message/rfc822 nests may miss a part id. Part ids follow RFC 3501 section numbering (`1`, `1.1`, `2`) in both the parser and the walker — they used to disagree, and nested parts could collide.
 - HTML mail is **rendered** (desktop-ui-richtext's HTML subset) with clickable links; scripts, external CSS and remote images never load. A `text/plain` part, when present, is shown as text instead.
-- OAuth needs **your** Google/Microsoft app registration (no bundled client IDs). OAuth accounts are **IMAP + SMTP** only (not POP3).
+- OAuth uses the clients the release build carries ([oauth.md](oauth.md)), or your own. OAuth accounts are **IMAP + SMTP** only (not POP3).
 - IDLE watches Inbox + Sent, not every mailbox (others poll). POP3 has no IDLE (Get Messages / periodic Sync).
 - **POP3** is inbox retrieve only: no server folders, no server-side flags (read/starred are local), no MOVE/APPEND on the server, deletes stay local (server copy remains), no TOP preview. Sent goes out SMTP and is filed locally.
 - Sieve is not implemented (local Sorting Office rules only).
@@ -1095,7 +1085,7 @@ Events, to every front end, each a `mailcore.EventData`: `mail.changed`
 | Group | Methods |
 | --- | --- |
 | status | `Ping`, `Status` |
-| accounts | `Accounts`, `PutAccount` (a password left empty keeps the saved one), `AccountConfig` (without passwords), `DeleteAccount`, `TestAccount`, `ProbeHosts`, `GuessHosts`, `StartOAuth`, `PollOAuth`, `CancelOAuth` |
+| accounts | `Accounts`, `PutAccount` (a password left empty keeps the saved one), `AccountConfig` (without passwords), `DeleteAccount`, `TestAccount`, `ProbeHosts`, `GuessHosts`, `DiscoverHosts`, `StartOAuth`, `PollOAuth`, `CancelOAuth` |
 | folders | `Folders`, `VirtualFolders`, `Folder`, `CreateFolder`, `DeleteFolder`, `RenameFolder`, `MoveFolder` (IMAP `RENAME`), `CompactFolder` (`EXPUNGE`), `MarkFolderRead`, `FocusFolder` (IDLE on it), `Unread` (`""`: the total), `UnreadAll` |
 | reading | `Messages` (a folder's rows, filtered when a `filter` is given), `Search`, `SearchServer` (IMAP `UID SEARCH TEXT`, Gmail `X-GM-RAW`), `Message` (with its text), `Source`, `Raw`, `Part`, `PartBytes`, `OpenPart`, `InlineImages`, `FetchImages` (public http(s) addresses only, size and time bounded), `RemoteImageSenders`, `AllowRemoteImages` |
 | changing | `SetFlags`, `Move`, `Delete`, `Append`, `Update`, `Fetch`, `Sync`, `SetOnline` (going online flushes the Outbox), `Outbox`, `FlushOutbox`, `ApplyRules` |
@@ -1219,7 +1209,7 @@ GOFRAMEWORK_DESKTOP_UI_SCENE=auto go run ./cmd/comms-mail
 
 - **VIP** — open a Kai / Thunderbird Team message → Message → Add sender to VIP (Menu → Notify can restrict alerts to VIP senders; no VIP folder in the tree).
 - **Threading** — View → Threaded; look for “Thread: lunch plans (3)”. Message → Mute Thread.
-- **OAuth** — File → Add Account, enter a Gmail/Outlook address (hosts fill in), paste your client id, Sign in with Google / Microsoft. Approve in the browser (or use Device code). Then Get Messages.
+- **OAuth** — File → Add Account, enter a Gmail/Outlook address (hosts fill in), Sign in with Google / Microsoft (a build without comms-mail's clients wants your client id: [oauth.md](oauth.md)). Approve in the browser (or use Device code, Microsoft). Then Get Messages.
 
 ## Screenshots
 

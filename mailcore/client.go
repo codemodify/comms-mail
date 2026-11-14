@@ -998,6 +998,11 @@ func (c *Client) GuessHosts(address string) (GuessedHosts, error) {
 	return call(c, callTimeout, func(ctx context.Context, api Mail) (GuessedHosts, error) { return api.GuessHosts(ctx, address) })
 }
 
+// DiscoverHosts finds address's servers (DiscoverAccount, in comms-maild).
+func (c *Client) DiscoverHosts(address string) (Discovery, error) {
+	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) (Discovery, error) { return api.DiscoverHosts(ctx, address) })
+}
+
 func (c *Client) TestAccount(req ProbeRequest) (ProbeResult, error) {
 	return call(c, slowCallTimeout, func(ctx context.Context, api Mail) (ProbeResult, error) { return api.TestAccount(ctx, req) })
 }

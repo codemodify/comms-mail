@@ -68,8 +68,10 @@ func (u *UI) removeAccount(a mailcore.Account) {
 }
 
 // accountForm adds an account (base nil) or edits base: the hosts are
-// guessed from the address, Test tries them, Save keeps them; a password
-// left empty keeps the one saved.
+// guessed from the address, Find asks the provider and the domain's DNS
+// (comms-maild's DiscoverHosts) and shows what it found to check or edit,
+// Test tries them, Save keeps them; a password left empty keeps the one
+// saved.
 func (u *UI) accountForm(base *mailcore.AccountConfig) {
 	editing := base != nil
 	start := mailcore.AccountConfig{}
@@ -129,6 +131,14 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 		}
 		note.SetText(text)
 	}
+	// what Find found: its TLS modes go with the hosts left as found
+	var found struct{ in, inMode, smtp, smtpMode string }
+	foundMode := func(host, foundHost, mode string) string {
+		if foundHost != "" && strings.EqualFold(strings.TrimSpace(host), foundHost) {
+			return mode
+		}
+		return ""
+	}
 	address.OnFocusLost(func(string) { guess() })
 	protocol.OnChange(func(any) { guess() })
 	edits := func() mailcore.AccountEdit {
@@ -140,12 +150,44 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 			Name: strings.TrimSpace(name.Text()), Address: strings.TrimSpace(address.Text()), Protocol: proto,
 			Incoming: strings.TrimSpace(incoming.Text()), SMTP: strings.TrimSpace(smtp.Text()),
 			User: strings.TrimSpace(user.Text()), Password: password.Text(),
+			IncomingTLS: foundMode(incoming.Text(), found.in, found.inMode),
+			SMTPTLS:     foundMode(smtp.Text(), found.smtp, found.smtpMode),
 		}
 		if editing {
 			e.ID = base.ID
 		}
 		return e
 	}
+	form.AddButton("Find", func() {
+		addr := strings.TrimSpace(address.Text())
+		if !strings.Contains(addr, "@") {
+			note.SetText("Type the address first.")
+			return
+		}
+		note.SetText("Looking up the settings…")
+		u.async(func() (any, error) { return u.cli.DiscoverHosts(addr) }, func(v any, err error) {
+			if err != nil {
+				note.SetText("Find: " + err.Error())
+				return
+			}
+			d := v.(mailcore.Discovery)
+			if d.Found() {
+				in, out := d.Incoming[0], d.Outgoing[0]
+				if in.Protocol == mailcore.ProtoPOP3 {
+					protocol.SetValue("POP3")
+				} else {
+					protocol.SetValue("IMAP")
+				}
+				incoming.SetText(in.Host)
+				smtp.SetText(out.Host)
+				if in.User != "" {
+					user.SetText(in.User)
+				}
+				found.in, found.inMode, found.smtp, found.smtpMode = in.Host, in.TLSMode, out.Host, out.TLSMode
+			}
+			note.SetText(d.Summary())
+		})
+	})
 	form.AddButton("Test", func() {
 		e := edits()
 		note.SetText("Testing…")

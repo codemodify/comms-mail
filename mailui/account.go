@@ -71,7 +71,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	start := mailcore.AccountConfig{IMAP: mailcore.ServerConfig{Host: "imap.example.com:993"},
 		SMTP: mailcore.ServerConfig{Host: "smtp.example.com:587"}}
 	passHint := "Password or app password"
-	hintText := "Type an email — IMAP is guessed from the domain. Switch to POP3 or use Test connection."
+	hintText := "Type an email, then Find settings: comms-mail asks the provider and the domain's DNS. Or type the servers."
 	if editing {
 		start = *base
 		passHint = "Leave empty to keep the saved password"
@@ -83,20 +83,28 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	smtpHost := widgets.NewTextField(start.SMTP.Host, "smtp.host:587", nil)
 	user := widgets.NewTextField(start.Incoming().User, "Username (defaults to address)", nil)
 	pass := widgets.NewPasswordField(passHint, nil)
-	clientID := widgets.NewTextField("", "OAuth client id (required for Google/Microsoft)", nil)
-	clientSecret := widgets.NewPasswordField("OAuth client secret (optional for public clients)", nil)
+	clientID := widgets.NewTextField("", "Leave empty to use comms-mail's", nil)
+	clientSecret := widgets.NewPasswordField("Only with your own client id, if it has one", nil)
 	inLabel := widgets.NewLabel("IMAP host")
 	hint := widgets.NewLabel(hintText)
 	oauthNote := widgets.NewLabel(
 		"Passwords and sign-ins are kept encrypted, locked with your passphrase.\n" +
-			"OAuth (Google / Microsoft) is IMAP + SMTP only.\n" +
-			"Redirect: http://127.0.0.1:<port>/oauth/callback (loopback) or device code.\n" +
-			"Or set COMMS_MAIL_OAUTH_GOOGLE_CLIENT_ID / COMMS_MAIL_OAUTH_MS_CLIENT_ID.\n" +
+			"Sign in with Google or Microsoft opens your browser; nothing to type here.\n" +
+			"Your own OAuth app instead: its client id above, redirect http://127.0.0.1/oauth/callback.\n" +
 			"Optional: COMMS_MAIL_PASS / passEnv still works if the password field is empty.",
 	)
 	status := widgets.NewStatusBar("IMAP or POP3 · Test connection · typed password or OAuth", mailcore.ConfigPath(), mailcore.Version)
 
 	var applyingProbe bool
+	// what Find settings found: its TLS modes go with the hosts while
+	// they are left as found
+	var found struct{ in, inMode, smtp, smtpMode string }
+	foundMode := func(host, foundHost, mode string) string {
+		if foundHost != "" && strings.EqualFold(strings.TrimSpace(host), foundHost) {
+			return mode
+		}
+		return ""
+	}
 	var detectGen atomic.Uint64
 	var proto *widgets.RadioGroup
 
@@ -167,6 +175,45 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 		if win != nil {
 			win.RequestLayout()
 		}
+	}
+	applyDiscovery := func(d mailcore.Discovery) {
+		if d.Found() {
+			in, out := d.Incoming[0], d.Outgoing[0]
+			applyingProbe = true
+			if in.Protocol == mailcore.ProtoPOP3 {
+				proto.Select(1)
+			} else {
+				proto.Select(0)
+			}
+			applyingProbe = false
+			updateIncomingLabel()
+			incoming.SetText(in.Host)
+			smtpHost.SetText(out.Host)
+			if in.User != "" {
+				user.SetText(in.User)
+			}
+			found.in, found.inMode, found.smtp, found.smtpMode = in.Host, in.TLSMode, out.Host, out.TLSMode
+		}
+		hint.SetText(d.Summary())
+		status.Set(0, "Find settings: "+mailcore.DiscoverySourceLabel(d.Source))
+		if win != nil {
+			win.RequestLayout()
+		}
+	}
+	findSettings := func() {
+		email := strings.TrimSpace(addr.Text)
+		if !strings.Contains(email, "@") {
+			widgets.Warn(win.Content(), "Find settings", "Enter the email address first.", nil)
+			return
+		}
+		status.Set(0, "Looking up the settings for "+email+"…")
+		go func() {
+			d, err := cli.DiscoverHosts(email)
+			if err != nil {
+				d = mailcore.Discovery{Address: email, Notes: []string{err.Error()}}
+			}
+			postUI(a, func() { applyDiscovery(d) })
+		}()
 	}
 	runProbe := func(auto bool, fromDetect uint64) {
 		email := strings.TrimSpace(addr.Text)
@@ -249,13 +296,15 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	formConfig := func() mailcore.AccountConfig {
 		if editing {
 			return mailcore.EditedAccount(*base, mailcore.AccountEdit{
-				Name:     strings.TrimSpace(name.Text),
-				Address:  strings.TrimSpace(addr.Text),
-				Protocol: selectedProto(),
-				Incoming: strings.TrimSpace(incoming.Text),
-				SMTP:     strings.TrimSpace(smtpHost.Text),
-				User:     strings.TrimSpace(user.Text),
-				Password: pass.Text,
+				Name:        strings.TrimSpace(name.Text),
+				Address:     strings.TrimSpace(addr.Text),
+				Protocol:    selectedProto(),
+				Incoming:    strings.TrimSpace(incoming.Text),
+				SMTP:        strings.TrimSpace(smtpHost.Text),
+				User:        strings.TrimSpace(user.Text),
+				Password:    pass.Text,
+				IncomingTLS: foundMode(incoming.Text, found.in, found.inMode),
+				SMTPTLS:     foundMode(smtpHost.Text, found.smtp, found.smtpMode),
 			})
 		}
 		host := strings.TrimSpace(incoming.Text)
@@ -264,15 +313,17 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 			Address:  strings.TrimSpace(addr.Text),
 			Protocol: selectedProto(),
 			SMTP: mailcore.ServerConfig{
-				Host: strings.TrimSpace(smtpHost.Text),
-				User: strings.TrimSpace(user.Text),
-				Pass: pass.Text,
+				Host:    strings.TrimSpace(smtpHost.Text),
+				User:    strings.TrimSpace(user.Text),
+				Pass:    pass.Text,
+				TLSMode: foundMode(smtpHost.Text, found.smtp, found.smtpMode),
 			},
 		}
 		in := mailcore.ServerConfig{
-			Host: host,
-			User: strings.TrimSpace(user.Text),
-			Pass: pass.Text,
+			Host:    host,
+			User:    strings.TrimSpace(user.Text),
+			Pass:    pass.Text,
+			TLSMode: foundMode(host, found.in, found.inMode),
 		}
 		if cfg.Protocol == mailcore.ProtoPOP3 {
 			cfg.POP = in
@@ -317,7 +368,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 		st, err := cli.StartOAuth(provider, email, strings.TrimSpace(name.Text),
 			strings.TrimSpace(clientID.Text), strings.TrimSpace(clientSecret.Text), flow)
 		if err != nil {
-			widgets.Warn(win.Content(), "OAuth", err.Error()+"\n\nSee docs/mail.md — you must register an app and supply a client id.", nil)
+			widgets.Warn(win.Content(), "OAuth", err.Error(), nil)
 			return
 		}
 		hint.SetText(st.Message + "\n" + st.AuthURL)
@@ -365,6 +416,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 		runOAuth(p, "device")
 	})
 	test := newButton("Test connection", func() { runProbe(false, 0) })
+	find := newButton("Find settings", findSettings)
 	save := newButton("Save account", savePass)
 	save.Primary = true
 	cancel := newButton("Cancel", func() { win.Close() })
@@ -380,7 +432,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 		labeled("SMTP host", smtpHost),
 		labeled("Username", user),
 		labeled("Password", pass),
-		widgets.NewLabel("OAuth (Google / Microsoft) — IMAP only; your client id, not ours"),
+		widgets.NewLabel("OAuth (Google / Microsoft): only to use an OAuth app of your own"),
 		labeled("OAuth client id", clientID),
 		labeled("OAuth client secret", clientSecret),
 		oauthNote,
@@ -390,7 +442,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	// form scrolls; the buttons stay put.
 	signIn := foldRow(google, ms)
 	box := widgets.NewButtonBox().AddButton(cancel, widgets.RoleReject).AddButton(save, widgets.RoleAccept)
-	tools := widgets.NewPad(8, widgets.NewColumn(signIn, foldRow(device, test), box).WithGap(8))
+	tools := widgets.NewPad(8, widgets.NewColumn(signIn, foldRow(find, device, test), box).WithGap(8))
 	chrome := widgets.NewTitleBar(title, "IMAP or POP3 · Test connection · typed password or OAuth · mail.json 0600")
 	scroll := widgets.NewScrollView(widgets.NewPad(12, form))
 	root := widgets.NewColumn(chrome, scroll, tools, status).WithGap(0)

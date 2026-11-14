@@ -150,6 +150,10 @@ func (s *Server) GuessHosts(_ context.Context, address string) (GuessedHosts, er
 	return GuessMailHosts(address), nil
 }
 
+func (s *Server) DiscoverHosts(ctx context.Context, address string) (Discovery, error) {
+	return DiscoverAccount(ctx, address), nil
+}
+
 func (s *Server) StartOAuth(_ context.Context, request OAuthRequest) (OAuthStart, error) {
 	out, err := s.oauth.start(request)
 	return out, failed("StartOAuth", err)

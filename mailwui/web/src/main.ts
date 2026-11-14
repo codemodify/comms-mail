@@ -602,6 +602,8 @@ function drawAccounts(): void {
 }
 
 let editing = "";
+// what Find settings found: its TLS modes go with the hosts left as found
+let found = { incoming: "", incomingTls: "", smtp: "", smtpTls: "" };
 
 async function editAccount(a?: Account): Promise<void> {
 	editing = a?.id ?? "";
@@ -621,11 +623,18 @@ async function editAccount(a?: Account): Promise<void> {
 	pass.placeholder = a ? "leave empty to keep the one saved" : "password or app password";
 	$("account-title").textContent = a ? "Edit " + (cfg?.address ?? "") : "Add an account";
 	$("a-note").textContent = "";
+	found = { incoming: "", incomingTls: "", smtp: "", smtpTls: "" };
 	$<HTMLDialogElement>("dlg-account").showModal();
 	(a ? pass : $("a-address")).focus();
 }
 
+function foundTls(host: string, foundHost: string, mode: string): string | undefined {
+	return foundHost && host.trim().toLowerCase() === foundHost.toLowerCase() ? mode : undefined;
+}
+
 function accountEdit() {
+	const incoming = ($("a-incoming") as HTMLInputElement).value.trim();
+	const smtp = ($("a-smtp") as HTMLInputElement).value.trim();
 	return {
 		id: editing || undefined,
 		name: ($("a-name") as HTMLInputElement).value.trim(),
@@ -635,7 +644,44 @@ function accountEdit() {
 		smtp: ($("a-smtp") as HTMLInputElement).value.trim(),
 		user: ($("a-user") as HTMLInputElement).value.trim() || undefined,
 		password: ($("a-password") as HTMLInputElement).value || undefined,
+		incomingTls: foundTls(incoming, found.incoming, found.incomingTls),
+		smtpTls: foundTls(smtp, found.smtp, found.smtpTls),
 	};
+}
+
+const sourceLabels: Record<string, string> = {
+	builtin: "a provider comms-mail knows", autoconfig: "the provider's configuration",
+	"well-known": "the provider's configuration", srv: "the domain's SRV records",
+	mx: "the domain's mail servers", guess: "common server names that answered",
+};
+const tlsLabel = (mode: string) => (mode === "ssl" ? "TLS" : mode === "starttls" ? "STARTTLS" : mode);
+
+// findSettings asks comms-maild to find the address's servers and fills the
+// form with them, to check or edit; it never picks a server without TLS.
+async function findSettings(): Promise<void> {
+	const address = ($("a-address") as HTMLInputElement).value.trim();
+	if (!address.includes("@")) {
+		$("a-note").textContent = "Type the address first.";
+		return;
+	}
+	$("a-note").textContent = "Looking up the settings…";
+	const d = await run("Find settings", (m) => m.DiscoverHosts(address));
+	if (!d) return;
+	const notes = (d.notes ?? []).join(" ");
+	const inc = d.incoming?.[0], out = d.outgoing?.[0];
+	if (!inc || !out) {
+		$("a-note").textContent = "No settings found for this address: type the servers. " + notes;
+		return;
+	}
+	($("a-protocol") as HTMLSelectElement).value = inc.protocol === "pop3" ? "pop3" : "imap";
+	($("a-incoming") as HTMLInputElement).value = inc.host;
+	($("a-smtp") as HTMLInputElement).value = out.host;
+	if (inc.user) ($("a-user") as HTMLInputElement).value = inc.user;
+	found = { incoming: inc.host, incomingTls: inc.tlsMode, smtp: out.host, smtpTls: out.tlsMode };
+	const provider = d.provider === "google" ? "Google" : d.provider === "microsoft" ? "Microsoft" : "";
+	$("a-note").textContent = `Found (${sourceLabels[d.source ?? ""] ?? d.source}): ${inc.protocol.toUpperCase()} ${inc.host} (${tlsLabel(inc.tlsMode)}), sending ${out.host} (${tlsLabel(out.tlsMode)}).` +
+		(d.oauth && provider ? ` Sign in with ${provider} works for this address.` : "") +
+		(notes ? " " + notes : "") + " Check them, edit them if needed, then Test or Save.";
 }
 
 async function guessHosts(): Promise<void> {
@@ -947,6 +993,7 @@ $("acc-google").addEventListener("click", () => signIn("google"));
 $("acc-microsoft").addEventListener("click", () => signIn("microsoft"));
 $("a-address").addEventListener("change", () => void guessHosts());
 $("a-protocol").addEventListener("change", () => void guessHosts());
+$("a-find").addEventListener("click", () => void findSettings());
 $("a-test").addEventListener("click", async () => {
 	const e = accountEdit();
 	$("a-note").textContent = "Testing…";

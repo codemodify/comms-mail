@@ -44,6 +44,7 @@ func init() {
 		protocol.Method{Name: "DeleteSmartFolder", Func: Mail.DeleteSmartFolder},
 		protocol.Method{Name: "DeleteTag", Func: Mail.DeleteTag},
 		protocol.Method{Name: "DeleteVIP", Func: Mail.DeleteVIP},
+		protocol.Method{Name: "DiscoverHosts", Func: Mail.DiscoverHosts},
 		protocol.Method{Name: "EditAccount", Func: Mail.EditAccount},
 		protocol.Method{Name: "Fetch", Func: Mail.Fetch},
 		protocol.Method{Name: "FetchImages", Func: Mail.FetchImages},
@@ -184,6 +185,12 @@ func (thisRef mailStub) ProbeHosts(ctx context.Context, in ProbeRequest) (ProbeR
 func (thisRef mailStub) GuessHosts(ctx context.Context, in string) (GuessedHosts, error) {
 	var out GuessedHosts
 	err := thisRef.caller.Invoke(ctx, mailAPI+".GuessHosts", in, &out)
+	return out, err
+}
+
+func (thisRef mailStub) DiscoverHosts(ctx context.Context, in string) (Discovery, error) {
+	var out Discovery
+	err := thisRef.caller.Invoke(ctx, mailAPI+".DiscoverHosts", in, &out)
 	return out, err
 }
 

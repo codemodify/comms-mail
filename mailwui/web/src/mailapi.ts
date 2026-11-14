@@ -39,6 +39,8 @@ export interface AccountEdit {
 	smtp: string;
 	user?: string;
 	password?: string;
+	incomingTls?: string;
+	smtpTls?: string;
 }
 
 export interface AddressKeys {
@@ -149,6 +151,25 @@ export interface DaemonStatus {
 	accounts: number;
 	health?: string;
 	outbox?: number;
+}
+
+export interface DiscoveredServer {
+	protocol: string;
+	host: string;
+	tlsMode: string;
+	auth?: string;
+	user?: string;
+}
+
+export interface Discovery {
+	address: string;
+	source?: string;
+	from?: string;
+	provider?: string;
+	oauth?: boolean;
+	incoming?: DiscoveredServer[] | null;
+	outgoing?: DiscoveredServer[] | null;
+	notes?: string[] | null;
 }
 
 export interface DomainReport {
@@ -882,7 +903,7 @@ export interface VIP {
 }
 
 export const MailAPI = "github.com/codemodify/comms-mail/mailcore.Mail";
-export const MailVersion = "1.0.0";
+export const MailVersion = "1.1.0";
 
 export interface Mail {
 	AccountConfig(input: string, options?: CallOptions): Promise<AccountConfig>;
@@ -905,6 +926,7 @@ export interface Mail {
 	DeleteSmartFolder(input: string, options?: CallOptions): Promise<void>;
 	DeleteTag(input: string, options?: CallOptions): Promise<void>;
 	DeleteVIP(input: string, options?: CallOptions): Promise<void>;
+	DiscoverHosts(input: string, options?: CallOptions): Promise<Discovery>;
 	EditAccount(input: AccountEdit, options?: CallOptions): Promise<Account>;
 	Fetch(input: string, options?: CallOptions): Promise<number>;
 	FetchImages(input: string[] | null, options?: CallOptions): Promise<AsyncIterable<RemoteImage>>;
@@ -1015,6 +1037,7 @@ export function newMail(caller: Caller): Mail {
 		DeleteSmartFolder: (input: string, options?: CallOptions) => caller.call(MailAPI + ".DeleteSmartFolder", { value: input }, "none", options) as Promise<void>,
 		DeleteTag: (input: string, options?: CallOptions) => caller.call(MailAPI + ".DeleteTag", { value: input }, "none", options) as Promise<void>,
 		DeleteVIP: (input: string, options?: CallOptions) => caller.call(MailAPI + ".DeleteVIP", { value: input }, "none", options) as Promise<void>,
+		DiscoverHosts: (input: string, options?: CallOptions) => caller.call(MailAPI + ".DiscoverHosts", { value: input }, "value", options) as Promise<Discovery>,
 		EditAccount: (input: AccountEdit, options?: CallOptions) => caller.call(MailAPI + ".EditAccount", { value: input }, "value", options) as Promise<Account>,
 		Fetch: (input: string, options?: CallOptions) => caller.call(MailAPI + ".Fetch", { value: input }, "value", options) as Promise<number>,
 		FetchImages: (input: string[] | null, options?: CallOptions) => caller.call(MailAPI + ".FetchImages", { value: input }, "items", options) as Promise<AsyncIterable<RemoteImage>>,
@@ -1149,6 +1172,7 @@ export interface MailImplementation {
 	DeleteSmartFolder(input: string, context: HandlerContext): Promise<void> | void;
 	DeleteTag(input: string, context: HandlerContext): Promise<void> | void;
 	DeleteVIP(input: string, context: HandlerContext): Promise<void> | void;
+	DiscoverHosts(input: string, context: HandlerContext): Promise<Discovery> | Discovery;
 	EditAccount(input: AccountEdit, context: HandlerContext): Promise<Account> | Account;
 	Fetch(input: string, context: HandlerContext): Promise<number> | number;
 	FetchImages(input: string[] | null, context: HandlerContext): Promise<AsyncIterable<RemoteImage>> | AsyncIterable<RemoteImage>;
@@ -1261,6 +1285,7 @@ export function implementMail(implementation: MailImplementation): Implementatio
 			DeleteSmartFolder: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteSmartFolder(input as string, context) },
 			DeleteTag: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteTag(input as string, context) },
 			DeleteVIP: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteVIP(input as string, context) },
+			DiscoverHosts: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DiscoverHosts(input as string, context) },
 			EditAccount: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.EditAccount(input as AccountEdit, context) },
 			Fetch: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Fetch(input as string, context) },
 			FetchImages: { input: true, result: "items", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.FetchImages(input as string[] | null, context) },

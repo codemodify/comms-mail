@@ -53,6 +53,11 @@ type Mail interface {
 	// GuessHosts guesses an address's servers from its domain, without
 	// asking the network.
 	GuessHosts(ctx context.Context, address string) (GuessedHosts, error)
+	// DiscoverHosts finds an address's servers: the providers known, the
+	// provider's autoconfig, the domain's SRV records, then its MX and the
+	// common names; never a server without TLS. For the person to confirm
+	// or edit.
+	DiscoverHosts(ctx context.Context, address string) (Discovery, error)
 	// StartOAuth begins signing in with Google or Microsoft: the page to
 	// open, or the code to type in.
 	StartOAuth(ctx context.Context, request OAuthRequest) (OAuthStart, error)
@@ -276,7 +281,7 @@ type Mail interface {
 }
 
 // APIVersion is Mail's version.
-const APIVersion = "1.0.0"
+const APIVersion = "1.1.0"
 
 //go:generate go run goframework.io/app-plugin/stub -version APIVersion Mail
 //go:generate go run goframework.io/app-plugin/stub -version APIVersion -typescript ../mailwui/web/src/mailapi.ts -client app-client-typescript -events Mail=MailEvents Mail

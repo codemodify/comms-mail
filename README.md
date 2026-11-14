@@ -112,10 +112,13 @@ go run ./cmd/comms-mail-wui
 
 Each front end starts comms-maild when it is not running.
 
-Then **Add account** (offered on first run, and in Settings › Accounts): type an address and comms-mail fills in the
-well-known servers for the big providers, or set the hosts yourself. For
-Gmail and Outlook, **Sign in with Google / Microsoft** does OAuth in your
-browser and stores an encrypted refresh token instead of a password.
+Then **Add account** (offered on first run, and in Settings › Accounts): type an address and **Find settings**: comms-mail
+finds the servers (the big providers it knows, the provider's autoconfig,
+the domain's SRV records, its MX), never one without encryption, and shows
+them to confirm or edit; or set the hosts yourself. For Gmail, Microsoft
+365 and Outlook, **Sign in with Google / Microsoft** does OAuth in your
+browser and stores an encrypted refresh token instead of a password
+(the release build carries comms-mail's clients: [docs/oauth.md](docs/oauth.md)).
 Accounts live in `~/.config/comms-mail/mail.json`, mode `0600`; the cache is `~/.data/comms-mail`.
 
 To install the binaries:
