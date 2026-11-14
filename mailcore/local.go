@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	datasql "goframework.io/data-sql"
 )
 
 // LocalStore is the production backend: on-disk cache + IMAP or POP3 sync + SMTP.
@@ -3317,6 +3319,12 @@ func (s *LocalStore) loadLocked() {
 		s.feat = newFeatureHost()
 	}
 	c, err := openSQLCache(s.dir)
+	if errors.Is(err, datasql.ErrNoDriver) {
+		// A program that runs the store without linking internal/sqlite:
+		// the database is not at fault, and is left where it is.
+		s.health = fmt.Errorf("mail: cache database: %w; running without a cache", err)
+		return
+	}
 	if err != nil {
 		// A database that will not open is set aside and a fresh one takes
 		// its place: the server has the mail, and the next sync refills it.

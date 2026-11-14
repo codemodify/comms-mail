@@ -17,8 +17,11 @@ import (
 	"strings"
 
 	datasql "goframework.io/data-sql"
-	_ "modernc.org/sqlite" // data-sql's driver, pure Go: comms-maild stays cgo-free
 )
+
+// data-sql's SQLite driver is linked by the programs that own the store
+// (internal/sqlite, imported by comms-maild and comms-mail-demo), not
+// here: the front ends import mailcore for its API and link no SQLite.
 
 // The on-disk cache is one SQLite database, mail.db, beside the raw .eml
 // blobs. It replaced a dozen JSON files that every save rewrote whole —

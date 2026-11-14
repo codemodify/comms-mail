@@ -947,3 +947,47 @@ set).
   comms-mail-tui, comms-mail-wui) and `make demo` makes the demo; the
   README's table and build lines say so. The folder stays where it was,
   and `go build ./...` and the tests still cover it.
+
+## 2026-11-13: the front ends link no SQLite (the owner's D3)
+- The only third-party code the front ends carried was SQLite, and it came
+  in through one line: sqlstore.go's blank import of modernc.org/sqlite.
+  The rest of the store is goframework's data-sql over database/sql
+  (standard library). That import now lives in **internal/sqlite**, which
+  only the programs that own the store import: cmd/comms-maild/sqlite.go
+  and cmd/comms-mail-demo/sqlite.go (the demo runs the daemon in its own
+  process). mailcore names no driver. The test packages that run a
+  LocalStore (mailcore, mailui) import it from sqlite_test.go.
+- I cut at the driver rather than moving the API types out of mailcore:
+  the TUI and WUI use about 70 mailcore names and the GUI about 240,
+  including the MIME, HTML and Markdown helpers and methods on the API
+  types. A package split would move thousands of lines for no change in
+  what is linked. The linker already leaves out the store code the front
+  ends never reach.
+- If a program runs a LocalStore without linking the driver, it now gets
+  a health error ("cache database: … no driver …; running without a
+  cache") and **mail.db is left where it is**. Before, any open error set
+  the file aside as corrupt (mailcore/local.go, loadLocked;
+  `errors.Is(err, datasql.ErrNoDriver)`).
+- **TestFrontEndsLinkNoSQLite** (mailcore/frontends_test.go) walks the
+  app's imports from cmd/comms-mail, -tui and -wui. It fails if any of
+  them reaches modernc.org/… or internal/sqlite. Checked: it catches the
+  import put back in sqlstore.go.
+- go.mod: tidy (offline, `GOWORK=off GOPROXY=off go mod tidy -e`) dropped
+  go-text/typesetting and golang.org/x/image; go.sum follows.
+- `go list -deps` of the programs, outside goframework and the app:
+  comms-mail, comms-mail-tui, comms-mail-wui: **none**; comms-maild and
+  comms-mail-demo: modernc sqlite/libc/mathutil/memory, go-humanize,
+  google/uuid, bigfft, x/sys/unix (as before).
+- Sizes (stripped, `-trimpath -ldflags='-s -w'`, CGO_ENABLED=0,
+  linux/amd64), before → after: comms-maild 19,693,728 → 19,693,728
+  (unchanged); comms-mail 40,980,640 → 37,212,320 (−3.77 MB);
+  comms-mail-tui 14,856,352 → 11,239,584 (−3.62 MB); comms-mail-wui
+  15,040,672 → 11,419,808 (−3.62 MB).
+- Checked: vet on linux, windows, darwin, freebsd (./...); `go test -race
+  -count=1 ./...`: everything passes but mailui's three known failures,
+  TestEducateFitsSettings, TestEducateIsOnePicture (R179a font) and
+  TestPrintJobWritesTheMessage's page-count check (not fixed). The tree
+  had other agents' work in flight (Makefile, README, cmd/comms-mail and
+  -demo main.go, mailui/logo.go, share.go); those were left alone.
+  README.md:50 still says the cache is SQLite through modernc, which is
+  still true, of the daemon.
