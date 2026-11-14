@@ -18,7 +18,7 @@ owns the mail, and a UI process draws it.
 | **`comms-maild`** | Accounts, folders, messages, tags, filters, identities, smart folders, VIP, categories, the outbox and search. It is the only process that speaks IMAP, POP3, SMTP or OAuth, and the only one that touches the cache on disk. |
 | **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
 | **`comms-mail-tui`** | The terminal UI: folders, messages, reading (HTML as text), Write, search, accounts, keyboard first with mutt's and aerc's keys (`?` lists them). The same API as the window: both may be open at once, and agree. |
-| **`comms-mail-wui`** | The web UI: its own program serving the page on the loopback interface and passing it on to comms-maild's WebSocket. A launch link (good once, ten minutes) gives a browser a session; the page's policy is strict (its own scripts and styles only); a message's HTML shows in a sandboxed frame that runs nothing and loads nothing from the network, its remote images fetched by comms-maild only when asked. |
+| **`comms-mail-wui`** | The web UI: its own program serving the page on the loopback interface and passing it on to comms-maild's WebSocket. Sign-in is off by default (any account on the machine can open the page; other sites' pages are refused either way); turned on, a launch link (good once, ten minutes) gives a browser a session. The page's policy is strict (its own scripts and styles only); a message's HTML shows in a sandboxed frame that runs nothing and loads nothing from the network, its remote images fetched by comms-maild only when asked. |
 | `comms-mail-demo` | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. A development aid, not part of the release: `make demo` builds it. |
 
 They talk goframework's application protocol (one API, `mailcore.Mail`,
@@ -106,11 +106,26 @@ go run ./cmd/comms-mail
 # or in a terminal (over ssh too): ? lists the keys, A adds an account
 go run ./cmd/comms-mail-tui
 
-# or in a browser: it prints a link, good once
+# or in a browser: it prints the page's address, http://127.0.0.1:47785/
 go run ./cmd/comms-mail-wui
 ```
 
 Each front end starts comms-maild when it is not running.
+
+The web UI's sign-in is **off by default**: `comms-mail-wui open` opens
+`http://127.0.0.1:47785/` (`link` prints it), and every user account on
+this machine can reach the page, and through it your mail. Other sites'
+pages are refused either way (the page answers only to its own names and
+only its own page reaches comms-maild). Turn sign-in on where the
+machine's other accounts are not trusted (a shared machine): `"signIn":
+true` in `~/.config/comms-mail/comms-mail-wui.json` (or
+`COMMS_MAIL_WUI_SIGNIN=true`, or `comms-mail-wui --sign-in`). The page is
+then for the person given its link: comms-mail-wui prints one on a
+terminal, good once, for ten minutes, `comms-mail-wui link` prints a new
+one and `comms-mail-wui open` opens one (give them `--sign-in` too when
+the setting is not in the file); the browser gets a session (12 hours
+idle, 7 days at most), and **Sign out** (shown only with sign-in on) ends
+it.
 
 Then **Add account** (offered on first run, and in Settings › Accounts): type an address and **Find settings**: comms-mail
 finds the servers (the big providers it knows, the provider's autoconfig,

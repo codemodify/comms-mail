@@ -164,8 +164,9 @@ func TestTheDaemonSyncsReadsSendsAndUndoes(t *testing.T) {
 	}
 }
 
-// TestTheWebUIReachesTheDaemon: comms-mail-wui, started as a user starts
-// it, gives a link good once; with it a browser has a session, the page,
+// TestTheWebUIReachesTheDaemon: comms-mail-wui, started with sign-in on
+// (--sign-in; off by default, TestTheWebUIWithSignInOff), gives a link
+// good once; with it a browser has a session, the page,
 // and its WebSocket through to comms-maild (which takes the web UI's
 // token, from the file beside the socket, and the page's origin). The
 // page has its Sign out item, and POST /logout ends the session.
@@ -173,9 +174,9 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	r := start(t)
 	wui := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-wui", buildFlags...)
 	apptest.Start(t, wui, apptest.Options{Env: r.places.Environ(),
-		Args:      []string{"--listen", r.wui, "--daemon", r.web, "--socket", r.socket},
+		Args:      []string{"--sign-in", "--listen", r.wui, "--daemon", r.web, "--socket", r.socket},
 		Addresses: []string{"tcp://" + r.wui}})
-	command := exec.Command(wui, "link", "--listen", r.wui, "--socket", r.socket)
+	command := exec.Command(wui, "link", "--sign-in", "--listen", r.wui, "--socket", r.socket)
 	command.Env = r.places.Environ()
 	out, err := command.CombinedOutput()
 	if err != nil {
@@ -258,6 +259,73 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	after.Body.Close()
 	if after.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the page after logout: %s, want 401", after.Status)
+	}
+}
+
+// TestTheWebUIWithSignInOff: comms-mail-wui as it starts by default, sign-in
+// off: link prints the plain address, the page and its WebSocket through to
+// comms-maild need no session (and set no cookie), its Sign out is hidden,
+// a logout ends nothing; another site's page is still refused.
+func TestTheWebUIWithSignInOff(t *testing.T) {
+	r := start(t)
+	wui := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-wui", buildFlags...)
+	apptest.Start(t, wui, apptest.Options{Env: r.places.Environ(),
+		Args:      []string{"--listen", r.wui, "--daemon", r.web, "--socket", r.socket},
+		Addresses: []string{"tcp://" + r.wui}})
+	command := exec.Command(wui, "link", "--listen", r.wui, "--socket", r.socket)
+	command.Env = r.places.Environ()
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("link: %v %s", err, out)
+	}
+	if link := strings.TrimSpace(string(out)); link != "http://"+r.wui+"/" {
+		t.Fatalf("link with sign-in off: %q, want the plain address", link)
+	}
+	page, err := http.Get("http://" + r.wui + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	if page.StatusCode != http.StatusOK || len(page.Cookies()) != 0 || !strings.Contains(string(body), `id="sign-out" title="End this browser's session" hidden>`) {
+		t.Fatalf("the page with sign-in off: %d, cookies %v", page.StatusCode, page.Cookies())
+	}
+	request, _ := http.NewRequest(http.MethodGet, "http://"+r.wui+"/clients", nil)
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("Sec-WebSocket-Version", "13")
+	request.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	request.Header.Set("Sec-WebSocket-Protocol", plugin.Subprotocol)
+	request.Header.Set("Origin", "http://"+r.wui)
+	upgraded, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded.Body.Close()
+	if upgraded.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("the page's WebSocket through to comms-maild with sign-in off: %s", upgraded.Status)
+	}
+	request.Header.Set("Origin", "http://evil.example")
+	refused, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused.Body.Close()
+	if refused.StatusCode != http.StatusForbidden {
+		t.Fatalf("another site's page with sign-in off: %s", refused.Status)
+	}
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	logoutRequest, _ := http.NewRequest(http.MethodPost, "http://"+r.wui+"/logout", nil)
+	logoutRequest.Header.Set("Origin", "http://"+r.wui)
+	logout, err := noFollow.Do(logoutRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logout.Body.Close()
+	if after, err := http.Get("http://" + r.wui + "/"); err != nil || after.StatusCode != http.StatusOK {
+		t.Errorf("the page after a logout with sign-in off: %v %v", after, err)
+	} else {
+		after.Body.Close()
 	}
 }
 

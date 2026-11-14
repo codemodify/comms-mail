@@ -128,6 +128,7 @@ func TestTheSession(t *testing.T) {
 	}))
 	defer daemon.Close()
 	web, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 		Page:   page, Listen: address,
 		Key:   []byte("0123456789abcdef0123456789abcdef"),
@@ -222,7 +223,7 @@ func TestThePageCanSignOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<button type="button" class="quiet" id="sign-out" title="End this browser's session">Sign out</button>`,
+		`<button type="button" class="quiet" id="sign-out" title="End this browser's session" hidden>Sign out</button>`,
 		`<section id="session-ended" class="ended" role="alert" aria-labelledby="ended-title" hidden>`,
 		`<h2 id="ended-title">Session ended</h2>`,
 		`<p>This page's session has ended. To open a new one, run <code>comms-mail-wui open</code> in a terminal.</p>`,
@@ -234,7 +235,7 @@ func TestThePageCanSignOut(t *testing.T) {
 	if strings.Contains(string(index), `action="/logout"`) {
 		t.Error("index.html still signs out by a form, which leaves the page for the 303")
 	}
-	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`} {
+	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`, `"/sign-in"`, `.on===!0`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("app.js has no %s", want)
 		}
@@ -248,7 +249,17 @@ func TestThePageCanSignOut(t *testing.T) {
 	if strings.Contains(string(script), `await fetch("/logout"`) {
 		t.Errorf("app.js's Sign out waits for the logout's answer")
 	}
+	// Sign out is hidden until GET /sign-in says sign-in is on (off by
+	// default, the owner 2026-11-14), and with it off nothing ends the
+	// page: sessionEnded does nothing unless sign-in is on
+	if !endsOnlySignedIn.MatchString(string(script)) {
+		t.Errorf("app.js's sessionEnded is not held back with sign-in off")
+	}
 }
+
+// endsOnlySignedIn is sessionEnded's start in the minified app.js: nothing
+// done when the page has ended already or sign-in is off.
+var endsOnlySignedIn = regexp.MustCompile(`function \w+\(\)\{if\(!\(\w+\|\|!\w+\)\)\{\w+=!0,\w+\.abort\(\)`)
 
 // signOutAtOnce is Sign out's click handler in the minified app.js: the
 // logout fetched with keepalive, its promise's failure dropped, then a call
@@ -338,7 +349,7 @@ func TestAMessageShowsSandboxed(t *testing.T) {
 
 	server := httptest.NewUnstartedServer(nil)
 	address := server.Listener.Addr().String()
-	web, err := New(Config{Daemon: "ws://127.0.0.1:1/clients", Page: page, Listen: address,
+	web, err := New(Config{SignIn: true, Daemon: "ws://127.0.0.1:1/clients", Page: page, Listen: address,
 		Mail: func() (*mailcore.Client, error) { return cli, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -405,7 +416,7 @@ func TestThePageReachesCommsMaild(t *testing.T) {
 	defer listener.Close()
 	ws := "ws://" + strings.TrimPrefix(listener.Addresses()[1], "tcp://") + "/clients"
 	tokenFile := mailcore.RuntimeFile(socket, mailcore.TokenName)
-	web, err := New(Config{Daemon: ws, Page: page, Listen: address,
+	web, err := New(Config{SignIn: true, Daemon: ws, Page: page, Listen: address,
 		Token: func() (string, error) { return transport.TokenFile(tokenFile) }})
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +436,7 @@ func TestTheDaemonState(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
 	address := server.Listener.Addr().String()
 	failing := make(chan struct{})
-	web, err := New(Config{Daemon: "ws://127.0.0.1:1/clients", Page: page, Listen: address,
+	web, err := New(Config{SignIn: true, Daemon: "ws://127.0.0.1:1/clients", Page: page, Listen: address,
 		Ensure: func(ctx context.Context, starting func()) error {
 			starting()
 			close(failing)

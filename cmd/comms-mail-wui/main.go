@@ -4,13 +4,19 @@
 // page's connection on to comms-maild's WebSocket. It never connects to a
 // mail server itself, and holds no state.
 //
-//	comms-mail-wui         # prints the page's link on a terminal; starts comms-maild when it is not running
-//	comms-mail-wui link    # a new link, while it runs
-//	comms-mail-wui open    # a new link, opened in the default browser
+//	comms-mail-wui         # prints the page's address on a terminal; starts comms-maild when it is not running
+//	comms-mail-wui link    # prints the page's address (a new link with sign-in on)
+//	comms-mail-wui open    # opens it in the default browser
 //
-// The page is for the person given its link: a launch link, good once, for
-// ten minutes, which the browser exchanges for a session
-// (goframework.io/networking-http-server's Launch, goframework R112). The
+// Sign-in is off by default (the owner, 2026-11-14): the page is at
+// http://127.0.0.1:47785/ for every user account on the machine, while
+// the Hosts and Origins checks keep other sites' pages out. With
+// "signIn": true in comms-mail-wui.json in comms-mail's config folder
+// (COMMS_MAIL_WUI_SIGNIN=true), or --sign-in, the page is for the person
+// given its link: a launch link, good once, for ten minutes, which the
+// browser exchanges for a session (goframework.io/networking-http-server's
+// Launch, goframework R112), with Sign out on the page; link and open give
+// a new one (give them --sign-in too when the server was given it). The
 // links are signed with the key in comms-mail-wui.key beside comms-maild's
 // socket, which only the user may read; the page reaches comms-maild with
 // the token in comms-maild.token beside it, which this server presents and
@@ -26,6 +32,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +43,8 @@ import (
 	app "goframework.io/app-as-service"
 	"goframework.io/app-spec/protocol/transport"
 	"goframework.io/cliflags"
+	config "goframework.io/config-json"
+	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
 	open "goframework.io/system-open"
@@ -56,6 +65,27 @@ type Flags struct {
 	Socket  string `flagName:"socket" flagDescription:"comms-maild's socket, beside which its token and the links' key are (default: comms-maild.sock in $XDG_RUNTIME_DIR)"`
 	Token   string `flagName:"token" flagDescription:"The token comms-maild admits this server by, for a comms-maild whose token file is not beside the socket (default: that file's)"`
 	Verbose bool   `flagName:"verbose" flagShortName:"v" flagDescription:"Log every problem passing a page's connection on"`
+	SignIn  bool   `flagName:"sign-in" flagDescription:"Turn on the launch link's sign-in: off by default, any user account on this machine reaches the page (\"signIn\": true in comms-mail-wui.json turns it on too)"`
+}
+
+// FileConfig is comms-mail-wui.json, in comms-mail's config folder
+// (mailcore.ConfigDir); the environment's COMMS_MAIL_WUI_* override it.
+type FileConfig struct {
+	// SignIn turns on the launch link's sign-in (--sign-in does too): off
+	// by default, any user account on this machine reaches the page, and
+	// through it the mail; on, only the person given a link, who can sign
+	// out. Turn it on where the machine's other accounts are not trusted.
+	SignIn bool `json:"signIn,omitempty"`
+}
+
+// loadFileConfig reads FileConfig from folder (none there: the defaults).
+func loadFileConfig(folder string) (FileConfig, error) {
+	var settings FileConfig
+	_, err := config.Load(&settings,
+		source.Open(filepath.Join(folder, Name+".json")),
+		source.Environment("COMMS_MAIL_WUI"),
+	)
+	return settings, err
 }
 
 func main() {
@@ -82,6 +112,17 @@ func main() {
 type settings struct {
 	Flags
 	hosts []string
+}
+
+// withFile turns sign-in on when the config file (or the environment)
+// does.
+func (thisRef settings) withFile() (settings, error) {
+	file, err := loadFileConfig(mailcore.ConfigDir())
+	if err != nil {
+		return thisRef, err
+	}
+	thisRef.SignIn = thisRef.SignIn || file.SignIn
+	return thisRef, nil
 }
 
 func settingsOf(invocation *cliflags.Invocation) settings {
@@ -147,7 +188,10 @@ func (thisRef *daemonClient) get() (*mailcore.Client, error) {
 }
 
 func serve(invocation *cliflags.Invocation) error {
-	given := settingsOf(invocation)
+	given, err := settingsOf(invocation).withFile()
+	if err != nil {
+		return err
+	}
 	var (
 		listener net.Listener
 		web      *httpserver.Server
@@ -181,7 +225,7 @@ func serve(invocation *cliflags.Invocation) error {
 				}
 			}
 			handler, err := mailwui.New(mailwui.Config{Daemon: given.Daemon, Page: frontend.Files, Log: logf,
-				Listen: given.Listen, Hosts: given.hosts, Key: key, Token: given.token(), Mail: daemon.get, Ensure: ensure})
+				Listen: given.Listen, Hosts: given.hosts, Key: key, Token: given.token(), Mail: daemon.get, Ensure: ensure, SignIn: given.SignIn})
 			if err != nil {
 				return err
 			}
@@ -197,7 +241,11 @@ func serve(invocation *cliflags.Invocation) error {
 				if err != nil {
 					return err
 				}
-				fmt.Printf("%s: open %s (good once, for ten minutes; %s link gives another)\n", Name, link, Name)
+				if given.SignIn {
+					fmt.Printf("%s: open %s (good once, for ten minutes; %s link gives another)\n", Name, link, Name)
+				} else {
+					fmt.Printf("%s: open %s\n", Name, link)
+				}
 			} else {
 				a.Log.Infof("for the page's link, run %s link (or %s open)", Name, Name)
 			}
@@ -226,29 +274,50 @@ func launchKey(socket string) ([]byte, error) {
 // giveLink prints a new launch link, or opens it in the default browser
 // through a page beside the socket that sends the browser on, so that the
 // link is never on a command line other users of the machine may read
-// (xdg-open's, the browser's).
+// (xdg-open's, the browser's). With sign-in off, the page's plain address,
+// printed or opened as it is: it holds no secret.
 func giveLink(opening bool) func(*cliflags.Invocation) error {
 	return func(invocation *cliflags.Invocation) error {
-		given := settingsOf(invocation)
-		key, err := launchKey(given.Socket)
+		given, err := settingsOf(invocation).withFile()
 		if err != nil {
 			return err
 		}
-		link, err := httpserver.LaunchLink(key, pageAddress(given.Listen))
-		if err != nil {
-			return err
-		}
-		if !opening {
-			fmt.Println(link)
-			return nil
-		}
-		page, err := writeOpenPage(mailcore.RuntimeFile(given.Socket, Name+"-open.html"), link)
-		if err != nil {
-			return err
-		}
-		return open.File(page)
+		return give(opening, given)
 	}
 }
+
+// give prints or opens the page's link for given.
+func give(opening bool, given settings) error {
+	if !given.SignIn {
+		address := pageAddress(given.Listen)
+		if !opening {
+			fmt.Println(address)
+			return nil
+		}
+		return openAddress(address)
+	}
+	key, err := launchKey(given.Socket)
+	if err != nil {
+		return err
+	}
+	link, err := httpserver.LaunchLink(key, pageAddress(given.Listen))
+	if err != nil {
+		return err
+	}
+	if !opening {
+		fmt.Println(link)
+		return nil
+	}
+	page, err := writeOpenPage(mailcore.RuntimeFile(given.Socket, Name+"-open.html"), link)
+	if err != nil {
+		return err
+	}
+	return open.File(page)
+}
+
+// openAddress opens the page's plain address in the default browser; a
+// variable, for tests.
+var openAddress = func(address string) error { return open.URI(address, "http") }
 
 // writeOpenPage writes page, only the user may read it, a page refreshing
 // to link at once.

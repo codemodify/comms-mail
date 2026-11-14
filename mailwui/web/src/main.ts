@@ -1061,9 +1061,12 @@ async function checkDaemon(): Promise<void> {
 // is lost the page asks for itself again: a 401 or 403 (or a redirect, to a
 // sign-in) means the session ended, and the page stops reconnecting and says
 // how to open a new one; anything else means comms-maild or the connection
-// is down, and the page reconnects as before.
+// is down, and the page reconnects as before. Sign-in is off by default
+// (GET /sign-in says): no session, so no Sign out, and nothing ends the
+// page.
 
 let ended = false;
+let pageSignIn = false;
 const stopConnecting = new AbortController();
 let live: Connection | undefined;
 let probing = false;
@@ -1078,7 +1081,7 @@ async function sessionGone(): Promise<boolean> {
 }
 
 async function checkSession(): Promise<void> {
-	if (ended || probing) return;
+	if (ended || probing || !pageSignIn) return;
 	probing = true;
 	try {
 		if (await sessionGone()) sessionEnded();
@@ -1088,7 +1091,7 @@ async function checkSession(): Promise<void> {
 }
 
 function sessionEnded(): void {
-	if (ended) return;
+	if (ended || !pageSignIn) return;
 	ended = true;
 	stopConnecting.abort();
 	void live?.close().catch(() => {});
@@ -1102,6 +1105,25 @@ function sessionEnded(): void {
 	$("session-ended").hidden = false;
 	document.title = "Session ended · Mail";
 }
+
+// askSignIn asks comms-mail-wui whether sign-in is on, and offers Sign out
+// if so; a 401 is a session already over.
+async function askSignIn(): Promise<void> {
+	try {
+		const answer = await fetch("/sign-in", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
+		if (answer.status === 401 || answer.type === "opaqueredirect") {
+			pageSignIn = true;
+			sessionEnded();
+			return;
+		}
+		if (!answer.ok) return;
+		pageSignIn = ((await answer.json()) as { on: boolean }).on === true;
+		$("sign-out").hidden = !pageSignIn;
+	} catch {
+		// comms-mail-wui itself is away: Sign out stays hidden
+	}
+}
+void askSignIn();
 
 // Sign out sends the logout (POST /logout, same origin, as the server's
 // origin check wants) and shows the notice on the click, not after the
