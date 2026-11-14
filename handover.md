@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-13, R84 adopted, R28 closed as decided, the WUI's Sign out and "Session ended"; see the last sections at the end)
+# Handover: comms-mail (as of 2026-11-14: OAuth out of the box and Find settings, the owner's 0.0.1 musts; see the last section at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -240,7 +240,9 @@ package all); the window codecs-image-webp. Since R73 (2026-11-11)
 messages are read by codecs-text-email/reader (mime.go, images.go,
 originalhtml.go). Since R83 (2026-11-12) HTML is read by codecs-text-html
 (htmltext.go's tokenizer; content.go's and markdown.go's tree, package
-dom); golang.org/x/net is gone from go.mod.
+dom); golang.org/x/net is gone from go.mod. Since 2026-11-14 (525a79a,
+9cd7a3a) OAuth is auth-oauth2's, the sign-in's browser system-open's, and
+Find settings asks networking-dns for SRV and MX records.
 
 **Could use, and doesn't yet** (each one replaces own code or a
 third-party module; check its readme before adopting, and file a gap
@@ -251,7 +253,7 @@ where it falls short):
 | codecs-text-icalendar | mailcore/ical.go (1,027 lines) | invitations, recurrence through xtend-time |
 | codecs-text-markdown | mailcore/markdown_render.go (Markdown to the rich-text subset) | markdown.go goes the other way (HTML to Markdown): no module for that |
 | codecs-text-unicode | NFC for addresses and search | |
-| auth-oauth2 (and auth-oidc) | mailcore/oauth.go (630 lines) | PKCE, refresh rotation, RFC 8414 metadata |
+| ~~auth-oauth2~~ | adopted 2026-11-14 (525a79a): oauth.go on Config, Loopback, Device, Source | auth-oidc not needed (no ID token used) |
 | data-search | search.go and the FTS5 table | from:, in:, has:, before: operators |
 | graphics-svg | BACKLOG's "SVG not drawn" in messages | |
 | config-json, vfs-statefile | config.go's own JSON load and save, UI prefs | |
@@ -757,7 +759,7 @@ mailtui's Start).
    writes replies itself, as before, the same rules).
 4. ical.go onto codecs-text-icalendar, if the owner wants it (above: the
    codec needs a lenient mode and VTIMEZONE first).
-5. release-gaps' other comms-mail rows: OAuth client IDs (the owner's),
+5. release-gaps' other comms-mail rows: OAuth client IDs (the owner's registration; the code is done 2026-11-14, see the end),
    VMs on six systems, start time and memory, user guide, screenshots,
    toasts (R28 is decided: themes-all stays, the owner 2026-11-12).
 
@@ -1019,3 +1021,108 @@ set).
 
 ## 2026-11-13 night: the suite's auto-names (R210)
 - e0fec7f: attachments saved under a name taken get goframework `vfs.AutoName`'s name: the TUI's save logo-01.png (was "logo (2).png"), the GUI's Save all a-01.txt (was "a-2.txt"). Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...` passes but mailui's TestEducateFitsSettings, TestEducateIsOnePicture (layout) and TestPrintJobWritesTheMessage (R196), which fail the same at 55542bb. The footprint baseline was not recorded again: another session's uncommitted OAuth work was in the tree.
+
+## 2026-11-14: the owner's 0.0.1 musts: OAuth out of the box, and Find settings
+Commits 525a79a (OAuth) and 9cd7a3a (Find settings), from the owner's
+picks of 2026-11-13 in ../rival-comparison.md.
+
+**OAuth (525a79a)**, see docs/oauth.md for the whole of it:
+- mailcore/oauth.go is on goframework's auth-oauth2 (was 630 lines of its
+  own): the code grant with PKCE through the system browser
+  (system-open) and auth-oauth2's Loopback on
+  `http://127.0.0.1:<port>/oauth/callback`; Microsoft's device grant
+  (Google's is refused: Google gives `https://mail.google.com/` to no
+  device client); refresh through one auth-oauth2 Source per account
+  (secret.go resolveAccessToken), once for every IMAP/SMTP connection,
+  the rotated refresh token saved in the secret store first; a refused
+  grant says "sign in with Google/Microsoft again". IMAP and SMTP sign in
+  by XOAUTH2 as before.
+- The client (mailcore/oauthclients.go): the form's own, then
+  `COMMS_MAIL_OAUTH_*`, then `~/.config/comms-mail/oauth-clients.json`,
+  then the build's `-ldflags -X mailcore.oauthGoogleClientID`,
+  `oauthGoogleClientSecret`, `oauthMicrosoftClientID`. The Makefile passes
+  `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`,
+  `OAUTH_MICROSOFT_CLIENT_ID` from the environment to comms-maild and
+  comms-mail-demo only. **Nothing is in the repository.** Checked: `make
+  build` with a dummy Microsoft id put it in comms-maild (and not in the
+  front ends, which never sign in).
+- Microsoft's /common names no issuer: an iss under
+  login.microsoftonline.com in the answer is taken (acceptTenantIssuer;
+  ledger R213 asks auth-oauth2 for an issuer pattern).
+
+**Find settings (9cd7a3a)**, mailcore/autoconfig.go, `Mail.DiscoverHosts`
+(APIVersion 1.1.0): the known providers (no network), then autoconfig
+(`https://autoconfig.<domain>/mail/config-v1.1.xml`, then
+`https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`; https
+only), then RFC 6186 SRV (networking-dns), then the MX (Google Workspace,
+Microsoft 365 and four more by their MX names; else the common names on
+their TLS ports). Never plaintext: such a server is left out and the note
+says so. Each front end shows what was found (protocol, hosts, username,
+a summary) to confirm or edit: the window's account form (Find settings),
+the TUI's (Find), the WUI's dialog (Find settings; page rebuilt). The TLS
+mode found goes with the host while it is left as found (AccountEdit's
+IncomingTLS, SMTPTLS). Asked only on the button: the domain is not looked
+up as you type. No ISPDB (autoconfig.thunderbird.net): it would tell
+Mozilla every domain set up; the owner may want it as a step between
+.well-known and SRV.
+
+**Checked:** vet on linux, windows, darwin, freebsd (./...); `go test
+-race -count=1` of every package: all pass but mailui's known
+TestEducateFitsSettings, TestEducateIsOnePicture (R179a) and
+TestPrintJobWritesTheMessage's page count. Every new test runs against
+servers on 127.0.0.1 only (OAuth, IMAP, SMTP, HTTPS for autoconfig, a
+fake DNS resolver, listeners for guessed hosts); FuzzParseAutoconfig ran
+20 s clean. Sizes (footprint-apps --update, recorded in goframework's
+tools/footprint/apps-baseline.json, uncommitted there for its
+coordinator): comms-maild 19.69 → 19.90 MB (auth-oauth2,
+cryptography-jose, system-open); comms-mail 37.44, -tui 11.26, -wui
+11.42 MB (they link auth-oauth2 and jose through mailcore: the
+"split the API's types out of mailcore" step would drop them).
+
+**Ledger** (goframework app-requests.md, added, uncommitted there): R212
+networking-dns has no "the system's resolvers" (resolverAddr's
+resolv.conf parse kept, Go's resolver elsewhere); R213 above.
+
+**Not checked against Google's or Microsoft's servers:** that needs the
+owner's registered clients, then one real sign-in of each (a VM with a
+browser: the loopback, the consent screens, IMAP and SMTP with the token,
+a refresh an hour later).
+
+### The owner's registration checklist (OAuth)
+Microsoft (Entra ID, App registrations):
+1. New registration "comms-mail", account types "any organizational
+   directory and personal Microsoft accounts".
+2. Platform "Mobile and desktop applications", redirect URI
+   `http://127.0.0.1/oauth/callback` (the port is ignored for loopback).
+3. Authentication: "Allow public client flows" = Yes (device code). No
+   client secret.
+4. API permissions, delegated: Office 365 Exchange Online
+   `IMAP.AccessAsUser.All` and `SMTP.Send`; Microsoft Graph
+   `offline_access`.
+5. Optional: publisher verification (no "unverified" on the consent
+   screen). Note for users: their admin must allow IMAP and SMTP AUTH on
+   Microsoft 365 mailboxes, and may need to consent once.
+6. Hand over the Application (client) ID.
+
+Google (Cloud console, Google Auth Platform):
+1. A project; enable the Gmail API.
+2. Consent screen: External; name, support email, home page, privacy
+   policy, authorised domain.
+3. Scope `https://mail.google.com/` (restricted): until verified, only
+   listed test users (up to 100), grants lasting 7 days in Testing. To
+   publish: Google's verification **and a yearly CASA security
+   assessment**; start it before the release.
+4. Client: Application type **Desktop app** (no redirect URI to
+   register: any 127.0.0.1 port is allowed).
+5. Hand over its client ID and client "secret" (non-confidential by
+   Google's own account; never committed).
+
+Release build: put the three values in the release machine's
+environment (`OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`,
+`OAUTH_MICROSOFT_CLIENT_ID`), then `make build` / `make install`; not on
+make's command line (process list, history). They end up in the binary
+and its build info, which is what a public client is.
+
+**Next:** the owner registers; a live sign-in of each in a VM; then
+release-gaps' remaining rows (VMs on six systems, start time and memory,
+user guide, screenshots).
