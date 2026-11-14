@@ -46,6 +46,10 @@ func IsolateTestEnv(dir string) error {
 	_ = os.Unsetenv(EnvPass)
 	_ = os.Unsetenv(EnvSMTPHost)
 	_ = os.Unsetenv(EnvXOAuth)
+	_ = os.Setenv("GOFRAMEWORK_SYSTEM_OPEN", "off") // no browser, ever
+	for _, v := range oauthClientEnv {
+		_ = os.Unsetenv(v) // a developer's own client ids stay out of tests
+	}
 	// The desktop session bus leads to the user's real keyring: tests get
 	// a bus address that leads nowhere (a test that needs a keyring starts
 	// a private bus with a fake one).
@@ -95,6 +99,10 @@ func IsolateTestEnvTB(t envTB) {
 	t.Setenv(EnvPass, "")
 	t.Setenv(EnvSMTPHost, "")
 	t.Setenv(EnvXOAuth, "")
+	t.Setenv("GOFRAMEWORK_SYSTEM_OPEN", "off")
+	for _, v := range oauthClientEnv {
+		t.Setenv(v, "")
+	}
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(run, "no-session-bus"))
 	t.Setenv("SECRETVAULT_SOCK", filepath.Join(run, "no-secretvault.sock"))
 	vaultKDF = testVaultKDF
@@ -131,3 +139,7 @@ func (e errNotMemory) Error() string {
 // testVaultKDF is a cheap Argon2id cost for tests: a vault made in one
 // opens in milliseconds, not the tenth of a second a real one takes.
 var testVaultKDF = kdfParams{Time: 1, MemoryKiB: 1024, Threads: 1}
+
+// oauthClientEnv are the variables naming OAuth clients and servers.
+var oauthClientEnv = []string{EnvOAuthGoogleClient, EnvOAuthGoogleSecret, EnvOAuthMSClient, EnvOAuthMSSecret,
+	EnvOAuthGoogleAuth, EnvOAuthGoogleToken, EnvOAuthGoogleDevice, EnvOAuthMSAuth, EnvOAuthMSToken, EnvOAuthMSDevice}

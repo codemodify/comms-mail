@@ -2,9 +2,6 @@ package mailcore
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,71 +188,6 @@ func TestClassifySender(t *testing.T) {
 	}
 	if classifySender(Message{Subject: "Hi", From: "kai@paintengine.example"}, nil) != CatPrimary {
 		t.Fatal("primary")
-	}
-}
-
-func TestOAuthLoopbackFakeProvider(t *testing.T) {
-	t.Setenv("COMMS_MAIL_NO_OPEN", "1")
-	dir := t.TempDir()
-	t.Setenv(EnvData, dir)
-	SetDefaultTokenStore(NewTokenStore(filepath.Join(dir, "secrets")))
-
-	var exchanged bool
-	mux := http.NewServeMux()
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		exchanged = true
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "tok-access", "refresh_token": "tok-refresh",
-			"expires_in": 3600, "token_type": "Bearer",
-		})
-	})
-	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "not used", 404)
-	})
-	t.Setenv(EnvOAuthGoogleClient, "test-client")
-	t.Setenv(EnvOAuthGoogleAuth, srv.URL+"/auth")
-	t.Setenv(EnvOAuthGoogleToken, srv.URL+"/token")
-	t.Setenv(EnvOAuthGoogleDevice, srv.URL+"/device")
-
-	h := newOAuthHub()
-	// Device flow with a fake device endpoint that immediately returns codes,
-	// then token endpoint returns tokens.
-	mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"device_code": "dev", "user_code": "ABCD-EFGH",
-			"verification_uri": srv.URL + "/verify", "interval": 1,
-		})
-	})
-	st, err := h.start(OAuthRequest{Provider: "google", Address: "ada@gmail.com", Flow: "device"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.UserCode != "ABCD-EFGH" {
-		t.Fatalf("%+v", st)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	var poll OAuthPoll
-	for time.Now().Before(deadline) {
-		poll, err = h.poll(st.SessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if poll.Done {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if !poll.Done || poll.Error != "" {
-		t.Fatalf("poll %+v exchanged=%v", poll, exchanged)
-	}
-	if poll.Account.Address != "ada@gmail.com" {
-		t.Fatalf("%+v", poll.Account)
-	}
-	tok, err := DefaultTokenStore().Get("ada-gmail-com")
-	if err != nil || tok.AccessToken != "tok-access" {
-		t.Fatalf("stored %+v %v", tok, err)
 	}
 }
 

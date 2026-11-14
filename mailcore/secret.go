@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	oauth2 "goframework.io/auth-oauth2"
 )
 
 // TokenBlob is a persisted OAuth token (never written to mail.json).
@@ -48,8 +51,6 @@ type TokenStore struct {
 var defaultTokenStore atomic.Pointer[TokenStore]
 
 // DefaultTokenStore is the process-wide encrypted token file store.
-// DefaultTokenStore is the process-wide encrypted token file store.
-// DefaultTokenStore is the process-wide encrypted token file store.
 func DefaultTokenStore() *TokenStore {
 	if s := defaultTokenStore.Load(); s != nil {
 		return s
@@ -64,6 +65,10 @@ func DefaultTokenStore() *TokenStore {
 // SetDefaultTokenStore redirects the process-wide store (tests, isolation).
 func SetDefaultTokenStore(s *TokenStore) {
 	defaultTokenStore.Store(s)
+	// the Sources read and saved the old store
+	oauthSources.mu.Lock()
+	oauthSources.of = nil
+	oauthSources.mu.Unlock()
 }
 func NewTokenStore(dir string) *TokenStore {
 	return &TokenStore{dir: dir}
@@ -257,23 +262,29 @@ func resolveAccessToken(cfg ServerConfig, address string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("imap: AUTH=XOAUTH2 needs %s or a stored refresh token (see docs/mail.md): %w", EnvXOAuth, err)
 	}
-	if tok.AccessToken != "" && (tok.Expiry.IsZero() || time.Now().Before(tok.Expiry.Add(-60*time.Second))) {
-		return tok.AccessToken, nil
-	}
 	if tok.RefreshToken == "" {
 		if tok.AccessToken != "" {
 			return tok.AccessToken, nil
 		}
 		return "", fmt.Errorf("imap: stored OAuth token expired and has no refresh token")
 	}
-	fresh, err := refreshOAuthToken(tok)
+	// one Source per account: fresh tokens, refreshed once for every
+	// connection waiting, the rotated refresh token saved first
+	src, err := oauthSourceFor(key, tok)
 	if err != nil {
-		if tok.AccessToken != "" {
-			return tok.AccessToken, nil
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	fresh, err := src.Token(ctx)
+	if err != nil {
+		if errors.Is(err, oauth2.ErrReauthorize) {
+			forgetOAuthSources(key)
+			return "", fmt.Errorf("oauth: %s no longer accepts this sign-in: sign in with %s again (Accounts): %w",
+				providerTitle(tok.Provider), providerTitle(tok.Provider), err)
 		}
 		return "", err
 	}
-	_ = DefaultTokenStore().Put(key, fresh)
 	return fresh.AccessToken, nil
 }
 

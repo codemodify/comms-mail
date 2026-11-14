@@ -28,12 +28,28 @@ GO        ?= go
 BIN       ?= bin
 GOFRAMEWORK ?= $(HOME)/go/src/goframework.io
 
+# The OAuth clients (the apps registered with Google and Microsoft) that
+# let Gmail and Microsoft 365 sign in out of the box. Never written here or
+# anywhere in the repository: the release build passes them in its
+# environment (make reads environment variables as its own), and they go
+# into comms-maild, the one program that signs in, by -ldflags -X.
+# docs/oauth.md says what is registered and how. Without them comms-mail
+# still builds and runs; a sign-in then wants an id from the environment,
+# ~/.config/comms-mail/oauth-clients.json or the account form.
+OAUTH_GOOGLE_CLIENT_ID     ?=
+OAUTH_GOOGLE_CLIENT_SECRET ?=
+OAUTH_MICROSOFT_CLIENT_ID  ?=
+MAILCORE := github.com/codemodify/comms-mail/mailcore
+OAUTH_LDFLAGS := -X '$(MAILCORE).oauthGoogleClientID=$(OAUTH_GOOGLE_CLIENT_ID)' \
+	-X '$(MAILCORE).oauthGoogleClientSecret=$(OAUTH_GOOGLE_CLIENT_SECRET)' \
+	-X '$(MAILCORE).oauthMicrosoftClientID=$(OAUTH_MICROSOFT_CLIENT_ID)'
+
 .PHONY: all build demo install test vet clean workspace
 
 all: build
 
 build:
-	$(GO) build -o $(BIN)/comms-maild ./cmd/comms-maild
+	$(GO) build -ldflags "$(OAUTH_LDFLAGS)" -o $(BIN)/comms-maild ./cmd/comms-maild
 	$(GO) build -o $(BIN)/comms-mail ./cmd/comms-mail
 	$(GO) build -o $(BIN)/comms-mail-tui ./cmd/comms-mail-tui
 	$(GO) build -o $(BIN)/comms-mail-wui ./cmd/comms-mail-wui
@@ -42,10 +58,11 @@ build:
 # over a seeded in-memory store): for trying it out and for screenshots.
 # It is not part of the release, so build and install leave it out.
 demo:
-	$(GO) build -o $(BIN)/comms-mail-demo ./cmd/comms-mail-demo
+	$(GO) build -ldflags "$(OAUTH_LDFLAGS)" -o $(BIN)/comms-mail-demo ./cmd/comms-mail-demo
 
 install:
-	$(GO) install ./cmd/comms-maild ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-wui
+	$(GO) install -ldflags "$(OAUTH_LDFLAGS)" ./cmd/comms-maild
+	$(GO) install ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-wui
 
 test:
 	$(GO) test ./...
