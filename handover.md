@@ -1016,3 +1016,6 @@ set).
   three known failures (TestEducateFitsSettings, TestEducateIsOnePicture,
   TestPrintJobWritesTheMessage, as before). `make -n build install clean`
   shows the four builds, the install and rm of bin alone.
+
+## 2026-11-13 night: the suite's auto-names (R210)
+- e0fec7f: attachments saved under a name taken get goframework `vfs.AutoName`'s name: the TUI's save logo-01.png (was "logo (2).png"), the GUI's Save all a-01.txt (was "a-2.txt"). Checked: vet on linux, windows, darwin, freebsd; `go test -race ./...` passes but mailui's TestEducateFitsSettings, TestEducateIsOnePicture (layout) and TestPrintJobWritesTheMessage (R196), which fail the same at 55542bb. The footprint baseline was not recorded again: another session's uncommitted OAuth work was in the tree.
