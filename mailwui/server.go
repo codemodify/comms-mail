@@ -19,9 +19,11 @@
 // keeping out other sites' pages either way. With Config.SignIn every
 // request needs a session: the person opens a link carrying a launch
 // token, good once, for ten minutes, which the browser exchanges for a
-// session cookie (HttpOnly, SameSite=Strict, named after the port); POST
-// /logout ends it. GET /sign-in tells the page which ({"on": bool}), so
-// that it offers Sign out only with a session. The page's
+// session cookie (HttpOnly, SameSite=Strict, named after the port), ended
+// by Idle and Lifetime; POST /logout ends it too (kept, unlinked: the page
+// has no Sign out since 2026-11-14, the owner). GET /sign-in tells the
+// page which ({"on": bool}), so that it notices a session's end only with
+// sign-in. The page's
 // WebSocket goes on to comms-maild with the token comms-maild admits
 // WebSocket clients by (Config.Token), never the session cookie or the
 // browser's Authorization: the page holds no token.

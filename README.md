@@ -123,9 +123,8 @@ true` in `~/.config/comms-mail/comms-mail-wui.json` (or
 then for the person given its link: comms-mail-wui prints one on a
 terminal, good once, for ten minutes, `comms-mail-wui link` prints a new
 one and `comms-mail-wui open` opens one (give them `--sign-in` too when
-the setting is not in the file); the browser gets a session (12 hours
-idle, 7 days at most), and **Sign out** (shown only with sign-in on) ends
-it.
+the setting is not in the file); the browser gets a session, which ends
+after 12 hours idle or 7 days at most (the page has no Sign out).
 
 Then **Add account** (offered on first run, and in Settings › Accounts): type an address and **Find settings**: comms-mail
 finds the servers (the big providers it knows, the provider's autoconfig,

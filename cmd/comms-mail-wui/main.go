@@ -15,7 +15,8 @@
 // (COMMS_MAIL_WUI_SIGNIN=true), or --sign-in, the page is for the person
 // given its link: a launch link, good once, for ten minutes, which the
 // browser exchanges for a session (goframework.io/networking-http-server's
-// Launch, goframework R112), with Sign out on the page; link and open give
+// Launch, goframework R112), ended after 12 hours unused or 7 days at most
+// (the page has no Sign out, the owner 2026-11-14); link and open give
 // a new one (give them --sign-in too when the server was given it). The
 // links are signed with the key in comms-mail-wui.key beside comms-maild's
 // socket, which only the user may read; the page reaches comms-maild with

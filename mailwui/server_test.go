@@ -207,13 +207,12 @@ func TestTheSession(t *testing.T) {
 	}
 }
 
-// TestThePageCanSignOut: the built page has a Sign out item (id sign-out,
-// named "Sign out", no form: the page POSTs /logout itself, then shows the
-// notice whatever the answer) and a notice for a session that ended, naming
-// the command that opens a new one (comms-mail-wui open), which the page
-// shows in place of reconnecting when its WebSocket is lost and the page
-// itself is refused.
-func TestThePageCanSignOut(t *testing.T) {
+// TestThePageHasNoSignOut: the built page has no Sign out (the owner,
+// 2026-11-14, in either mode: a session ends by idle and lifetime) and a
+// notice for a session that ended, naming the command that opens a new
+// one (comms-mail-wui open), which the page shows in place of
+// reconnecting when its WebSocket is lost and the page itself is refused.
+func TestThePageHasNoSignOut(t *testing.T) {
 	index, err := fs.ReadFile(frontend.Files, "index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +222,6 @@ func TestThePageCanSignOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<button type="button" class="quiet" id="sign-out" title="End this browser's session" hidden>Sign out</button>`,
 		`<section id="session-ended" class="ended" role="alert" aria-labelledby="ended-title" hidden>`,
 		`<h2 id="ended-title">Session ended</h2>`,
 		`<p>This page's session has ended. To open a new one, run <code>comms-mail-wui open</code> in a terminal.</p>`,
@@ -232,26 +230,23 @@ func TestThePageCanSignOut(t *testing.T) {
 			t.Errorf("index.html has no %s", want)
 		}
 	}
-	if strings.Contains(string(index), `action="/logout"`) {
-		t.Error("index.html still signs out by a form, which leaves the page for the 303")
+	for _, gone := range []string{`id="sign-out"`, ">Sign out<", `action="/logout"`} {
+		if strings.Contains(string(index), gone) {
+			t.Errorf("index.html still has %s", gone)
+		}
 	}
-	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`, `"/sign-in"`, `.on===!0`} {
+	for _, gone := range []string{`"/logout"`, `"sign-out"`} {
+		if strings.Contains(string(script), gone) {
+			t.Errorf("app.js still has %s", gone)
+		}
+	}
+	for _, want := range []string{`"session-ended"`, `redirect:"manual"`, `"/sign-in"`, `.on===!0`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("app.js has no %s", want)
 		}
 	}
-	// The notice comes on the click, not after the answer: the handler fires
-	// the logout (keepalive, not awaited, its failure dropped) and ends the
-	// page's session in its next statement.
-	if !signOutAtOnce.MatchString(string(script)) {
-		t.Errorf("app.js's Sign out does not fire the logout and end the page at once")
-	}
-	if strings.Contains(string(script), `await fetch("/logout"`) {
-		t.Errorf("app.js's Sign out waits for the logout's answer")
-	}
-	// Sign out is hidden until GET /sign-in says sign-in is on (off by
-	// default, the owner 2026-11-14), and with it off nothing ends the
-	// page: sessionEnded does nothing unless sign-in is on
+	// with sign-in off (the default) nothing ends the page: sessionEnded
+	// does nothing unless sign-in is on
 	if !endsOnlySignedIn.MatchString(string(script)) {
 		t.Errorf("app.js's sessionEnded is not held back with sign-in off")
 	}
@@ -261,10 +256,6 @@ func TestThePageCanSignOut(t *testing.T) {
 // done when the page has ended already or sign-in is off.
 var endsOnlySignedIn = regexp.MustCompile(`function \w+\(\)\{if\(!\(\w+\|\|!\w+\)\)\{\w+=!0,\w+\.abort\(\)`)
 
-// signOutAtOnce is Sign out's click handler in the minified app.js: the
-// logout fetched with keepalive, its promise's failure dropped, then a call
-// (the page's end) right after, nothing chained to the answer.
-var signOutAtOnce = regexp.MustCompile(`"sign-out"\)\.addEventListener\("click",\(\)=>\{fetch\("/logout",\{[^}]*keepalive:!0[^}]*\}\)\.catch\(\(\)=>\{\}\),\w+\(\)\}\)`)
 
 // TestThePolicyIsStrict: the page's policy runs only its own scripts and
 // styles, nothing inline, frames of its own origin only; a message's frame

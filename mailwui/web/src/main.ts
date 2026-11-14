@@ -1055,15 +1055,14 @@ async function checkDaemon(): Promise<void> {
 
 // --- the session -------------------------------------------------------------------
 //
-// The page is let in by comms-mail-wui's session. Sign out ends it (POST
-// /logout); it also ends in another tab, when comms-mail-wui restarts (the
-// cookie is unknown to it then) or when it expires. Each time the WebSocket
+// The page is let in by comms-mail-wui's session (it has no Sign out, the
+// owner 2026-11-14): it ends when comms-mail-wui restarts (the cookie is
+// unknown to it then) or when it expires (idle or lifetime). Each time the WebSocket
 // is lost the page asks for itself again: a 401 or 403 (or a redirect, to a
 // sign-in) means the session ended, and the page stops reconnecting and says
 // how to open a new one; anything else means comms-maild or the connection
 // is down, and the page reconnects as before. Sign-in is off by default
-// (GET /sign-in says): no session, so no Sign out, and nothing ends the
-// page.
+// (GET /sign-in says): no session, and nothing ends the page.
 
 let ended = false;
 let pageSignIn = false;
@@ -1106,8 +1105,8 @@ function sessionEnded(): void {
 	document.title = "Session ended · Mail";
 }
 
-// askSignIn asks comms-mail-wui whether sign-in is on, and offers Sign out
-// if so; a 401 is a session already over.
+// askSignIn asks comms-mail-wui whether sign-in is on, so that the page's
+// end is noticed only then; a 401 is a session already over.
 async function askSignIn(): Promise<void> {
 	try {
 		const answer = await fetch("/sign-in", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
@@ -1118,22 +1117,11 @@ async function askSignIn(): Promise<void> {
 		}
 		if (!answer.ok) return;
 		pageSignIn = ((await answer.json()) as { on: boolean }).on === true;
-		$("sign-out").hidden = !pageSignIn;
 	} catch {
-		// comms-mail-wui itself is away: Sign out stays hidden
+		// comms-mail-wui itself is away: sign-in taken as off
 	}
 }
 void askSignIn();
-
-// Sign out sends the logout (POST /logout, same origin, as the server's
-// origin check wants) and shows the notice on the click, not after the
-// answer. keepalive lets the request outlive the tab, closed right after.
-// A logout that fails leaves the page ended all the same: the person asked
-// to leave, and the page has given up its connection.
-$("sign-out").addEventListener("click", () => {
-	void fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store", keepalive: true }).catch(() => undefined);
-	sessionEnded();
-});
 
 let refreshing = 0;
 function onEvent(data: EventData, name: string): void {

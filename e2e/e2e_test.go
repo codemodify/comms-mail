@@ -169,7 +169,8 @@ func TestTheDaemonSyncsReadsSendsAndUndoes(t *testing.T) {
 // good once; with it a browser has a session, the page,
 // and its WebSocket through to comms-maild (which takes the web UI's
 // token, from the file beside the socket, and the page's origin). The
-// page has its Sign out item, and POST /logout ends the session.
+// page has no Sign out (the owner, 2026-11-14), and POST /logout (kept,
+// unlinked) ends the session.
 func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	r := start(t)
 	wui := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-wui", buildFlags...)
@@ -225,7 +226,7 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 		t.Fatalf("another site's page: %s", refused.Status)
 	}
 
-	// the page served has its Sign out item and the notice naming this
+	// the page served has no Sign out, and the notice naming this
 	// program's open; POST /logout ends the session: the page is refused
 	pageRequest, _ := http.NewRequest(http.MethodGet, "http://"+r.wui+"/", nil)
 	pageRequest.AddCookie(session)
@@ -235,10 +236,13 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 	}
 	body, _ := io.ReadAll(page.Body)
 	page.Body.Close()
-	for _, want := range []string{`id="sign-out"`, ">Sign out<", `id="session-ended"`, "Session ended", "<code>comms-mail-wui open</code>"} {
+	for _, want := range []string{`id="session-ended"`, "Session ended", "<code>comms-mail-wui open</code>"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("the page has no %s", want)
 		}
+	}
+	if strings.Contains(string(body), `id="sign-out"`) {
+		t.Error("the page still has Sign out")
 	}
 	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	logoutRequest, _ := http.NewRequest(http.MethodPost, "http://"+r.wui+"/logout", nil)
@@ -264,7 +268,7 @@ func TestTheWebUIReachesTheDaemon(t *testing.T) {
 
 // TestTheWebUIWithSignInOff: comms-mail-wui as it starts by default, sign-in
 // off: link prints the plain address, the page and its WebSocket through to
-// comms-maild need no session (and set no cookie), its Sign out is hidden,
+// comms-maild need no session (and set no cookie), it has no Sign out,
 // a logout ends nothing; another site's page is still refused.
 func TestTheWebUIWithSignInOff(t *testing.T) {
 	r := start(t)
@@ -287,7 +291,7 @@ func TestTheWebUIWithSignInOff(t *testing.T) {
 	}
 	body, _ := io.ReadAll(page.Body)
 	page.Body.Close()
-	if page.StatusCode != http.StatusOK || len(page.Cookies()) != 0 || !strings.Contains(string(body), `id="sign-out" title="End this browser's session" hidden>`) {
+	if page.StatusCode != http.StatusOK || len(page.Cookies()) != 0 || strings.Contains(string(body), `id="sign-out"`) {
 		t.Fatalf("the page with sign-in off: %d, cookies %v", page.StatusCode, page.Cookies())
 	}
 	request, _ := http.NewRequest(http.MethodGet, "http://"+r.wui+"/clients", nil)
