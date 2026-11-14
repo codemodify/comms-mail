@@ -48,8 +48,11 @@ $ go list -deps ./cmd/comms-maild | grep -c goframework.io/desktop-ui
 ## Build and run
 
 Go 1.27 or newer. The cache is SQLite through the pure-Go `modernc.org/sqlite`,
-so the daemon needs no cgo; the window needs it on Linux (X11 and Wayland)
-and macOS, as desktop-ui does.
+linked by `comms-maild` alone: the window, the terminal UI and the web UI
+link no SQLite. No program needs cgo on Linux, Windows or the BSDs
+(desktop-ui's X11 and Wayland window systems are in Go); built with cgo,
+the window can also use desktop-ui's GPU renderer (EGL and GLES). On macOS
+the window needs cgo, for AppKit.
 
 Until goframework.io publishes desktop-ui, comms-mail builds against a
 checkout of the goframework.io workspace at `~/go/src/goframework.io`,
