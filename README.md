@@ -80,13 +80,10 @@ chose for all desktop-ui apps (`~/.config/goframework-desktop-ui/look.json`;
 uitoolkit's `~/.config/uitoolkit/look.json` is read while that one is
 missing) or its own (Settings › Appearance).
 
-`make` also copies desktop-ui-icons' packs into `share/comms-mail/icons/`
-beside `bin/`. comms-mail draws from them wherever your own
-`~/.config/goframework-desktop-ui/icons` has no copy of an icon — a set you never
-installed, or an icon newer than your copy — and never writes to that
-directory. It also looks in `~/.local/share/comms-mail` and
-`/usr/share/comms-mail`. `go run` and `go install …@latest` copy nothing,
-so there only your own packs are used.
+Its icons are desktop-ui's own drawings (the Classic and Sharp sets,
+Settings › Appearance), or a set you installed yourself in
+`~/.config/goframework-desktop-ui/icons`; comms-mail ships no icon pack
+and never writes to that directory. No icon in it is a third party's.
 
 Try it without an account, in one process:
 
@@ -121,7 +118,7 @@ Accounts live in `~/.config/comms-mail/mail.json`, mode `0600`; the cache is `~/
 To install the binaries:
 
 ```bash
-make install    # into $GOBIN, the icon packs into $GOBIN/../share/comms-mail
+make install    # into $GOBIN
 # or, without a checkout:
 go install github.com/codemodify/comms-mail/cmd/comms-maild@latest
 go install github.com/codemodify/comms-mail/cmd/comms-mail@latest

@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	commsmail "github.com/codemodify/comms-mail"
-	"goframework.io/desktop-ui-icons"
+	"goframework.io/desktop-ui/appicon"
 	"goframework.io/graphics-paint2d"
 )
 
@@ -48,10 +48,10 @@ func (l *logoArt) source() *image.RGBA {
 }
 
 // AppIcons is the logo at every size a window icon is asked for
-// (icons.AppIconSizes), for Application.SetIcon.
+// (appicon.Sizes), for Application.SetIcon.
 func AppIcons() []*paint2d.Image {
 	var out []*paint2d.Image
-	for _, side := range icons.AppIconSizes {
+	for _, side := range appicon.Sizes {
 		if img := logo.at(side); img != nil {
 			out = append(out, img)
 		}

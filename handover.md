@@ -225,7 +225,7 @@ them. Use temp XDG folders, as `IsolateTestEnv` does.
 ## Framework modules
 
 **Used** (window side only): desktop-ui (style, widget, platform, layout,
-a11y, diag), desktop-ui-widgets, desktop-ui-richtext, desktop-ui-icons,
+a11y, diag, appicon), desktop-ui-widgets, desktop-ui-richtext,
 desktop-ui-platform-all, desktop-ui-themes-all, desktop-ui-text-complex,
 graphics-paint2d, desktop-ui-print (Print, since 2026-11-11), system-dbus
 (the tray test). The daemon, `mailcore`, uses networking-connections
@@ -991,3 +991,28 @@ set).
   -demo main.go, mailui/logo.go, share.go); those were left alone.
   README.md:50 still says the cache is SQLite through modernc, which is
   still true, of the daemon.
+
+## 2026-11-13: no upstream icon sets (the owner: no third-party notices)
+- What came from goframework.io/desktop-ui-icons: (1) `icons.AppIconSizes`
+  in mailui/logo.go, a list of sizes (no art: the logo is comms-mail's own
+  logo-normal.png); (2) the Makefile's `icons` target, which copied all
+  five upstream packs (Lucide ISC, Phosphor MIT, Tabler MIT, Heroicons MIT,
+  Material Symbols Apache-2.0; 88 stems each) into
+  bin/../share/comms-mail/icons, and `mailui.UseShippedArt`, which added
+  that folder to desktop-ui's search path, so the five were listed in
+  Settings › Appearance and, once picked, drew mail's 46 stock icons.
+- Now: logo.go takes `appicon.Sizes` (goframework desktop-ui/appicon
+  e42c14d; the same eight sizes); the `icons` target, SHARE, ICON_SETS and
+  the install/clean steps for share/ are gone; share.go, share_test.go
+  and both mains' UseShippedArt call are gone. comms-mail ships no pack:
+  its icons are desktop-ui's own drawings (Classic, the default, and
+  Sharp), each of the 46 stems it uses drawn there (contact sheet), or a
+  pack the user installs themselves. `go list -deps -test ./...` names no
+  desktop-ui-icons. README (the icons paragraph, make install).
+- Screenshots and goldens: none change (they draw the Classic set, which
+  never read the shipped packs; the window icon is not in them).
+- Checked: vet linux, windows, darwin, freebsd (./mailui/... ./cmd/...);
+  `go test -race -count=1 ./mailui/ ./cmd/...`: all pass but mailui's
+  three known failures (TestEducateFitsSettings, TestEducateIsOnePicture,
+  TestPrintJobWritesTheMessage, as before). `make -n build install clean`
+  shows the four builds, the install and rm of bin alone.

@@ -31,9 +31,6 @@ func main() {
 		fmt.Println("comms-mail", mailcore.Version)
 		return
 	}
-	// The icon packs built with comms-mail, found after the user's own.
-	mailui.UseShippedArt()
-
 	if *shot != "" {
 		if err := mailui.WriteScreenshots(*shot); err != nil {
 			log.Fatal(err)
