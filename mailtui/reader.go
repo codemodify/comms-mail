@@ -10,6 +10,7 @@ import (
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
 	"goframework.io/terminal-ui-widgets/viewer"
+	"goframework.io/vfs"
 )
 
 // reader is the screen of one message: its headers, its text (an HTML
@@ -414,15 +415,14 @@ func isDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
-// writeNew writes data in dir as name, or "name (2)" and on when the name
-// is taken: a save never writes over a file.
+// writeNew writes data in dir as name, or its numbered name when that is
+// taken (goframework vfs.AutoName, the suite's: name-01.ext, name-02.ext…):
+// a save never writes over a file.
 func writeNew(dir, name string, data []byte) (string, error) {
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	for i := 1; i < 1000; i++ {
+	for i := 0; i <= vfs.MaxAutoNumber; i++ {
 		candidate := name
-		if i > 1 {
-			candidate = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		if i > 0 {
+			candidate = vfs.AutoName(name, false, i)
 		}
 		path := filepath.Join(dir, candidate)
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

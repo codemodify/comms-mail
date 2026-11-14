@@ -25,6 +25,7 @@ import (
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 	"goframework.io/graphics-paint2d"
+	"goframework.io/vfs"
 )
 
 // LayoutMode is Thunderbird’s View → Layout.
@@ -2740,10 +2741,8 @@ func uniqueFileName(name string, used map[string]int) string {
 		used[name] = 1
 		return name
 	}
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	for i := 2; ; i++ {
-		cand := fmt.Sprintf("%s-%d%s", stem, i, ext)
+	for i := 1; ; i++ {
+		cand := vfs.AutoName(name, false, i) // the suite's: a-01.txt
 		if used[cand] == 0 {
 			used[cand] = 1
 			return cand

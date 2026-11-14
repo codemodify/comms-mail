@@ -336,7 +336,7 @@ func TestAttachmentsAreListedAndSaved(t *testing.T) {
 	if mine, _ := os.ReadFile(filepath.Join(dir, "logo.png")); string(mine) != "mine" {
 		t.Fatal("a save wrote over a file")
 	}
-	saved, err := os.ReadFile(filepath.Join(dir, "logo (2).png"))
+	saved, err := os.ReadFile(filepath.Join(dir, "logo-01.png"))
 	// the demo store's attachments are words standing in for the file
 	if err != nil || string(saved) != "logo.png (demo attachment)\n" {
 		t.Fatalf("saved %d bytes %q, %v; parts %+v", len(saved), saved, err, u.reader.msg.Parts)

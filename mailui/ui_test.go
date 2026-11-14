@@ -1211,8 +1211,14 @@ func TestAttachFileNameHelpers(t *testing.T) {
 	if got := uniqueFileName("a.txt", used); got != "a.txt" {
 		t.Fatalf("first %q", got)
 	}
-	if got := uniqueFileName("a.txt", used); got != "a-2.txt" {
+	if got := uniqueFileName("a.txt", used); got != "a-01.txt" {
 		t.Fatalf("second %q", got)
+	}
+	if got := uniqueFileName("a.tar.gz", used); got != "a.tar.gz" {
+		t.Fatalf("archive %q", got)
+	}
+	if got := uniqueFileName("a.tar.gz", used); got != "a-01.tar.gz" {
+		t.Fatalf("archive second %q", got)
 	}
 	dir := t.TempDir()
 	got, err := saveAllDir(filepath.Join(dir, "nested-folder"))
