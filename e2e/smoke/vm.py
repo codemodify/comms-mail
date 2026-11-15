@@ -1,0 +1,550 @@
+"""comms-mail's smoke in the desktop VM, run by goframework's
+tools/pretry.py (its docstring says what `s` gives): a mail server of the
+smoke's own on the loopback interface (e2e/mailserver: internal/mailtest's
+IMAP over TLS and SMTP with STARTTLS, its certificate the only one
+comms-maild trusts, through SSL_CERT_FILE; no real provider, no OAuth),
+comms-maild in a fresh home, and one person's first session: the desktop
+UI adds the account through its form and does the mail's main tasks, the
+terminal UI and the web page then do theirs on the same comms-maild. What
+a UI sends or moves is checked where it lands: the SMTP server's spool,
+the IMAP server's mailboxes. Every GUI picture checks the window fits the
+screen and keeps its first size.
+
+    python3 ~/go/src/goframework.io/tools/pretry.py comms-mail
+"""
+
+import json
+import time
+import urllib.parse
+import urllib.request
+
+IMAP, SMTP, CONTROL = "127.0.0.1:47993", "127.0.0.1:47587", "127.0.0.1:47580"
+PAGE = "http://127.0.0.1:47785/"
+FETCH = "Fetch new messages for this account"
+WRITE = "Write a new message"
+SEEDED = ["Lunch on Friday?", "Release notes", "Quarterly report"]
+
+
+# ---- the mail server ----------------------------------------------------------
+
+def boxes():
+    """The IMAP server's mailboxes now: each one's subjects."""
+    with urllib.request.urlopen(f"http://{CONTROL}/boxes", timeout=5) as answer:
+        return {box: [row["subject"] for row in rows] for box, rows in json.load(answer).items()}
+
+
+def deliver(subject, sender, body):
+    query = urllib.parse.urlencode({"box": "INBOX", "from": sender, "subject": subject, "body": body})
+    urllib.request.urlopen(urllib.request.Request(f"http://{CONTROL}/deliver?{query}", method="POST"), timeout=5).read()
+
+
+def sent(spool):
+    return [p.read_text(errors="replace") for p in sorted(spool.glob("*.eml"))]
+
+
+def sent_holding(s, spool, *want, timeout=20):
+    """The message the SMTP server took that holds every one of want."""
+    def found():
+        return next((m for m in sent(spool) if all(w in m for w in want)), None)
+    return s.wait(f"the SMTP server's message with {', '.join(want)}", found, timeout=timeout,
+                  seen=lambda: [m[:300] for m in sent(spool)])
+
+
+def in_box(s, box, subject, present=True, timeout=30):
+    s.wait(f"{subject!r} {'in' if present else 'out of'} the server's {box}",
+           lambda: (subject in boxes().get(box, [])) == present, timeout=timeout, every=0.5, seen=boxes)
+
+
+# ---- the desktop UI's windows -------------------------------------------------
+
+def window(gui, caption):
+    """gui's window whose title starts with caption."""
+    return next((w for w in gui.windows() if w["caption"].startswith(caption)), None)
+
+
+def nodes_in(gui, caption, name, role=None, exact=True):
+    """The accessible objects named name in gui's window titled caption
+    (each window is a child of the application; its boxes are its own)."""
+    tree = gui.tree()
+    roots = {n["path"][0]: n["name"] for n in tree if len(n["path"]) == 1}
+
+    def match(n):
+        label = n["name"] or n.get("text") or ""
+        return (roots.get(n["path"][0], "").startswith(caption) and (label == name if exact else name in label)
+                and (role is None or n["role"] == role))
+    return [n for n in tree if match(n)]
+
+
+def focus(s, w):
+    s.session.msg(f"[con_id={w['id']}] focus")
+    time.sleep(0.2)
+
+
+def click_at(s, w, x, y, button="left"):
+    """A click at x, y of window w (its own coordinates), as Gui.click does
+    for the main window."""
+    focus(s, w)
+    cx, cy = w["client"][:2]
+    pointer = s.pointer()
+    pointer.move(cx + x - 4, cy + y)
+    time.sleep(0.15)
+    pointer.move(cx + x, cy + y)
+    time.sleep(0.3)
+    pointer.button(True, button)
+    time.sleep(0.1)
+    pointer.button(False, button)
+    time.sleep(0.2)
+
+
+def click_in(s, gui, caption, name, role=None, exact=True, button="left"):
+    """A click in the middle of the object named name in the window titled
+    caption, where the window draws it."""
+    w = s.wait(f"the window {caption!r}", lambda: window(gui, caption), timeout=10, seen=lambda: [x["caption"] for x in gui.windows()])
+    found = s.wait(f"{name!r} in {caption!r}", lambda: nodes_in(gui, caption, name, role, exact), timeout=10)
+    x, y, width, height = found[0]["box"]
+    click_at(s, w, x + width // 2, y + height // 2, button)
+    return found[0]
+
+
+def type_in(s, gui, caption, text):
+    focus(s, window(gui, caption))
+    s.wtype(text)
+
+
+def key_in(s, gui, caption, *names, mods=()):
+    focus(s, window(gui, caption))
+    args = []
+    for mod in mods:
+        args += ["-M", mod]
+    for name in names:
+        args += ["-k", name]
+    for mod in reversed(mods):
+        args += ["-m", mod]
+    s.wtype_args(args)
+
+
+def fill(s, gui, caption, field, text, role="entry", check=True, again=True):
+    """field (named by its placeholder, as a screen reader reads it) emptied
+    and typed into; checked to hold text unless it is a password (once more
+    if not: a window just opened may still be laying out)."""
+    try:
+        fill_once(s, gui, caption, field, text, role, check)
+    except AssertionError as error:
+        if not again:
+            raise
+        s.note(f"{caption}: {field!r} filled again: {error}")
+        fill_once(s, gui, caption, field, text, role, check)
+
+
+def fill_once(s, gui, caption, field, text, role, check):
+    click_in(s, gui, caption, field, role)
+    key_in(s, gui, caption, "a", mods=["ctrl"])
+    key_in(s, gui, caption, "BackSpace")
+    type_in(s, gui, caption, text)
+    if check and role != "password text":
+        s.wait(f"{field!r} holds {text!r}", lambda: any(n.get("text") == text for n in nodes_in(gui, caption, field, role)),
+               timeout=5, seen=lambda: [n.get("text") for n in nodes_in(gui, caption, field, role)])
+
+
+def steady(s, gui, caption, field):
+    """The window titled caption laid out: its size and field's box the
+    same three times running (a window just opened moves its fields)."""
+    seen = []
+
+    def same():
+        w = window(gui, caption)
+        found = nodes_in(gui, caption, field, "entry")
+        seen.append((tuple(w["client"]) if w else None, tuple(found[0]["box"]) if found else None))
+        return len(seen) >= 3 and seen[-1][1] and len(set(seen[-3:])) == 1
+    s.wait(f"{caption!r} laid out", same, timeout=10, every=0.3, seen=lambda: seen[-3:])
+
+
+def close_others(s, gui):
+    """Every window of gui but the main one closed (what an earlier step
+    left open), so a step on the main window stands on its own."""
+    main = gui.window()
+    for w in [w for w in gui.windows() if w["id"] != main["id"]]:
+        s.note(f"closing {w['caption']!r}, left open")
+        s.session.msg(f"[con_id={w['id']}] kill")
+    s.wait("only the main window", lambda: len(gui.windows()) == 1, timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+
+
+def rows(gui):
+    """The message list's rows: their names (subject, who, when)."""
+    return [n["name"] for n in gui.tree() if n["role"] == "table row"]
+
+
+def has_row(gui, subject):
+    return any(r.startswith(subject + ",") for r in rows(gui))
+
+
+def shoot(s, gui, name, known=(), **options):
+    """gui.shot, but the main window larger than the screen fails only the
+    step that checks the first window: after it that fault is a note, so
+    each later step fails for what it does. Any other window larger than
+    the screen still fails its step, unless its title is in known (a fault
+    an earlier step has failed for)."""
+    try:
+        gui.shot(name, **options)
+    except AssertionError as error:
+        if "larger than the" not in str(error):
+            raise
+        main = gui.window()
+        sw, sh = s.screen
+        for w in gui.windows():
+            if w["id"] != main["id"] and (w["frame"][2] > sw or w["frame"][3] > sh) and not w["caption"].startswith(tuple(known)):
+                raise AssertionError(f"{name}: the window {w['caption']!r} is {w['frame'][2]}x{w['frame'][3]}, "
+                                     f"larger than the {sw}x{sh} screen") from None
+        s.note(f"{name}: {error}")
+
+
+# ---- the web page --------------------------------------------------------------
+
+def page_row(subject):
+    return f"[...document.querySelectorAll('#list li')].find(li => li.querySelector('.subject')?.textContent === {json.dumps(subject)})"
+
+
+def page_select(page, subject):
+    page.wait(f"{subject!r} in the list", f"!!{page_row(subject)}")
+    page.eval(f"{page_row(subject)}.click(); true")
+    page.wait(f"{subject!r} read", f"document.querySelector('#r-subject')?.textContent === {json.dumps(subject)}")
+
+
+def page_folder(page, name):
+    found = f"[...document.querySelectorAll('#folders li[role=treeitem]')].find(li => li.getAttribute('aria-label').split(',')[0] === {json.dumps(name)})"
+    page.wait(f"the folder {name!r}", f"!!{found}")
+    page.eval(f"{found}.click(); true")
+    page.wait(f"{name!r} open", f"document.querySelector('#list-title')?.textContent.startsWith({json.dumps(name)})")
+
+
+def page_set(page, selector, text):
+    page.eval(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); e.focus(); e.value = {json.dumps(text)}; "
+              f"e.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()")
+
+
+def smoke(s):
+    server_home, ada = s.home("mailserver"), s.home("ada")
+    cert, spool = server_home.folder / "mailtest.pem", server_home.folder / "sent"
+    env = {"SSL_CERT_FILE": str(cert),            # the mail server's certificate, and no other, is trusted
+           "COMMS_MAIL_DNS": "127.0.0.1:1",       # the sender checks never reach a real resolver
+           "COMMS_MAIL_NO_NOTIFY": "1",
+           "GOFRAMEWORK_SYSTEM_OPEN": "off"}      # no browser opened
+    gui = tui = page = None
+
+    with s.step("mail server starts on the loopback interface (IMAP over TLS, SMTP with STARTTLS)", critical=True):
+        s.program("mailserver", "mailserver", ["--imap", IMAP, "--smtp", SMTP, "--control", CONTROL, "--cert", cert, "--spool", spool],
+                  home=server_home)
+        s.wait_port(47580)
+        s.check(sorted(boxes()["INBOX"]) == sorted(SEEDED), "the seeded Inbox", boxes())
+    with s.step("comms-maild starts in an empty home", critical=True):
+        s.program("maild", "comms-maild", home=ada, env=env)
+        s.wait_file(s.session.runtime / "comms-maild.sock")
+        s.wait_port(47784)
+
+    with s.step("GUI: the window opens; with no account it offers to add one", critical=True):
+        gui = s.gui("gui", "comms-mail", home=ada, env=env)
+        s.wait("the offer", lambda: gui.find("There are no accounts, want to add one?"), timeout=20)
+        gui.dump("first")
+        shoot(s, gui, "first")
+    with s.step("GUI: the first window fits the screen"):
+        # as it opened and settled (sway may shrink it afterwards), and now
+        # it asks for 1280x800 (cmd/comms-mail): sway shows that a moment,
+        # then cuts it to the screen; how long it shows varies, so what is
+        # checked is the window once settled, and that size is its first
+        # from here on
+        seen = []
+        s.wait("settled", lambda: seen.append(gui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
+        s.note(f"gui: opened at {gui.first[0]}x{gui.first[1]}, settled at {gui.size()[0]}x{gui.size()[1]}")
+        gui.first = gui.size()
+        gui.fits("the first window")
+    with s.step("GUI: Yes opens the account form, within the screen", critical=True):
+        gui.press("Yes")
+        s.wait("the account form", lambda: window(gui, "Add account"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+        s.wait("its fields", lambda: nodes_in(gui, "Add account", "you@example.com"), timeout=10)
+        gui.dump("account-form")
+        shoot(s, gui, "account-form", window="all")
+    with s.step("GUI: the form filled: name, address, the servers, username, password", critical=True, timeout=90):
+        fill(s, gui, "Add account", "Display name", "Ada Lovelace")
+        fill(s, gui, "Add account", "you@example.com", "ada@example.org")
+        fill(s, gui, "Add account", "imap.host:993 or pop.host:995", IMAP)
+        fill(s, gui, "Add account", "smtp.host:587", SMTP)
+        fill(s, gui, "Add account", "Username (defaults to address)", "ada")
+        # the password field sits under the scroll pane's edge at the first
+        # size (its box, as told, is under Sign in with Microsoft): Tab to it
+        key_in(s, gui, "Add account", "Tab")
+        s.wait("the password field focused", lambda: "focused" in nodes_in(gui, "Add account", "Password or app password", "password text")[0]["states"],
+               timeout=5, seen=lambda: nodes_in(gui, "Add account", "Password or app password", "password text"))
+        type_in(s, gui, "Add account", "secret")
+        shoot(s, gui, "account-filled", window="all")
+    with s.step("GUI: Test connection says the IMAP server answers"):
+        gui.press("Test connection")
+        s.wait("the answer", lambda: [t for t in gui.texts() if t.startswith("Connected:") or "does not answer" in t or "failed" in t.lower()],
+               timeout=20)
+        shoot(s, gui, "account-tested", window="all")
+        said = [t for t in gui.texts() if t.startswith("Connected:")]
+        s.check(said, "Test connection's answer", [t for t in gui.texts() if t.startswith("Test failed") or "candidate" in t][:3])
+    with s.step("GUI: Save account asks where passwords are kept", critical=True):
+        gui.press("Save account")
+        s.wait("the question", lambda: window(gui, "Where should comms-mail keep"), timeout=15,
+               seen=lambda: [w["caption"] for w in gui.windows()])
+        gui.dump("passwords")
+    with s.step("GUI: the question where passwords are kept fits the screen"):
+        shoot(s, gui, "passwords", window="all")
+    with s.step("GUI: a plain file picked, OK: the account is saved and listed", critical=True):
+        gui.press("Plain file", "radio button")
+        gui.press("OK")
+        s.wait("the question gone", lambda: not window(gui, "Where should comms-mail keep"), timeout=15)
+        s.wait("the account in the folders", lambda: gui.find("ada@example.org", "tree item"), timeout=20,
+               seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "tree item"])
+        s.wait("Account saved", lambda: nodes_in(gui, "Add account", "Fetch to connect", exact=False), timeout=10,
+               seen=lambda: [t for t in gui.texts() if "ccount" in t][:5])
+        gui.dump("account-saved")
+        shoot(s, gui, "account-saved", window="all")
+        click_in(s, gui, "Add account", "OK", "button")
+        s.wait("the account form closed", lambda: not window(gui, "Add account"), timeout=10,
+               seen=lambda: [w["caption"] for w in gui.windows()])
+        shoot(s, gui, "saved")
+
+    with s.step("GUI: Fetch (as the status line says) gets the folders and the mail: the Inbox lists the three", critical=True):
+        gui.press(FETCH)
+        s.wait("the account's Inbox in the folders", lambda: gui.find("Inbox", "tree item", exact=False), timeout=30,
+               seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "tree item"])
+        if not all(has_row(gui, m) for m in SEEDED) and not any(n["name"].startswith("Inbox") and "selected" in n["states"]
+                                                                for n in gui.tree() if n["role"] == "tree item"):
+            click_in(s, gui, "Mail", "Inbox", "tree item", exact=False)
+        s.wait("the three in the list", lambda: all(has_row(gui, m) for m in SEEDED), timeout=30, seen=lambda: rows(gui))
+        shoot(s, gui, "inbox")
+    with s.step("GUI: a message read: its text and its file"):
+        click_in(s, gui, "Mail", "Release notes,", "table row", exact=False)
+        s.wait("its subject over the text", lambda: gui.find("Release notes", "heading"), timeout=10)
+        s.wait("its text", lambda: any("The draft of the release notes is attached." in t for t in gui.texts()), timeout=10)
+        s.wait("its file", lambda: any("attachment" in t for t in gui.texts()), timeout=5,
+               seen=lambda: [t for t in gui.texts() if "Tags" in t or "ttach" in t])
+        shoot(s, gui, "read")
+    with s.step("GUI: r replies in a Write window within the screen; Send sends it", timeout=90):
+        click_in(s, gui, "Mail", "Release notes,", "table row", exact=False)
+        key_in(s, gui, "Mail", "r")
+        s.wait("the reply", lambda: window(gui, "Write: Re: Release notes"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+        gui.dump("reply")
+        click_in(s, gui, "Write: Re:", "", "text", exact=False)
+        key_in(s, gui, "Write: Re:", "Home", mods=["ctrl"])
+        type_in(s, gui, "Write: Re:", "Thanks, Iris: it reads well. ")
+        shoot(s, gui, "reply", window="all")
+        click_in(s, gui, "Write: Re:", "Send", "button")
+        sent_holding(s, spool, "Subject: Re: Release notes", "Thanks, Iris: it reads well.", "In-Reply-To:")
+        s.wait("the Write window closed", lambda: not window(gui, "Write: Re:"), timeout=10)
+    with s.step("GUI: Write a new message; Send sends it", timeout=90):
+        close_others(s, gui)
+        gui.press(WRITE)
+        s.wait("the Write window", lambda: window(gui, "Write:"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+        steady(s, gui, "Write:", "Subject")
+        # the subject and the text first, the address last: its suggestions
+        # open over the fields below it
+        fill(s, gui, "Write:", "Subject", "Notes from the window")
+        click_in(s, gui, "Write:", "", "text", exact=False)
+        key_in(s, gui, "Write:", "Home", mods=["ctrl"])
+        type_in(s, gui, "Write:", "Written in the desktop UI. ")
+        fill(s, gui, "Write:", "To", "kai@example.org", check=False)  # an address becomes a chip: checked where it is sent
+        shoot(s, gui, "write", window="all")
+        click_in(s, gui, "Write:", "Send", "button")
+        sent_holding(s, spool, "Subject: Notes from the window", "Written in the desktop UI.", "kai@example.org")
+        s.wait("the Write window closed", lambda: not window(gui, "Write:"), timeout=10)
+    with s.step("GUI: Write with a file (Attach, its path typed, Open); Send sends it with the file", timeout=90):
+        close_others(s, gui)
+        attached = ada.folder / "minutes.txt"
+        attached.write_text("the minutes, from the window\n")
+        gui.press(WRITE)
+        s.wait("the Write window", lambda: window(gui, "Write:"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+        steady(s, gui, "Write:", "Subject")
+        fill(s, gui, "Write:", "Subject", "Minutes from the window")
+        click_in(s, gui, "Write:", "Attach", "button")
+        s.wait("the Attach files chooser", lambda: nodes_in(gui, "Write:", "Attach files", exact=False), timeout=10)
+        gui.dump("attach")
+        shoot(s, gui, "attach", window="all")
+        path = s.wait("its Path field", lambda: [n for n in nodes_in(gui, "Write:", "", "entry", exact=False)
+                                                 if (n.get("text") or "").startswith(str(ada.folder))], timeout=5)[0]
+        w = window(gui, "Write:")
+        x, y, width, height = path["box"]
+        click_at(s, w, x + width // 2, y + height // 2)
+        key_in(s, gui, "Write:", "a", mods=["ctrl"])
+        type_in(s, gui, "Write:", str(attached))
+        click_in(s, gui, "Write:", "Open", "button")
+        s.wait("the file attached", lambda: any("minutes.txt" in t for t in gui.texts()), timeout=10,
+               seen=lambda: [t for t in gui.texts() if "ttach" in t][:5])
+        fill(s, gui, "Write:", "To", "kai@example.org", check=False)
+        shoot(s, gui, "attached", window="all")
+        click_in(s, gui, "Write:", "Send", "button")
+        sent_holding(s, spool, "Subject: Minutes from the window", "minutes.txt")
+        s.wait("the Write window closed", lambda: not window(gui, "Write:"), timeout=10)
+    with s.step("GUI: Search (Ctrl+F) narrows the list; Clear shows it whole"):
+        close_others(s, gui)
+        key_in(s, gui, "Mail", "f", mods=["ctrl"])
+        s.wait("the search", lambda: gui.find("Subject, people or text", "entry"), timeout=8)
+        type_in(s, gui, "Mail", "quarterly")
+        key_in(s, gui, "Mail", "Return")
+        s.wait("only the report", lambda: has_row(gui, "Quarterly report") and not has_row(gui, "Release notes"), timeout=10,
+               seen=lambda: rows(gui))
+        shoot(s, gui, "search")
+        key_in(s, gui, "Mail", "f", mods=["ctrl"])
+        gui.press("Clear")
+        s.wait("the whole folder", lambda: has_row(gui, "Release notes"), timeout=10, seen=lambda: rows(gui))
+    with s.step("GUI: d deletes a message; it leaves the server's Inbox", timeout=60):
+        click_in(s, gui, "Mail", "Quarterly report,", "table row", exact=False)
+        key_in(s, gui, "Mail", "d")
+        s.wait("gone from the list", lambda: not has_row(gui, "Quarterly report"), timeout=10, seen=lambda: rows(gui))
+        shoot(s, gui, "deleted")
+        in_box(s, "INBOX", "Quarterly report", present=False)
+    with s.step("GUI: a archives a message; the server's Archive has it", timeout=60):
+        click_in(s, gui, "Mail", "Lunch on Friday?,", "table row", exact=False)
+        key_in(s, gui, "Mail", "a")
+        s.wait("gone from the list", lambda: not has_row(gui, "Lunch on Friday?"), timeout=10, seen=lambda: rows(gui))
+        in_box(s, "Archive", "Lunch on Friday?")
+    with s.step("GUI: the message's menu (right click) has Move to, within the screen"):
+        click_in(s, gui, "Mail", "Release notes,", "table row", exact=False, button="right")
+        s.wait("the menu", lambda: gui.find("Move to", exact=False), timeout=8)
+        gui.dump("menu")
+        shoot(s, gui, "menu")
+        key_in(s, gui, "Mail", "Escape")
+    with s.step("GUI: the Archive folder lists the message archived"):
+        click_in(s, gui, "Mail", "Archive", "tree item", exact=False)
+        s.wait("the message", lambda: has_row(gui, "Lunch on Friday?"), timeout=10, seen=lambda: rows(gui))
+        shoot(s, gui, "archive")
+    with s.step("GUI: new mail: Fetch brings it into the Inbox", timeout=60):
+        deliver("Fresh news", "Noah Okonkwo <noah@example.org>", "Something new arrived.")
+        click_in(s, gui, "Mail", "Inbox", "tree item", exact=False)
+        gui.press(FETCH)
+        s.wait("the new message", lambda: has_row(gui, "Fresh news"), timeout=30, seen=lambda: rows(gui))
+        shoot(s, gui, "fetched")
+    with s.step("GUI: Settings (Ctrl+,) opens within the screen, the account listed"):
+        close_others(s, gui)
+        key_in(s, gui, "Mail", "comma", mods=["ctrl"])
+        s.wait("Settings", lambda: window(gui, "Settings"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
+        s.wait("the account", lambda: nodes_in(gui, "Settings", "ada@example.org", exact=False), timeout=10)
+        gui.dump("settings")
+        shoot(s, gui, "settings", window="all")
+    with s.step("GUI: Settings › Appearance: a theme picked is kept"):
+        click_in(s, gui, "Settings", "Appearance", "page tab")
+        s.wait("the themes", lambda: nodes_in(gui, "Settings", "NeXTSTEP Night,", exact=False), timeout=10)
+        click_in(s, gui, "Settings", "NeXTSTEP Night,", exact=False)
+        prefs = ada.folder / ".config" / "comms-mail" / "mailui.json"
+        s.wait("the theme in mailui.json", lambda: prefs.exists() and '"theme": "next-night"' in prefs.read_text(), timeout=10,
+               seen=lambda: prefs.read_text()[:300] if prefs.exists() else "no mailui.json")
+        shoot(s, gui, "appearance", known=("Settings",), window="all")
+        click_in(s, gui, "Settings", "Close", "button")
+        s.wait("Settings closed", lambda: not window(gui, "Settings"), timeout=10)
+        shoot(s, gui, "themed")
+
+    with s.step("TUI: opens on the same comms-maild, the Inbox listed"):
+        tui = s.terminal("tui", ["comms-mail-tui"], home=ada, env=env)
+        tui.shot("default-size")
+        # the terminal as large as the screen, as one does for a mail reader
+        # (it opens at 100 columns; goframework R239 asks for a helper)
+        s.session.msg(f"[con_id={tui.window()['id']}] resize set 1340 700")
+        s.wait("larger", lambda: tui.size()[0] > tui.first[0], timeout=8, seen=lambda: tui.size())
+        s.session.msg(f"[con_id={tui.window()['id']}] move position 0 0")
+        seen = []
+        s.wait("settled", lambda: seen.append(tui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
+        tui.first = tui.size()
+        s.wait("the Inbox", lambda: "Fresh news" in tui.screen_text() and "Release notes" in tui.screen_text(), timeout=20,
+               seen=lambda: tui.screen_text()[:400])
+        tui.shot("main")
+    with s.step("TUI: Enter reads the first message; q goes back"):
+        tui.key("g")
+        tui.key("Return")
+        s.wait("the message", lambda: "Subject: Fresh news" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
+        tui.shot("read")
+        tui.key("q")
+        s.wait("the list", lambda: "Folders" in tui.screen_text(), timeout=10)
+    with s.step("TUI: r replies; Ctrl+S sends it"):
+        tui.key("g")
+        tui.key("r")
+        s.wait("the reply", lambda: "Write · Reply" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
+        tui.type("Thanks, Noah. ")
+        tui.shot("reply")
+        tui.key("s", mods=["ctrl"])
+        sent_holding(s, spool, "Subject: Re: Fresh news", "Thanks, Noah.")
+        s.wait("the list", lambda: "Folders" in tui.screen_text(), timeout=10)
+    with s.step("TUI: / searches; Escape shows the folder whole"):
+        tui.key("slash")
+        tui.type("release")
+        tui.key("Return")
+        s.wait("only the notes", lambda: "Release notes" in tui.screen_text() and "Fresh news" not in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[:400])
+        tui.shot("search")
+        tui.key("Escape")
+        s.wait("the whole folder", lambda: "Fresh news" in tui.screen_text(), timeout=10)
+    with s.step("TUI: q quits"):
+        tui.key("q")
+        s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
+
+    with s.step("web: the page opens, sign-in off, the Inbox listed", critical=False):
+        s.program("wui", "comms-mail-wui", home=ada, env=env)
+        s.wait_port(47785)
+        page = s.browser().open(PAGE, 1280, 800, name="wui")
+        page.wait("connected", "document.querySelector('#st-link')?.textContent === 'connected to comms-maild'", timeout=15)
+        page.wait("the Inbox's messages", f"!!{page_row('Fresh news')} && !!{page_row('Release notes')}", timeout=15)
+        page.shot("main")
+    with s.step("web: a message read, its file listed"):
+        page_select(page, "Release notes")
+        page.wait("its text", "document.querySelector('#r-text')?.textContent.includes('The draft of the release notes is attached.')")
+        page.wait("its file", "document.querySelector('#r-attachments')?.textContent.includes('notes.txt')")
+        page.shot("read")
+    with s.step("web: Reply; Send sends it"):
+        page.click("#r-reply")
+        page.wait("the Write dialog", "document.querySelector('#dlg-write')?.open === true")
+        page.eval("const b = document.querySelector('#w-body'); b.focus(); b.setSelectionRange(0, 0); true")
+        page.send("Input.insertText", {"text": "Seen in the browser too. "})
+        page.shot("reply")
+        page.click("#w-send")
+        sent_holding(s, spool, "Subject: Re: Release notes", "Seen in the browser too.")
+        page.wait("the dialog closed", "document.querySelector('#dlg-write')?.open === false")
+    with s.step("web: Write a message with a file; Send sends it with the file"):
+        attached = ada.folder / "plan.txt"
+        attached.write_text("the plan, from the browser\n")
+        page.click("#act-write")
+        page.wait("the Write dialog", "document.querySelector('#dlg-write')?.open === true")
+        page_set(page, "#w-to", "Iris Patel <iris@example.org>")
+        page_set(page, "#w-subject", "A plan from the page")
+        page_set(page, "#w-body", "The plan is attached.")
+        document = page.send("DOM.getDocument", {"depth": 0})
+        node = page.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": "#w-files"})
+        page.send("DOM.setFileInputFiles", {"nodeId": node["nodeId"], "files": [str(attached)]})
+        page.wait("the file attached", "document.querySelector('#w-attached')?.textContent.includes('plan.txt')")
+        page.shot("write")
+        page.click("#w-send")
+        sent_holding(s, spool, "Subject: A plan from the page", "plan.txt")
+    with s.step("web: search narrows the list"):
+        page_set(page, "#search", "fresh")
+        page.eval("document.querySelector('#search-form').requestSubmit(); true")
+        page.wait("only the news", f"!!{page_row('Fresh news')} && !{page_row('Release notes')}")
+        page.shot("search")
+        page_set(page, "#search", "")
+        page.eval("document.querySelector('#search-form').requestSubmit(); true")
+        page.wait("the whole folder", f"!!{page_row('Release notes')}")
+    with s.step("web: Move… moves a message to Junk, on the server too", timeout=60):
+        page_select(page, "Fresh news")
+        page.click("#r-move")
+        page.wait("the folders", "document.querySelector('#dlg-move')?.open === true")
+        page.shot("move")
+        page.eval("[...document.querySelectorAll('#move-list li')].find(li => li.textContent.trim() === 'Junk').click(); true")
+        page.wait("gone from the list", f"!{page_row('Fresh news')}")
+        in_box(s, "Junk", "Fresh news")
+    with s.step("web: Delete; the message leaves the server's Inbox", timeout=60):
+        page_select(page, "Release notes")
+        page.click("#r-delete")
+        page.wait("gone from the list", f"!{page_row('Release notes')}")
+        in_box(s, "INBOX", "Release notes", present=False)
+    with s.step("web: the Junk folder lists the message moved; dark, it still fits"):
+        page_folder(page, "Junk")
+        page.wait("the message", f"!!{page_row('Fresh news')}")
+        page.dark(True)
+        page.shot("dark")
+        page.dark(False)
+    with s.step("GUI: closing the window ends it, comms-maild serves on"):
+        close_others(s, gui)
+        s.session.msg(f"[pid={gui.pid}] kill")
+        s.wait("the GUI ended", lambda: not gui.alive(), timeout=10)
+        page_folder(page, "Archive")
+        page.wait("the archived message", f"!!{page_row('Lunch on Friday?')}")
+    with s.step("web: no console error or uncaught exception all along"):
+        page.check_errors("the page")

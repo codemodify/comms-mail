@@ -1,0 +1,14 @@
+{
+  "app": "comms-mail",
+  "programs": [
+    {"name": "comms-mail", "dir": ".", "package": "./cmd/comms-mail"},
+    {"name": "comms-maild", "dir": ".", "package": "./cmd/comms-maild"},
+    {"name": "comms-mail-tui", "dir": ".", "package": "./cmd/comms-mail-tui"},
+    {"name": "comms-mail-wui", "dir": ".", "package": "./cmd/comms-mail-wui"},
+    {"name": "mailserver", "dir": ".", "package": "./e2e/mailserver"}
+  ],
+  "tests": [
+    {"dir": ".", "go": "-race ./..."}
+  ],
+  "vm": {"timeout": 900, "screen": [1366, 768]}
+}

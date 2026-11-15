@@ -1,15 +1,28 @@
 // Package mailtest is a mail server for tests, on 127.0.0.1 alone: an IMAP
 // server holding mailboxes in memory (enough of IMAP4rev1 for comms-maild
 // to sync, read, flag, move, delete and append) and an SMTP server that
-// takes every message and keeps it. Neither checks a password, neither
-// speaks TLS: comms-maild sends a password in clear only to the loopback
-// interface. Standard library only; for tests, never shipped.
+// takes every message and keeps it. Neither checks a password. A test's
+// servers (NewIMAP, NewSMTP) speak no TLS: comms-maild sends a password in
+// clear only to the loopback interface. A program's (ListenIMAP,
+// ListenSMTP; the pre-try gate's e2e/mailserver) may: IMAP over TLS from
+// the first byte, SMTP with STARTTLS, on a certificate of Certificate's
+// that the daemon is told to trust (SSL_CERT_FILE), so that an account is
+// added through the forms as a real one is. Standard library only; for
+// tests, never shipped.
 package mailtest
 
 import (
 	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/mail"
 	"sort"
@@ -37,18 +50,32 @@ type IMAP struct {
 	special  map[string]string // mailbox → its special use ("\Sent")
 	next     uint32
 	commands []string
+	ln       net.Listener
 }
 
 // NewIMAP starts an IMAP server with an INBOX, Sent, Drafts, Archive, Junk
 // and Trash, stopped when the test ends.
 func NewIMAP(t testing.TB) *IMAP {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	srv, err := ListenIMAP("127.0.0.1:0", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
-	srv := &IMAP{Addr: ln.Addr().String(), next: 1, boxes: map[string][]*Message{},
+	t.Cleanup(func() { srv.Close() })
+	return srv
+}
+
+// ListenIMAP starts NewIMAP's server at addr, for a program: Close stops
+// it. With config it speaks TLS from the first byte (as on port 993).
+func ListenIMAP(addr string, config *tls.Config) (*IMAP, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if config != nil {
+		ln = tls.NewListener(ln, config)
+	}
+	srv := &IMAP{Addr: ln.Addr().String(), ln: ln, next: 1, boxes: map[string][]*Message{},
 		special: map[string]string{"Sent": `\Sent`, "Drafts": `\Drafts`, "Archive": `\Archive`, "Junk": `\Junk`, "Trash": `\Trash`}}
 	for _, box := range []string{"INBOX", "Sent", "Drafts", "Archive", "Junk", "Trash"} {
 		srv.boxes[box] = nil
@@ -62,7 +89,16 @@ func NewIMAP(t testing.TB) *IMAP {
 			go srv.session(c)
 		}
 	}()
-	return srv
+	return srv, nil
+}
+
+// Close stops the server listening.
+func (srv *IMAP) Close() error { return srv.ln.Close() }
+
+// DeliverRaw puts raw, a whole message with CRLF line ends, in box; it
+// returns its UID.
+func (srv *IMAP) DeliverRaw(box, raw string, date time.Time) uint32 {
+	return srv.put(box, raw, nil, date)
 }
 
 // Deliver puts a message in box, from, to and subject its headers, body
@@ -421,20 +457,35 @@ func (s *session) appendMessage(tag, line string) {
 // SMTP is the SMTP server: it takes every message, AUTH included.
 type SMTP struct {
 	Addr string
+	// OnMessage, when set, is given each message taken (a program keeps
+	// them in files); set it before the first is sent.
+	OnMessage func(data string)
 
-	mu  sync.Mutex
-	got []string
+	mu     sync.Mutex
+	got    []string
+	ln     net.Listener
+	config *tls.Config
 }
 
 // NewSMTP starts an SMTP server, stopped when the test ends.
 func NewSMTP(t testing.TB) *SMTP {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	srv, err := ListenSMTP("127.0.0.1:0", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
-	srv := &SMTP{Addr: ln.Addr().String()}
+	t.Cleanup(func() { srv.Close() })
+	return srv
+}
+
+// ListenSMTP starts NewSMTP's server at addr, for a program: Close stops
+// it. With config it offers STARTTLS (as on port 587).
+func ListenSMTP(addr string, config *tls.Config) (*SMTP, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	srv := &SMTP{Addr: ln.Addr().String(), ln: ln, config: config}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -444,8 +495,11 @@ func NewSMTP(t testing.TB) *SMTP {
 			go srv.serve(c)
 		}
 	}()
-	return srv
+	return srv, nil
 }
+
+// Close stops the server listening.
+func (srv *SMTP) Close() error { return srv.ln.Close() }
 
 // Delivered are the messages taken, as their DATA came.
 func (srv *SMTP) Delivered() []string {
@@ -458,6 +512,7 @@ func (srv *SMTP) serve(c net.Conn) {
 	defer c.Close()
 	r := bufio.NewReader(c)
 	say := func(s string) { c.Write([]byte(s + "\r\n")) }
+	secure := false
 	say("220 mailtest")
 	for {
 		line, err := r.ReadString('\n')
@@ -469,7 +524,17 @@ func (srv *SMTP) serve(c net.Conn) {
 		case strings.HasPrefix(cmd, "EHLO"):
 			say("250-mailtest")
 			say("250-8BITMIME")
+			if srv.config != nil && !secure {
+				say("250-STARTTLS")
+			}
 			say("250 AUTH PLAIN LOGIN")
+		case strings.HasPrefix(cmd, "STARTTLS") && srv.config != nil && !secure:
+			say("220 go ahead")
+			upgraded := tls.Server(c, srv.config)
+			if upgraded.Handshake() != nil {
+				return
+			}
+			c, r, secure = upgraded, bufio.NewReader(upgraded), true
 		case strings.HasPrefix(cmd, "HELO"):
 			say("250 mailtest")
 		case strings.HasPrefix(cmd, "AUTH"):
@@ -490,6 +555,9 @@ func (srv *SMTP) serve(c net.Conn) {
 			srv.mu.Lock()
 			srv.got = append(srv.got, b.String())
 			srv.mu.Unlock()
+			if srv.OnMessage != nil {
+				srv.OnMessage(b.String())
+			}
 			say("250 queued")
 		case strings.HasPrefix(cmd, "QUIT"):
 			say("221 bye")
@@ -498,4 +566,28 @@ func (srv *SMTP) serve(c net.Conn) {
 			say("250 ok")
 		}
 	}
+}
+
+// Certificate is a self-signed certificate for 127.0.0.1 and localhost, a
+// day long: the servers' TLS configuration, and the certificate as PEM for
+// the client to trust (SSL_CERT_FILE).
+func Certificate() (*tls.Config, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "mailtest"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}, DNSNames: []string{"localhost"},
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	return config, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
