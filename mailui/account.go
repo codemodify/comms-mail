@@ -88,7 +88,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	inLabel := widgets.NewLabel("IMAP host")
 	hint := widgets.NewLabel(hintText)
 	oauthNote := widgets.NewLabel(
-		"Passwords and sign-ins are kept encrypted, locked with your passphrase.\n" +
+		"Passwords and sign-ins are kept where you choose on saving: an encrypted file, the keyring, secretvault or a plain file.\n" +
 			"Sign in with Google or Microsoft opens your browser; nothing to type here.\n" +
 			"Your own OAuth app instead: its client id above, redirect http://127.0.0.1/oauth/callback.\n" +
 			"Optional: COMMS_MAIL_PASS / passEnv still works if the password field is empty.",
@@ -147,7 +147,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	}
 	applyProbe := func(res mailcore.ProbeResult) {
 		if !res.OK {
-			hint.SetText("Test failed: " + res.Error)
+			hint.SetText(probeFailure(res))
 			if res.Detail != "" {
 				status.Set(0, res.Detail)
 			} else {
@@ -215,6 +215,11 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 			postUI(a, func() { applyDiscovery(d) })
 		}()
 	}
+	var formConfig func() mailcore.AccountConfig
+	// runProbe tests the form's server as the account saved would reach
+	// it (its TLS mode from the same settings); auto, the address's
+	// guessed servers after it (the autodetect as an address and a
+	// password are typed).
 	runProbe := func(auto bool, fromDetect uint64) {
 		email := strings.TrimSpace(addr.Text)
 		req := mailcore.ProbeRequest{
@@ -223,6 +228,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 			Password: pass.Text,
 			Protocol: selectedProto(),
 			Host:     strings.TrimSpace(incoming.Text),
+			TLSMode:  string(formConfig().IncomingTLS()),
 			Auto:     auto,
 		}
 		if auto {
@@ -293,7 +299,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	}
 	pass.OnChange = func(string) { maybeAutoDetect() }
 
-	formConfig := func() mailcore.AccountConfig {
+	formConfig = func() mailcore.AccountConfig {
 		if editing {
 			return mailcore.EditedAccount(*base, mailcore.AccountEdit{
 				Name:        strings.TrimSpace(name.Text),
@@ -347,7 +353,13 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 			}
 			msg := fmt.Sprintf("%s <%s>\nProtocol: %s", acct.Name, acct.Address, mailcore.ProtocolLabel(acct))
 			if !editing {
-				msg += "\n\nIts password is locked with your passphrase. Fetch to connect."
+				msg += "\n\n"
+				if cfg.Incoming().Pass != "" {
+					if st, err := cli.SecretsStatus(); err == nil {
+						msg += passwordKeptNote(st) + " "
+					}
+				}
+				msg += "Fetch to connect."
 			}
 			widgets.Info(win.Content(), "Account saved", msg, func() { win.Close() })
 		})
@@ -415,7 +427,10 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 		}
 		runOAuth(p, "device")
 	})
-	test := newButton("Test connection", func() { runProbe(false, 0) })
+	test := newButton("Test connection", func() {
+		detectGen.Add(1) // an autodetect still running no longer reports
+		runProbe(false, 0)
+	})
 	find := newButton("Find settings", findSettings)
 	save := newButton("Save account", savePass)
 	save.Primary = true
@@ -448,6 +463,44 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	root := widgets.NewColumn(chrome, scroll, tools, status).WithGap(0)
 	root.AddFlex(scroll, 1)
 	return root
+}
+
+// passwordKeptNote says where the account's password was just kept: the
+// store chosen, as it is (the pre-try gate, 2026-11-15: it said "locked
+// with your passphrase" whatever the choice).
+func passwordKeptNote(st mailcore.SecretsStatus) string {
+	switch st.Store {
+	case mailcore.StoreEncrypted:
+		return "Its password is in the encrypted file, locked with your passphrase."
+	case mailcore.StoreKeyring:
+		name := st.KeyringName
+		if name == "" {
+			name = "the desktop keyring"
+		}
+		return "Its password is in " + name + "."
+	case mailcore.StoreSecretVault:
+		return "Its password is in secretvault."
+	case mailcore.StorePlain:
+		return "Its password is in a plain file, not encrypted: anyone who can read your files can read it."
+	}
+	if !st.Supported {
+		return "Its password is kept for this run only."
+	}
+	return "Its password is in mail.json, readable: no place for passwords is chosen yet."
+}
+
+// probeFailure is a failed Test connection as the form says it: the
+// form's server (or, with none, the one that got furthest) and why it
+// failed, and with more than one tried, each in order.
+func probeFailure(res mailcore.ProbeResult) string {
+	msg := "Test failed: " + res.Error
+	if len(res.Tried) > 1 {
+		msg += fmt.Sprintf("\nTried %d servers, none answered:", len(res.Tried))
+		for _, t := range res.Tried {
+			msg += "\n· " + t.Line()
+		}
+	}
+	return msg
 }
 
 func labeled(title string, field widget.Component) widget.Component {

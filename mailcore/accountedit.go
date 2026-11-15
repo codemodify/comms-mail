@@ -96,13 +96,9 @@ func EditedAccount(base AccountConfig, e AccountEdit) AccountConfig {
 }
 
 func (s *Server) EditAccount(_ context.Context, edit AccountEdit) (Account, error) {
-	cfg := NewAccountConfig(edit)
-	if edit.ID != "" {
-		base, err := accountSettings(s.Store, edit.ID)
-		if err != nil {
-			return Account{}, failed("EditAccount", err)
-		}
-		cfg = EditedAccount(base, edit)
+	cfg, err := s.editedConfig(edit)
+	if err != nil {
+		return Account{}, failed("EditAccount", err)
 	}
 	acct, err := s.Store.PutAccount(cfg)
 	if err != nil {
@@ -123,4 +119,17 @@ func (s *Server) Prepare(_ context.Context, request PrepareRequest) (Prepared, e
 	}
 	out, err := PrepareMessage(request.Kind, fullMessage(m), idents)
 	return out, failed("Prepare", err)
+}
+
+// editedConfig is the account EditAccount saves for edit: TestAccount
+// tries the same.
+func (s *Server) editedConfig(edit AccountEdit) (AccountConfig, error) {
+	if edit.ID == "" {
+		return NewAccountConfig(edit), nil
+	}
+	base, err := accountSettings(s.Store, edit.ID)
+	if err != nil {
+		return AccountConfig{}, err
+	}
+	return EditedAccount(base, edit), nil
 }

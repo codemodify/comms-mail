@@ -648,12 +648,21 @@ export interface Prepared {
 	forwardOf?: string;
 }
 
+export interface ProbeAttempt {
+	protocol: string;
+	host: string;
+	tlsMode: string;
+	error?: string;
+}
+
 export interface ProbeRequest {
 	address: string;
 	user?: string;
 	password?: string;
 	protocol?: string;
 	host?: string;
+	tlsMode?: string;
+	account?: AccountEdit | null;
 	imap?: string;
 	pop?: string;
 	timeoutMs?: number;
@@ -667,6 +676,7 @@ export interface ProbeResult {
 	tlsMode?: string;
 	error?: string;
 	detail?: string;
+	tried?: ProbeAttempt[] | null;
 }
 
 export interface Protection {

@@ -62,7 +62,7 @@ func main() {
 	// switcher: comms-mail's logo (logo-normal.png).
 	a.SetIcon(mailui.AppIcons()...)
 	win, err := a.NewWindow(platform.WindowOptions{
-		Title: "Mail", Width: 1280, Height: 800, MinWidth: 860, MinHeight: 560,
+		Title: "Mail", Width: 1200, Height: 700, MinWidth: 860, MinHeight: 560,
 	})
 	if err != nil {
 		log.Fatal(err)

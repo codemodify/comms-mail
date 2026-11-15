@@ -21,7 +21,7 @@ func TestEducateFitsSettings(t *testing.T) {
 	for _, sz := range []struct {
 		w, h   int
 		pinned bool
-	}{{710, 440, false}, {960, 900, true}} { // Settings' smallest, and its first
+	}{{710, 440, false}, {960, 900, true}} { // Settings' smallest, and a tall screen's (its first, 960x640, scrolls the picture as the smallest does)
 		a := ui.New(ui.Options{Look: style.LightLook(), Headless: true, Scale: 1})
 		w, err := a.NewWindow(platform.WindowOptions{Title: "Settings", Width: sz.w, Height: sz.h, Headless: true})
 		if err != nil {

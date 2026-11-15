@@ -139,6 +139,16 @@ func (s *Server) DeleteAccount(_ context.Context, account string) error {
 }
 
 func (s *Server) TestAccount(_ context.Context, request ProbeRequest) (ProbeResult, error) {
+	if e := request.Account; e != nil {
+		cfg, err := s.editedConfig(*e)
+		if err != nil {
+			return ProbeResult{}, failed("TestAccount", err)
+		}
+		request.Protocol, request.Host, request.TLSMode = cfg.Protocol, cfg.Incoming().Host, string(cfg.IncomingTLS())
+		if request.User == "" {
+			request.User = cfg.Incoming().User
+		}
+	}
 	return ProbeAccount(request), nil
 }
 

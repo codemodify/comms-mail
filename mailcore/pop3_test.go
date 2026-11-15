@@ -86,21 +86,21 @@ func TestProbeIMAPAndPOPAgainstFakeServers(t *testing.T) {
 
 	imap := ProbeAccount(ProbeRequest{
 		Address: "ada@example.com", User: "ada@example.com", Password: "secret",
-		Protocol: ProtoIMAP, Host: imapLN.Addr().String(), TimeoutMS: 4000,
+		Protocol: ProtoIMAP, Host: imapLN.Addr().String(), TLSMode: "plain", TimeoutMS: 4000,
 	})
 	if !imap.OK || imap.Protocol != ProtoIMAP || imap.TLSMode != "plain" {
 		t.Fatalf("imap probe %+v", imap)
 	}
 	pop := ProbeAccount(ProbeRequest{
 		Address: "ada@example.com", User: "ada@example.com", Password: "secret",
-		Protocol: ProtoPOP3, Host: popLN.Addr().String(), TimeoutMS: 4000,
+		Protocol: ProtoPOP3, Host: popLN.Addr().String(), TLSMode: "plain", TimeoutMS: 4000,
 	})
 	if !pop.OK || pop.Protocol != ProtoPOP3 || pop.Host != popLN.Addr().String() {
 		t.Fatalf("pop probe %+v", pop)
 	}
 	bad := ProbeAccount(ProbeRequest{
 		Address: "ada@example.com", User: "ada@example.com", Password: "wrong",
-		Protocol: ProtoPOP3, Host: popLN.Addr().String(), TimeoutMS: 4000,
+		Protocol: ProtoPOP3, Host: popLN.Addr().String(), TLSMode: "plain", TimeoutMS: 4000,
 	})
 	if bad.OK {
 		t.Fatalf("expected auth fail %+v", bad)
@@ -215,7 +215,7 @@ func TestRPCAccountsTestAndGuessPOP(t *testing.T) {
 	}
 	res, err := cli.TestAccount(ProbeRequest{
 		Address: "ada@example.com", Password: "secret",
-		Protocol: ProtoIMAP, Host: ln.Addr().String(), TimeoutMS: 4000,
+		Protocol: ProtoIMAP, Host: ln.Addr().String(), TLSMode: "plain", TimeoutMS: 4000,
 	})
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)

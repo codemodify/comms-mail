@@ -346,7 +346,7 @@ func (c *storeChoices) moveWith(a *ui.Application, from widget.Component, btn *w
 func openStoreChooser(a *ui.Application, cli *mailcore.Client, intro string, st mailcore.SecretsStatus, done func()) *ui.Window {
 	title := "Where should comms-mail keep your passwords?"
 	win, err := a.NewWindow(platform.WindowOptions{
-		Title: title, Width: 620, Height: 800, MinWidth: 460, MinHeight: 420,
+		Title: title, Width: 620, Height: 600, MinWidth: 460, MinHeight: 420,
 		// A question the desktop puts in front, in the middle, as it does
 		// any dialog, rather than where a new window happens to land.
 		Role: platform.RoleDialog, Center: true,

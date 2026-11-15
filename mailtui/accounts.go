@@ -192,8 +192,9 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 		e := edits()
 		note.SetText("Testing…")
 		u.async(func() (any, error) {
+			// the server and TLS mode as Save would keep them (Account)
 			return u.cli.TestAccount(mailcore.ProbeRequest{Address: e.Address, User: e.User, Password: e.Password,
-				Protocol: e.Protocol, Host: e.Incoming})
+				Account: &e})
 		}, func(v any, err error) {
 			if err != nil {
 				note.SetText("Test: " + err.Error())

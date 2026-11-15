@@ -222,22 +222,15 @@ func (dc *discoverer) finish(d Discovery) Discovery {
 func fromGuess(d Discovery, g GuessedHosts, source, from string) Discovery {
 	d.Source, d.From, d.Provider = source, from, g.Provider
 	if g.IMAP != "" {
-		d.Incoming = append(d.Incoming, DiscoveredServer{Protocol: ProtoIMAP, Host: g.IMAP, TLSMode: string(tlsModeForHost(g.IMAP)), Auth: "password"})
+		d.Incoming = append(d.Incoming, DiscoveredServer{Protocol: ProtoIMAP, Host: g.IMAP, TLSMode: string(ServerConfig{Host: g.IMAP}.Mode(imapPorts)), Auth: "password"})
 	}
 	if g.POP != "" {
-		d.Incoming = append(d.Incoming, DiscoveredServer{Protocol: ProtoPOP3, Host: g.POP, TLSMode: string(tlsModeForHost(g.POP)), Auth: "password"})
+		d.Incoming = append(d.Incoming, DiscoveredServer{Protocol: ProtoPOP3, Host: g.POP, TLSMode: string(ServerConfig{Host: g.POP}.Mode(popPorts)), Auth: "password"})
 	}
 	if g.SMTP != "" {
-		d.Outgoing = append(d.Outgoing, DiscoveredServer{Protocol: "smtp", Host: g.SMTP, TLSMode: string(smtpModeForHost(g.SMTP)), Auth: "password"})
+		d.Outgoing = append(d.Outgoing, DiscoveredServer{Protocol: "smtp", Host: g.SMTP, TLSMode: string(ServerConfig{Host: g.SMTP}.Mode(smtpPorts)), Auth: "password"})
 	}
 	return d
-}
-
-func smtpModeForHost(host string) TLSMode {
-	if portOf(host) == "465" {
-		return TLSImplicit
-	}
-	return TLSStartTLS
 }
 
 // providerForHost is the provider a mail server belongs to.

@@ -136,6 +136,27 @@ func (s ServerConfig) Mode(def defaultPorts) TLSMode {
 	return TLSImplicit
 }
 
+// portsFor is an incoming protocol's ports (IMAP unless POP3).
+func portsFor(proto string) defaultPorts {
+	if NormalizeProtocol(proto) == ProtoPOP3 {
+		return popPorts
+	}
+	return imapPorts
+}
+
+// IncomingTLS is the connection security the account's incoming server is
+// reached with, and IncomingHostPort its host and port: what the account's
+// own connections use (imapc.go, pop3.go), and what Test connection is
+// given to try, so that a test never disagrees with the account saved.
+func (a AccountConfig) IncomingTLS() TLSMode {
+	return a.Incoming().Mode(portsFor(a.Protocol))
+}
+
+// IncomingHostPort: see IncomingTLS.
+func (a AccountConfig) IncomingHostPort() string {
+	return a.Incoming().HostPort(portsFor(a.Protocol))
+}
+
 // HostPort fills in the default port for the resolved mode.
 func (s ServerConfig) HostPort(def defaultPorts) string {
 	host := strings.TrimSpace(s.Host)

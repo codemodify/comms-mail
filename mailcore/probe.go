@@ -2,9 +2,12 @@ package mailcore
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -15,6 +18,15 @@ type ProbeRequest struct {
 	Password  string `json:"password,omitempty"`
 	Protocol  string `json:"protocol,omitempty"` // imap, pop3, or empty (try both)
 	Host      string `json:"host,omitempty"`
+	// TLSMode is the connection security the account will use on Host
+	// (AccountConfig.IncomingTLS of the form's settings): Host is tried
+	// exactly so. "" resolves it as an account with none set does
+	// (ServerConfig.Mode: the port's convention, else TLS).
+	TLSMode   string `json:"tlsMode,omitempty"`
+	// Account, when set, is the form's settings as EditAccount saves
+	// them: the daemon makes the account from it the same way and sets
+	// Protocol, Host and TLSMode from it.
+	Account   *AccountEdit `json:"account,omitempty"`
 	IMAP      string `json:"imap,omitempty"`
 	POP       string `json:"pop,omitempty"`
 	TimeoutMS int    `json:"timeoutMs,omitempty"`
@@ -29,6 +41,26 @@ type ProbeResult struct {
 	TLSMode  string `json:"tlsMode,omitempty"` // ssl, starttls, plain
 	Error    string `json:"error,omitempty"`
 	Detail   string `json:"detail,omitempty"`
+	// Tried is every server tried, in order, each with why it failed
+	// (the last one empty when it answered).
+	Tried []ProbeAttempt `json:"tried,omitempty"`
+}
+
+// ProbeAttempt is one server Test connection tried.
+type ProbeAttempt struct {
+	Protocol string `json:"protocol"`
+	Host     string `json:"host"`
+	TLSMode  string `json:"tlsMode"`
+	Error    string `json:"error,omitempty"`
+}
+
+// Line is the attempt as one line: "IMAP host:993 (ssl): why".
+func (t ProbeAttempt) Line() string {
+	line := fmt.Sprintf("%s %s (%s)", strings.ToUpper(t.Protocol), t.Host, t.TLSMode)
+	if t.Error != "" {
+		line += ": " + t.Error
+	}
+	return line
 }
 
 type probeCand struct {
@@ -56,8 +88,8 @@ func ProbeAccount(req ProbeRequest) ProbeResult {
 		overall = time.Duration(req.TimeoutMS) * time.Millisecond
 	}
 	deadline := time.Now().Add(overall)
-	var last error
-	tried := 0
+	var tried []ProbeAttempt
+	var errs []error
 	for _, c := range cands {
 		if time.Now().After(deadline) {
 			break
@@ -69,25 +101,69 @@ func ProbeAccount(req ProbeRequest) ProbeResult {
 		if to < 200*time.Millisecond {
 			break
 		}
-		tried++
 		err := probeOne(c, user, pass, to)
+		at := ProbeAttempt{Protocol: c.Protocol, Host: c.Host, TLSMode: c.tlsMode()}
 		if err == nil {
+			tried = append(tried, at)
 			detail := c.Protocol + " " + c.Host + " " + c.tlsMode()
 			if pass == "" {
 				detail += " (greeting only — no password)"
 			}
 			return ProbeResult{
 				OK: true, Protocol: c.Protocol, Host: c.Host, TLSMode: c.tlsMode(),
-				Detail: detail,
+				Detail: detail, Tried: tried,
 			}
 		}
-		last = err
+		at.Error = err.Error()
+		tried = append(tried, at)
+		errs = append(errs, err)
 	}
-	msg := "connection failed"
-	if last != nil {
-		msg = last.Error()
+	if len(tried) == 0 {
+		return ProbeResult{Error: "connection failed: no time left to try a server"}
 	}
-	return ProbeResult{Error: msg, Detail: fmt.Sprintf("tried %d candidate(s)", tried)}
+	// The error shown is the typed server's when there is one (it is
+	// tried first), else the one that got furthest: a server that
+	// answered and refused beats a name that does not resolve.
+	best := 0
+	if strings.TrimSpace(req.Host) == "" {
+		for i := range errs {
+			if probeReach(errs[i]) > probeReach(errs[best]) {
+				best = i
+			}
+		}
+	}
+	lines := make([]string, len(tried))
+	for i, t := range tried {
+		lines[i] = t.Line()
+	}
+	return ProbeResult{
+		Protocol: tried[best].Protocol, Host: tried[best].Host, TLSMode: tried[best].TLSMode,
+		Error:  tried[best].Line(),
+		Detail: fmt.Sprintf("tried %d server(s): %s", len(tried), strings.Join(lines, "; ")),
+		Tried:  tried,
+	}
+}
+
+// probeReach is how far a failed try got: 0 the name did not resolve,
+// 1 nothing answered there, 2 something answered but not as the server
+// (TLS, greeting), 3 the server answered and refused the sign-in or
+// would not take the password in the clear.
+func probeReach(err error) int {
+	var dns *net.DNSError
+	var no errProbeNoTLS
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.As(err, &no):
+		return 3
+	case strings.Contains(msg, "login") || strings.Contains(msg, "auth") || strings.Contains(msg, "-err"):
+		return 3
+	case errors.As(err, &dns):
+		return 0
+	case errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		strings.Contains(msg, "connection refused") || strings.Contains(msg, "timeout"):
+		return 1
+	}
+	return 2
 }
 
 func probeCandidates(req ProbeRequest) []probeCand {
@@ -105,13 +181,15 @@ func probeCandidates(req ProbeRequest) []probeCand {
 	imapHost := strings.TrimSpace(req.IMAP)
 	popHost := strings.TrimSpace(req.POP)
 	if host != "" {
+		// The form's server, first and exactly as the account will
+		// reach it.
 		if prefer == ProtoPOP3 {
-			out = append(out, candsForHost(ProtoPOP3, host)...)
+			out = append(out, accountCand(ProtoPOP3, host, req.TLSMode))
 		} else if prefer == ProtoIMAP {
-			out = append(out, candsForHost(ProtoIMAP, host)...)
+			out = append(out, accountCand(ProtoIMAP, host, req.TLSMode))
 		} else {
-			out = append(out, candsForHost(ProtoIMAP, host)...)
-			out = append(out, candsForHost(ProtoPOP3, host)...)
+			out = append(out, accountCand(ProtoIMAP, host, req.TLSMode))
+			out = append(out, accountCand(ProtoPOP3, host, req.TLSMode))
 		}
 		if !auto {
 			return dedupeProbeCands(out)
@@ -138,9 +216,22 @@ func probeCandidates(req ProbeRequest) []probeCand {
 	}
 	out = dedupeProbeCands(out)
 	if prefer == ProtoPOP3 || prefer == ProtoIMAP {
-		out = sortProbeCands(out, prefer)
+		typed := 0
+		if host != "" {
+			typed = 1 // the form's server stays first
+		}
+		out = append(out[:typed:typed], sortProbeCands(out[typed:], prefer)...)
 	}
 	return out
+}
+
+// accountCand is host as an account of proto with that TLS mode reaches
+// it: the same ServerConfig.Mode and HostPort as its connections.
+func accountCand(proto, host, mode string) probeCand {
+	proto = NormalizeProtocol(proto)
+	s := ServerConfig{Host: strings.TrimSpace(host), TLSMode: mode}
+	def := portsFor(proto)
+	return probeCand{Protocol: proto, Host: s.HostPort(def), Mode: s.Mode(def)}
 }
 
 func candsForHost(proto, host string) []probeCand {
@@ -161,7 +252,7 @@ func candsForHost(proto, host string) []probeCand {
 			{Protocol: ProtoIMAP, Host: host + ":143", Mode: TLSStartTLS},
 		}
 	}
-	return []probeCand{{Protocol: proto, Host: host, Mode: tlsModeForHost(host)}}
+	return []probeCand{accountCand(proto, host, "")}
 }
 
 func imapCommonHosts(domain string) []probeCand {
@@ -180,16 +271,6 @@ func popCommonHosts(domain string) []probeCand {
 		{Protocol: ProtoPOP3, Host: "pop." + domain + ":110", Mode: TLSStartTLS},
 		{Protocol: ProtoPOP3, Host: "mail." + domain + ":110", Mode: TLSStartTLS},
 	}
-}
-
-// tlsModeForHost maps a typed host:port to its conventional mode. Custom
-// ports get plain TCP — the probe then refuses to send a password to a
-// non-loopback host (see probeIMAP / probePOP3).
-func tlsModeForHost(host string) TLSMode {
-	if m, ok := modeForPort(portOf(host)); ok {
-		return m
-	}
-	return TLSPlain
 }
 
 func dedupeProbeCands(in []probeCand) []probeCand {

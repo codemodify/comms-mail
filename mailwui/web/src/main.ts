@@ -997,8 +997,16 @@ $("a-find").addEventListener("click", () => void findSettings());
 $("a-test").addEventListener("click", async () => {
 	const e = accountEdit();
 	$("a-note").textContent = "Testing…";
-	const res = await run("Test", (m) => m.TestAccount({ address: e.address, user: e.user, password: e.password, protocol: e.protocol, host: e.incoming }));
-	if (res) $("a-note").textContent = res.ok ? `It answers: ${(res.protocol ?? "").toUpperCase()} ${res.host ?? ""} (${res.tlsMode ?? ""})` : "It does not answer: " + (res.error ?? "");
+	// the server and TLS mode as Save keeps them: the daemon makes the account from e as EditAccount does
+	const res = await run("Test", (m) => m.TestAccount({ address: e.address, user: e.user, password: e.password, account: e }));
+	if (!res) return;
+	if (res.ok) {
+		$("a-note").textContent = `It answers: ${(res.protocol ?? "").toUpperCase()} ${res.host ?? ""} (${res.tlsMode ?? ""})`;
+		return;
+	}
+	const tried = res.tried ?? [];
+	$("a-note").textContent = "It does not answer: " + (res.error ?? "") +
+		(tried.length > 1 ? ` Tried ${tried.length} servers: ` + tried.map((t) => `${t.protocol.toUpperCase()} ${t.host} (${t.tlsMode}): ${t.error ?? "answered"}`).join("; ") : "");
 });
 $("account-form").addEventListener("submit", (e) => {
 	e.preventDefault();
