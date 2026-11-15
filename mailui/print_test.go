@@ -149,7 +149,11 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 			t.Fatalf("%s: the last page is empty", paper.name)
 		}
 	}
-	if counts["A4"] != job.Pages || counts["A4 turned"] <= counts["A4"] {
+	// The estimate is A4's; each paper's count is its own layout's (checked
+	// above), and they differ. Whether A4 turned takes more pages than A4
+	// depends on the face (a paragraph that wraps to two lines upright may
+	// take one turned): not checked (R196's last line, 2026-11-15).
+	if counts["A4"] != job.Pages || counts["A4"] == counts["Letter"] && counts["A4"] == counts["A4 turned"] {
 		t.Fatalf("pages %v, the estimate %d", counts, job.Pages)
 	}
 }
