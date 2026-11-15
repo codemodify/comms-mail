@@ -247,11 +247,10 @@ def smoke(s):
         gui.dump("first")
         shoot(s, gui, "first")
     with s.step("GUI: the first window fits the screen"):
-        # as it opened and settled (sway may shrink it afterwards), and now
-        # it asks for 1280x800 (cmd/comms-mail): sway shows that a moment,
-        # then cuts it to the screen; how long it shows varies, so what is
-        # checked is the window once settled, and that size is its first
-        # from here on
+        # as it opened and settled (sway may move it afterwards): it asks
+        # for 1200x700 (cmd/comms-mail), within the 1366x768 screen with
+        # its frame; what is checked is the window once settled, and that
+        # size is its first from here on
         seen = []
         s.wait("settled", lambda: seen.append(gui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
         s.note(f"gui: opened at {gui.first[0]}x{gui.first[1]}, settled at {gui.size()[0]}x{gui.size()[1]}")
@@ -282,7 +281,9 @@ def smoke(s):
                timeout=20)
         shoot(s, gui, "account-tested", window="all")
         said = [t for t in gui.texts() if t.startswith("Connected:")]
-        s.check(said, "Test connection's answer", [t for t in gui.texts() if t.startswith("Test failed") or "candidate" in t][:3])
+        s.check(said, "Test connection's answer", [t for t in gui.texts() if t.startswith("Test failed") or "tried" in t][:3])
+        # the server in the form, in the TLS mode the account will use there
+        s.check(any(f"IMAP {IMAP} (ssl)" in t for t in said), "Test tried the form's server with TLS", said)
     with s.step("GUI: Save account asks where passwords are kept", critical=True):
         gui.press("Save account")
         s.wait("the question", lambda: window(gui, "Where should comms-mail keep"), timeout=15,
@@ -298,6 +299,8 @@ def smoke(s):
                seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "tree item"])
         s.wait("Account saved", lambda: nodes_in(gui, "Add account", "Fetch to connect", exact=False), timeout=10,
                seen=lambda: [t for t in gui.texts() if "ccount" in t][:5])
+        said = " ".join((n["name"] or n.get("text") or "") for n in nodes_in(gui, "Add account", "Its password", exact=False))
+        s.check("plain file" in said and "passphrase" not in said, "Account saved says where the password went", said)
         gui.dump("account-saved")
         shoot(s, gui, "account-saved", window="all")
         click_in(s, gui, "Add account", "OK", "button")
@@ -349,7 +352,7 @@ def smoke(s):
         click_in(s, gui, "Write:", "Send", "button")
         sent_holding(s, spool, "Subject: Notes from the window", "Written in the desktop UI.", "kai@example.org")
         s.wait("the Write window closed", lambda: not window(gui, "Write:"), timeout=10)
-    with s.step("GUI: Write with a file (Attach, its path typed, Open); Send sends it with the file", timeout=90):
+    with s.step("GUI: Write with a file (Attach, its path typed, Return); Send sends it with the file", timeout=90):
         close_others(s, gui)
         attached = ada.folder / "minutes.txt"
         attached.write_text("the minutes, from the window\n")
@@ -368,7 +371,7 @@ def smoke(s):
         click_at(s, w, x + width // 2, y + height // 2)
         key_in(s, gui, "Write:", "a", mods=["ctrl"])
         type_in(s, gui, "Write:", str(attached))
-        click_in(s, gui, "Write:", "Open", "button")
+        key_in(s, gui, "Write:", "Return")  # the file dialog takes a typed file on Return (desktop-ui-widgets 7d7cdd3, R242)
         s.wait("the file attached", lambda: any("minutes.txt" in t for t in gui.texts()), timeout=10,
                seen=lambda: [t for t in gui.texts() if "ttach" in t][:5])
         fill(s, gui, "Write:", "To", "kai@example.org", check=False)
