@@ -411,6 +411,9 @@ func oauthError(err error) error {
 // oauthServer is provider's authorization server, written by hand from
 // its documentation (neither publishes RFC 8414 metadata for these
 // endpoints); the COMMS_MAIL_OAUTH_* URL variables point it at a test's.
+// It names no revocation endpoint: comms-mail never revokes a grant
+// (removing an account forgets its tokens here, nothing more), so no
+// call can reach a provider that way (TestOAuthNeverRevokes).
 func oauthServer(provider string) *oauth2.Server {
 	env := func(name, def string) string {
 		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
@@ -429,7 +432,6 @@ func oauthServer(provider string) *oauth2.Server {
 		AuthorizationEndpoint:       env(EnvOAuthGoogleAuth, "https://accounts.google.com/o/oauth2/v2/auth"),
 		TokenEndpoint:               env(EnvOAuthGoogleToken, "https://oauth2.googleapis.com/token"),
 		DeviceAuthorizationEndpoint: env(EnvOAuthGoogleDevice, "https://oauth2.googleapis.com/device/code"),
-		RevocationEndpoint:          "https://oauth2.googleapis.com/revoke",
 	}
 	if os.Getenv(EnvOAuthGoogleAuth) == "" {
 		// Google names itself in its answers (RFC 9207's iss)
