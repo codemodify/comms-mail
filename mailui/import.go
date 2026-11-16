@@ -59,7 +59,7 @@ type importOutcome struct {
 // its on-disk mail, each behind its own checkbox — and lets the user add a
 // folder or mailbox file of their own.
 func openImportWindow(a *ui.Application, cli *mailcore.Client, sources []mailcore.ImportSource, have map[string]bool, onDone func()) *ui.Window {
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: "Import", Width: 660, Height: 600, MinWidth: 500, MinHeight: 440,
 	})
 	if err != nil {

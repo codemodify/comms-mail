@@ -339,7 +339,7 @@ func openRuleEditor(a *ui.Application, cli *mailcore.Client, r mailcore.FilterRu
 	if r.ID != "" {
 		title = "Edit Rule"
 	}
-	win, err := a.NewWindow(platform.WindowOptions{Title: title, Width: 640, Height: 520, MinWidth: 520, MinHeight: 420})
+	win, err := newWindow(a, platform.WindowOptions{Title: title, Width: 640, Height: 520, MinWidth: 520, MinHeight: 420})
 	if err != nil {
 		return nil
 	}

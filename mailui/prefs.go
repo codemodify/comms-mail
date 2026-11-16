@@ -15,7 +15,7 @@ import (
 
 // OpenPrefs opens Settings: Accounts / Signatures / Tags.
 func OpenPrefs(a *ui.Application, cli *mailcore.Client, onChange func()) (*ui.Window, error) {
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: "Settings", Width: 960, Height: 640, MinWidth: 710, MinHeight: 440,
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func OpenTagEditor(a *ui.Application, initial mailcore.Tag, nameLocked bool, onS
 	if strings.TrimSpace(initial.Name) != "" {
 		title = "Edit tag"
 	}
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: title, Width: 420, Height: 240, MinWidth: 360, MinHeight: 200,
 	})
 	if err != nil {

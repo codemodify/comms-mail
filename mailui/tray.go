@@ -187,7 +187,7 @@ func (s *session) showMain() {
 		return
 	}
 	if s.win == nil || s.win.Closed() {
-		win, err := s.app.NewWindow(platform.WindowOptions{
+		win, err := newWindow(s.app, platform.WindowOptions{
 			Title: "Mail", Width: 1200, Height: 700, MinWidth: 860, MinHeight: 560,
 		})
 		if err != nil {

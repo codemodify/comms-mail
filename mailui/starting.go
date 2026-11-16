@@ -34,6 +34,8 @@ type Starting struct {
 // connect in the background, which tells starting when it starts
 // comms-maild; once connected, Mail is built with opts.
 func Start(a *ui.Application, win *ui.Window, connect func(starting func()) (*mailcore.Client, error), opts AppOptions) *Starting {
+	// no window-menu button while it connects either (Open says it again)
+	noWindowMenu(a)
 	s := &Starting{app: a, win: win, connect: connect, opts: opts}
 	s.status = widgets.NewTitle("Connecting to " + mailcore.DaemonName + "…")
 	s.detail = widgets.NewLabel("")

@@ -1,10 +1,13 @@
 package mailui
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/codemodify/comms-mail/mailcore"
 	"goframework.io/desktop-ui"
 	"goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/chrome"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
@@ -71,4 +74,69 @@ func TestNoWindowMenuButton(t *testing.T) {
 	a.ApplyAppearance(style.DefaultAppearance())
 	a.PumpOnce()
 	check("after look.json")
+}
+
+// frameButtons are the buttons of the caption desktop-ui draws in w's
+// frame (Window.Caption), whatever the content.
+func frameButtons(w *ui.Window) []platform.CaptionButton {
+	var out []platform.CaptionButton
+	if c := w.Caption(); c != nil {
+		for _, side := range []*chrome.WindowControls{c.LeadControls(), c.TrailControls()} {
+			if side != nil {
+				out = append(out, side.Shown()...)
+			}
+		}
+	}
+	return out
+}
+
+// menuApp is a headless application whose windows get desktop-ui's own
+// frame under a desktop layout that asks for the window-menu button.
+func menuApp(t *testing.T) *ui.Application {
+	t.Helper()
+	t.Setenv(platform.EnvDecorations, "client")
+	a := ui.New(ui.Options{Look: style.DarkLook(), Headless: true, Scale: 1})
+	tb := a.TitleBarPrefs()
+	tb.Layout = platform.ParseButtonLayout("menu:minimize,maximize,close")
+	a.SetTitleBarPrefs(tb)
+	return a
+}
+
+// The main window has no window-menu button from its first screen (the
+// owner, 2026-11-15): while it connects to comms-maild, or says why it
+// cannot, before Open has run (Start).
+func TestNoWindowMenuWhileConnecting(t *testing.T) {
+	a := menuApp(t)
+	w, err := a.NewWindow(platform.WindowOptions{Title: "Mail", Width: 1200, Height: 700, Headless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	a.PumpOnce()
+	if bs := frameButtons(w); !hasWindowMenu(bs) {
+		t.Fatalf("no window-menu button to leave out: %v", bs)
+	}
+	s := Start(a, w, func(func()) (*mailcore.Client, error) { return nil, errors.New("no comms-maild here") }, AppOptions{})
+	s.Wait()
+	a.DrainPosted()
+	a.PumpOnce()
+	if bs := frameButtons(w); len(bs) == 0 || hasWindowMenu(bs) {
+		t.Errorf("while it connects, the caption has %v", bs)
+	}
+}
+
+// A dialog has no window-menu button however it is reached: the tag
+// editor, opened in an application nothing else of comms-mail's has
+// touched (every window goes through newWindow).
+func TestADialogOnItsOwnHasNoWindowMenu(t *testing.T) {
+	a := menuApp(t)
+	d, err := OpenTagEditor(a, mailcore.Tag{}, false, func(mailcore.Tag) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	a.PumpOnce()
+	if bs := frameButtons(d); len(bs) == 0 || hasWindowMenu(bs) {
+		t.Errorf("the tag editor's caption has %v", bs)
+	}
 }

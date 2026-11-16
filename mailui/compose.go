@@ -41,7 +41,7 @@ func OpenCompose(a *ui.Application, cli *mailcore.Client, opts ComposeOptions) (
 	} else if opts.Draft != nil && strings.TrimSpace(opts.Draft.Subject) != "" {
 		title = "Write: " + strings.TrimSpace(opts.Draft.Subject)
 	}
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: title, Width: 760, Height: 640, MinWidth: 520, MinHeight: 400,
 	})
 	if err != nil {

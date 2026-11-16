@@ -28,7 +28,7 @@ func OpenEditAccount(a *ui.Application, cli *mailcore.Client, base mailcore.Acco
 }
 
 func openAccountForm(a *ui.Application, cli *mailcore.Client, base *mailcore.AccountConfig, onSaved func()) (*ui.Window, error) {
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: accountFormTitle(base), Width: 600, Height: 720, MinWidth: 460, MinHeight: 520,
 	})
 	if err != nil {

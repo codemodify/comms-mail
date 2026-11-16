@@ -222,6 +222,19 @@ def page_set(page, selector, text):
               f"e.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()")
 
 
+def no_window_menu(s, gui, what):
+    """No window-menu button in any caption of gui's windows (the owner,
+    2026-11-15: no suite app shows it). desktop-ui names a toolkit
+    caption's button "Window Menu"; under sway's own frames there is no
+    toolkit caption, which the note says (its Minimize is the sign)."""
+    tree = gui.tree()
+    found = [n for n in tree if (n["name"] or "") == "Window Menu"]
+    caption = any((n["name"] or "") == "Minimize" for n in tree)
+    s.note(f"{what}: {'a toolkit-drawn caption' if caption else 'no toolkit-drawn caption (the desktop frames it)'}, "
+           f"{len(found)} window-menu button(s)")
+    s.check(not found, f"{what}: no window-menu button", found)
+
+
 def smoke(s):
     server_home, ada = s.home("mailserver"), s.home("ada")
     cert, spool = server_home.folder / "mailtest.pem", server_home.folder / "sent"
@@ -256,12 +269,16 @@ def smoke(s):
         s.note(f"gui: opened at {gui.first[0]}x{gui.first[1]}, settled at {gui.size()[0]}x{gui.size()[1]}")
         gui.first = gui.size()
         gui.fits("the first window")
+    with s.step("GUI: no window-menu button in its caption"):
+        no_window_menu(s, gui, "the main window")
     with s.step("GUI: Yes opens the account form, within the screen", critical=True):
         gui.press("Yes")
         s.wait("the account form", lambda: window(gui, "Add account"), timeout=10, seen=lambda: [w["caption"] for w in gui.windows()])
         s.wait("its fields", lambda: nodes_in(gui, "Add account", "you@example.com"), timeout=10)
         gui.dump("account-form")
         shoot(s, gui, "account-form", window="all")
+    with s.step("GUI: no window-menu button in the account form's caption"):
+        no_window_menu(s, gui, "the account form")
     with s.step("GUI: the form filled: name, address, the servers, username, password", critical=True, timeout=90):
         fill(s, gui, "Add account", "Display name", "Ada Lovelace")
         fill(s, gui, "Add account", "you@example.com", "ada@example.org")

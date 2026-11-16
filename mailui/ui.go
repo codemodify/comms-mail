@@ -1679,7 +1679,7 @@ func (s *session) recategorize(cat string) {
 }
 
 func (s *session) newSmartFolder() {
-	win, err := s.app.NewWindow(platform.WindowOptions{
+	win, err := newWindow(s.app, platform.WindowOptions{
 		Title: "Smart Folder", Width: 420, Height: 280, MinWidth: 320, MinHeight: 220,
 	})
 	if err != nil {

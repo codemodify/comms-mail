@@ -345,7 +345,7 @@ func (c *storeChoices) moveWith(a *ui.Application, from widget.Component, btn *w
 // they have moved.
 func openStoreChooser(a *ui.Application, cli *mailcore.Client, intro string, st mailcore.SecretsStatus, done func()) *ui.Window {
 	title := "Where should comms-mail keep your passwords?"
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: title, Width: 620, Height: 600, MinWidth: 460, MinHeight: 420,
 		// A question the desktop puts in front, in the middle, as it does
 		// any dialog, rather than where a new window happens to land.
@@ -418,7 +418,7 @@ func openUnlockKeys(a *ui.Application, cli *mailcore.Client, format string, done
 func openPassphraseFor(a *ui.Application, cli *mailcore.Client, mode passMode, format string, done func()) *ui.Window {
 	title := map[passMode]string{passUnlock: "Unlock comms-mail", passChange: "Change passphrase", passUnlockKeys: "Unlock your keys"}[mode]
 	height := map[passMode]int{passUnlock: 330, passChange: 380, passUnlockKeys: 300}[mode]
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: title, Width: 560, Height: height, MinWidth: 440, MinHeight: 300,
 		Role: platform.RoleDialog, Center: true,
 	})

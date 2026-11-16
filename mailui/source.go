@@ -19,7 +19,7 @@ func OpenMessageSource(a *ui.Application, msg mailcore.Message, rfc822 string) (
 	if subj := strings.TrimSpace(msg.Subject); subj != "" {
 		title = "Message Source: " + subj
 	}
-	win, err := a.NewWindow(platform.WindowOptions{
+	win, err := newWindow(a, platform.WindowOptions{
 		Title: title, Width: 820, Height: 640, MinWidth: 480, MinHeight: 320,
 	})
 	if err != nil {

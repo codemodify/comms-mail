@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"goframework.io/desktop-ui"
+	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )
 
@@ -81,4 +82,13 @@ func noWindowMenu(a *ui.Application) {
 		return
 	}
 	a.SetHideWindowMenu(true)
+}
+
+// newWindow opens every comms-mail window (the main one aside, which
+// cmd/comms-mail makes before Start), with no window-menu button however it
+// was reached: the choice is the application's, so saying it again is
+// free, and no window depends on Start or Open having run first.
+func newWindow(a *ui.Application, opts platform.WindowOptions) (*ui.Window, error) {
+	noWindowMenu(a)
+	return a.NewWindow(opts)
 }
