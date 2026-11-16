@@ -39,10 +39,13 @@ func TestEducateIsOnePicture(t *testing.T) {
 	probe.PumpOnce()
 	narrowest := int(ps.MinWidth()) + 9 // the page pads it, 4 a side
 	pw.Close()
-	if narrowest > 460 {
+	// 470: 460 until GoFramework UI (goframework R179a, 2026-11-15), whose
+	// wider words make the narrowest picture 465; Settings' smallest size
+	// still holds it (TestEducateFitsSettings).
+	if narrowest > 470 {
 		t.Fatalf("the picture takes %d at least", narrowest)
 	}
-	for _, width := range []int{narrowest, 460, 560} {
+	for _, width := range []int{narrowest, 470, 560} {
 		for _, les := range scenarios() {
 			a := ui.New(ui.Options{Look: style.LightLook(), Headless: true, Scale: 1})
 			w, err := a.NewWindow(platform.WindowOptions{Title: "Educate", Width: width, Height: 900, Headless: true})

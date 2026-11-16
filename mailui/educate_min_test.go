@@ -65,15 +65,24 @@ func TestEducateFitsSettings(t *testing.T) {
 			t.Errorf("%dx%d: the picture pinned %v, what goes wrong beside it %v", sz.w, sz.h, ed.pinned, ed.beside)
 		}
 		if sz.pinned {
-			// The ticks all on one line.
+			// The ticks in view: inside the page, above the steps, on two
+			// lines at most. They were on one until GoFramework UI
+			// (goframework R179a, 2026-11-15): its wider words put DMARC,
+			// the ninth, on a line of its own at 960, the picture still
+			// pinned and everything in view.
 			var ys []float32
+			origin, steps := widget.DeviceOrigin(ed), widget.DeviceOrigin(ed.steps)
 			widget.Walk(ed, func(c widget.Component) {
 				if v, ok := c.(*widgets.Checkbox); ok {
-					ys = append(ys, widget.DeviceOrigin(v).Y)
+					o := widget.DeviceOrigin(v)
+					ys = append(ys, o.Y)
+					if o.X < origin.X || o.X+float32(v.Bounds().Dx()) > origin.X+float32(ed.Bounds().Dx()) || o.Y+float32(v.Bounds().Dy()) > steps.Y {
+						t.Errorf("%dx%d: a tick at %v, out of the page's view (the page at %v, %v wide; the steps at %v)", sz.w, sz.h, o, origin, ed.Bounds().Dx(), steps)
+					}
 				}
 			})
-			if len(ys) != 9 || slices.Min(ys) != slices.Max(ys) {
-				t.Errorf("%dx%d: the ticks are not on one line: %v", sz.w, sz.h, ys)
+			if lines := len(slices.Compact(slices.Sorted(slices.Values(ys)))); len(ys) != 9 || lines > 2 {
+				t.Errorf("%dx%d: %d ticks on %d lines: %v", sz.w, sz.h, len(ys), lines, ys)
 			}
 			// The ports beside the steps, under what goes wrong.
 			steps, ports, side := widget.DeviceOrigin(ed.steps), widget.DeviceOrigin(ed.ports), widget.DeviceOrigin(ed.side)
