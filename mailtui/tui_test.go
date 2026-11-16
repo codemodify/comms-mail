@@ -378,3 +378,51 @@ func TestADraftIsKeptAndSentWithAttachments(t *testing.T) {
 		t.Fatalf("in Sent: %+v", rows)
 	}
 }
+
+// A refresh (mail fetched, a move landing) leaves the folder list's
+// cursor where it is, not back on the open folder: Enter then opens the
+// folder chosen (e2e TestSmoke's flake, 2026-11-15).
+func TestARefreshKeepsTheFolderCursor(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	on := func(fn func()) { // fn on the UI goroutine, which runs it as the driver settles
+		done := make(chan struct{})
+		driver.App.Do(func() { fn(); close(done) })
+		wait(t, driver, func() bool {
+			select {
+			case <-done:
+				return true
+			default:
+				return false
+			}
+		})
+	}
+	var chosen, open int
+	var openID mailcore.FolderID
+	on(func() {
+		openID = u.folder.ID
+		chosen, open = -1, -1
+		for i, r := range u.folderRows {
+			switch {
+			case r.folder.ID == openID:
+				open = i
+			case r.folder.ID != "" && chosen < 0:
+				chosen = i
+			}
+		}
+		if chosen >= 0 {
+			u.folders.SetSelected(chosen)
+		}
+	})
+	if chosen < 0 || open < 0 {
+		t.Fatalf("folders %d, open %d, another %d", len(u.folderRows), open, chosen)
+	}
+	var at int
+	var still mailcore.FolderID
+	on(func() {
+		u.reloadFolders()
+		at, still = u.folders.Selected(), u.folder.ID
+	})
+	if at != chosen || still != openID {
+		t.Fatalf("after a refresh the cursor is on row %d (chosen %d, open %d), the open folder %s (was %s)", at, chosen, open, still, openID)
+	}
+}

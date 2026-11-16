@@ -311,6 +311,19 @@ func (u *UI) reloadFolders() {
 		u.unread = counts
 	}
 	keep := u.folder.ID
+	// The cursor stays on the row it was on (a refresh, as mail is
+	// fetched or a move lands, must not take it back to the open folder
+	// while one is choosing another: e2e TestSmoke's flake, 2026-11-15).
+	cursor := -1
+	if i := u.folders.Selected(); i >= 0 && i < len(u.folderRows) {
+		was := u.folderRows[i]
+		for j, r := range rows {
+			if r.folder.ID == was.folder.ID && r.account.ID == was.account.ID {
+				cursor = j
+				break
+			}
+		}
+	}
 	u.folderRows = rows
 	u.folders.SetCount(len(rows))
 	at := -1
@@ -332,7 +345,9 @@ func (u *UI) reloadFolders() {
 			u.folder = mailcore.Folder{}
 		}
 	}
-	if at >= 0 {
+	if cursor >= 0 {
+		u.folders.SetSelected(cursor)
+	} else if at >= 0 {
 		u.folders.SetSelected(at)
 	}
 }
