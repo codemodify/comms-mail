@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-15: the pre-try gate's findings fixed, its VM run 38/38; see the last section at the end)
+# Handover: comms-mail (as of 2026-11-15: the pre-try gate PASSES (run 12); see the last section at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -1161,4 +1161,8 @@ The same smoke tests are the app's regression tests. **After every change: `go t
 - **Known tests:** TestPrintJobWritesTheMessage passes. Its "A4 turned takes more pages" check was the face's property, not the job's, so it was dropped (4e230a1; R196 noted, goframework 61fc907). TestEducateFitsSettings (only the 9th tick wraps at 960x900) and TestEducateIsOnePicture (465 > 460) still fail, both on font metrics after R226. Left for the owner's font look.
 - **Driver:** the Attach chooser takes the typed path on Return (R242). The Test step checks `IMAP 127.0.0.1:47993 (ssl)`, and the saved step checks that the note names the plain file. R240: the driver aims at no menu button, so nothing to drop.
 - **Gate run 11 (full: tests, build, vm): FAIL on tests only**, the two font-only Educate tests. **VM 38/38 ok**, build ok. The main window opens 1204x727 and settles at 1200x700.
+
+## The TUI's folder cursor, and the gate's PASS, 2026-11-15 (89b6075)
+- e2e TestSmoke's "terminal UI: the Archive folder shows the message moved" was flaky (1 in 4 under -race). The cause was in the app: `reloadFolders` (mailtui/tui.go), which runs on every Changed, Fetched or Synced event, put the folder list's cursor back on the open folder. The events after a move come once the daemon has synced it, often after the server already has the message, so one landing between the click on Archive and Enter took the cursor back and Enter reopened the Inbox. A person moving through the folders as mail arrives hit the same thing. Now the cursor stays on its row while that row exists. The timeout was not the cause and is unchanged. Test: mailtui TestARefreshKeepsTheFolderCursor (fails without the fix). `go test -race ./e2e/` passed 6 of 6 under load 4 to 10.
+- **Gate run 12 (full): PASS.** Tests ok (the Educate tests fixed in 7dadf91), build ok, VM 38/38.
 
