@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/codemodify/comms-mail/internal/mailwords"
 	"github.com/codemodify/comms-mail/mailcore"
-	"goframework.io/desktop-ui"
-	"goframework.io/desktop-ui-widgets"
+	ui "goframework.io/desktop-ui"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
@@ -17,107 +18,27 @@ import (
 // them now over each Inbox, and adds or edits them: any number of tests
 // (all or any of them) and of actions.
 
-var ruleFields = []struct{ key, label string }{
-	{"from", "From"}, {"to", "To or Cc"}, {"subject", "Subject"}, {"body", "Body"},
-}
+var (
+	ruleFields    = mailwords.RuleFields
+	ruleOps       = mailwords.RuleOps
+	ruleActions   = mailwords.RuleActions
+	editorFields  = mailwords.EditorFields
+	editorActions = mailwords.EditorActions
+)
 
-var ruleOps = []struct{ key, label string }{
-	{"contains", "contains"}, {"notcontains", "doesn't contain"}, {"is", "is"},
-	{"isnot", "isn't"}, {"begins", "begins with"}, {"ends", "ends with"},
-}
+func labelOf(list []mailwords.Choice, key string) string { return mailwords.LabelOf(list, key) }
 
-var ruleActions = []struct{ key, label string }{
-	{"move", "Move to folder"}, {"tag", "Tag"}, {"markRead", "Mark read"}, {"star", "Star"}, {"delete", "Delete"},
-}
-
-func labelOf(list []struct{ key, label string }, key string) string {
-	for _, x := range list {
-		if strings.EqualFold(x.key, key) {
-			return x.label
-		}
-	}
-	return key
-}
-
-// ruleSummary says what a rule does in a line.
 func ruleSummary(r mailcore.FilterRule, folderName func(mailcore.FolderID) string) string {
-	var tests []string
-	where := ""
-	for _, c := range r.Conditions {
-		switch strings.ToLower(c.Field) {
-		case "account":
-			where = " (" + c.Value
-		case "inbox":
-			if where == "" {
-				where = " (Inbox"
-			} else {
-				where += " Inbox"
-			}
-		case "attachment":
-			tests = append(tests, "has an attachment")
-		case "unread":
-			tests = append(tests, "is unread")
-		case "tag":
-			tests = append(tests, "is tagged "+c.Value)
-		case "header":
-			tests = append(tests, fmt.Sprintf("%s %s “%s”", c.Header, labelOf(ruleOps, orDefault(c.Op, "contains")), c.Value))
-		default:
-			tests = append(tests, fmt.Sprintf("%s %s “%s”", labelOf(ruleFields, c.Field), labelOf(ruleOps, orDefault(c.Op, "contains")), c.Value))
-		}
-	}
-	if where != "" {
-		where += ")"
-	}
-	join := " and "
-	if r.Any {
-		join = " or "
-	}
-	var acts []string
-	for _, a := range r.Actions {
-		switch strings.ToLower(a.Type) {
-		case "move":
-			dest := a.Path
-			if a.Folder != "" {
-				dest = folderName(a.Folder)
-			}
-			acts = append(acts, "move to "+dest)
-		case "tag":
-			acts = append(acts, "tag "+a.Tag)
-		case "stop":
-			acts = append(acts, "stop")
-		default:
-			acts = append(acts, strings.ToLower(labelOf(ruleActions, a.Type)))
-		}
-	}
-	return "When " + strings.Join(tests, join) + where + ": " + strings.Join(acts, ", ")
+	return mailwords.RuleSummary(r, folderName)
 }
 
-func orDefault(s, def string) string {
-	if strings.TrimSpace(s) == "" {
-		return def
-	}
-	return s
-}
+func orDefault(s, def string) string { return mailwords.OrDefault(s, def) }
 
-// editableRule reports whether the editor can show r whole: every test
-// and action is one it offers (an account or Inbox scope is kept as it is).
-func editableRule(r mailcore.FilterRule) bool {
-	for _, c := range r.Conditions {
-		switch strings.ToLower(c.Field) {
-		case "account", "inbox", "from", "to", "subject", "body", "tag", "attachment", "unread":
-		default:
-			return false
-		}
-	}
-	for _, a := range r.Actions {
-		switch strings.ToLower(a.Type) {
-		case "move", "tag", "markread", "read", "markunread", "unread", "star", "flag", "delete", "stop":
-		default:
-			return false
-		}
-	}
-	return true
-}
+func editableRule(r mailcore.FilterRule) bool { return mailwords.EditableRule(r) }
+
+func keyIndex(list []mailwords.Choice, key string) int { return mailwords.KeyIndex(list, key) }
+
+func labelsOf(list []mailwords.Choice) []string { return mailwords.LabelsOf(list) }
 
 // moveTargets is every folder a rule can move mail to.
 func moveTargets(cli *mailcore.Client) ([]mailcore.Folder, []string) {
@@ -264,42 +185,6 @@ func prefsFilters(a *ui.Application, win *ui.Window, cli *mailcore.Client) widge
 	return col
 }
 
-// Tests and actions the editor offers, beyond ruleFields / ruleActions.
-var editorFields = []struct{ key, label string }{
-	{"from", "From"}, {"to", "To or Cc"}, {"subject", "Subject"}, {"body", "Body"},
-	{"header", "Header"}, {"tag", "Tagged"}, {"attachment", "Has an attachment"}, {"unread", "Is unread"},
-}
-
-var editorActions = []struct{ key, label string }{
-	{"move", "Move to folder"}, {"tag", "Tag"}, {"markRead", "Mark read"},
-	{"markUnread", "Mark unread"}, {"star", "Star"}, {"delete", "Delete"},
-}
-
-func keyIndex(list []struct{ key, label string }, key string) int {
-	for i, x := range list {
-		if strings.EqualFold(x.key, key) {
-			return i
-		}
-	}
-	switch strings.ToLower(key) { // older spellings
-	case "read":
-		return keyIndex(list, "markRead")
-	case "unread":
-		return keyIndex(list, "markUnread")
-	case "flag":
-		return keyIndex(list, "star")
-	}
-	return 0
-}
-
-func labelsOf(list []struct{ key, label string }) []string {
-	out := make([]string, len(list))
-	for i, x := range list {
-		out[i] = x.label
-	}
-	return out
-}
-
 // ruleEditor is Add / Edit for a rule: tests (all or any), actions, whether
 // it looks only at mail arriving in an Inbox, stop, on.
 type ruleEditor struct {
@@ -435,7 +320,7 @@ func (e *ruleEditor) addCond(c mailcore.RuleCondition) {
 	cr.row = widgets.NewRow(cr.field, cr.header, cr.op, cr.value, remove).WithGap(6)
 	cr.row.AddFlex(cr.value, 1)
 	sync := func() {
-		key := editorFields[cr.field.Selected].key
+		key := editorFields[cr.field.Selected].Key
 		cr.header.SetVisible(key == "header")
 		switch key {
 		case "attachment", "unread":
@@ -479,7 +364,7 @@ func (e *ruleEditor) addAct(a mailcore.RuleAction) {
 	ar.row.AddFlex(ar.target, 1)
 	ar.row.AddFlex(gap, 1)
 	fill := func() {
-		switch editorActions[ar.action.Selected].key {
+		switch editorActions[ar.action.Selected].Key {
 		case "move":
 			items := append([]string(nil), e.flabels...)
 			sel := 0
@@ -541,7 +426,7 @@ func (e *ruleEditor) save() error {
 	}
 	var first string
 	for _, cr := range e.condRows {
-		key := editorFields[cr.field.Selected].key
+		key := editorFields[cr.field.Selected].Key
 		c := mailcore.RuleCondition{Field: key}
 		switch key {
 		case "attachment", "unread":
@@ -555,21 +440,21 @@ func (e *ruleEditor) save() error {
 			if c.Header == "" {
 				return fmt.Errorf("say which header (List-Id, X-Spam-Flag, …)")
 			}
-			c.Op, c.Value = ruleOps[cr.op.Selected].key, strings.TrimSpace(cr.value.Text)
+			c.Op, c.Value = ruleOps[cr.op.Selected].Key, strings.TrimSpace(cr.value.Text)
 		default:
-			c.Op, c.Value = ruleOps[cr.op.Selected].key, strings.TrimSpace(cr.value.Text)
+			c.Op, c.Value = ruleOps[cr.op.Selected].Key, strings.TrimSpace(cr.value.Text)
 			if c.Value == "" {
-				return fmt.Errorf("say what %s should %s", strings.ToLower(editorFields[cr.field.Selected].label), ruleOps[cr.op.Selected].label)
+				return fmt.Errorf("say what %s should %s", strings.ToLower(editorFields[cr.field.Selected].Label), ruleOps[cr.op.Selected].Label)
 			}
 		}
 		if first == "" {
-			first = strings.TrimSpace(editorFields[cr.field.Selected].label + " " + labelOf(ruleOps, c.Op) + " " + c.Value)
+			first = strings.TrimSpace(editorFields[cr.field.Selected].Label + " " + labelOf(ruleOps, c.Op) + " " + c.Value)
 		}
 		out.Conditions = append(out.Conditions, c)
 	}
 	out.Actions = nil
 	for _, ar := range e.actRows {
-		a := mailcore.RuleAction{Type: editorActions[ar.action.Selected].key}
+		a := mailcore.RuleAction{Type: editorActions[ar.action.Selected].Key}
 		switch a.Type {
 		case "move":
 			i := ar.target.Selected
