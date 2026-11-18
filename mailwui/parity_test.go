@@ -61,7 +61,7 @@ func TestThePageIsTheWindow(t *testing.T) {
 		"Remote images are not shown — loading them tells the sender you opened this.", "Images from ",
 		"The rules acted on ", "Run Now", "Turn Off", "Turn On", "Make an OpenPGP key", "Save a backup…", "Import S/MIME…", "Copy public key",
 		"Other people's keys", "Change passphrase…", "Leave the keys behind?", "Muted thread", "VIP: ", "Folder marked read",
-		"Test failed: ", "none answered:", "Its password is in secretvault.", "Downloaded ", "No new messages on "} {
+		"Test failed: ", "What goes wrong", "Ports, then and now", "none answered:", "Its password is in secretvault.", "Downloaded ", "No new messages on "} {
 		if !strings.Contains(script, words) && !strings.Contains(script, escapeNonASCII(words)) {
 			t.Errorf("app.js has no %q", words)
 		}
@@ -74,7 +74,7 @@ func TestThePageIsTheWindow(t *testing.T) {
 			t.Errorf("app.js makes no %s call", call)
 		}
 	}
-	for _, path := range []string{"/mail/security", "/mail/markdown", "/mail/open", "/mail/print", "/mail/eml", "/mail/invite", "/mail/rules", "/mail/rule"} {
+	for _, path := range []string{"/mail/security", "/mail/markdown", "/mail/open", "/mail/print", "/mail/eml", "/mail/invite", "/mail/rules", "/mail/rule", "/mail/educate"} {
 		if !strings.Contains(script, path) {
 			t.Errorf("app.js does not ask for %s", path)
 		}

@@ -2303,7 +2303,7 @@ async function drawSecurityTab(): Promise<void> {
 	const st = await run("Passwords", (m) => m.SecretsStatus());
 	const topics: [string, () => Promise<void>][] = [];
 	if (st?.supported) topics.push(["Passwords", () => drawPasswords()]);
-	topics.push(["Keys", () => drawKeys()], ["Remote images", () => drawRemoteImages()], ["Educate", async () => drawEducate()]);
+	topics.push(["Keys", () => drawKeys()], ["Remote images", () => drawRemoteImages()], ["Educate", () => drawEducate()]);
 	secTopic = Math.min(secTopic, topics.length - 1);
 	const list = $("sec-topics");
 	list.replaceChildren(...topics.map(([name], i) => {
@@ -2682,12 +2682,53 @@ async function drawRemoteImages(): Promise<void> {
 		el("div", { className: "buttons-row" }, remove));
 }
 
-function drawEducate(): void {
-	// The window's picture and its steps (mailui/educate.go) are the
-	// window's own data, not shared with the page yet: this page says where
-	// they are (owner question in the round-2 report).
-	$("sec-page").replaceChildren(el("h3", { textContent: "Educate" }),
-		el("p", { textContent: "Email security, step by step, as a message goes from you to the one you write to: in the window, Settings › Security › Educate." }));
+type EducateAnswer = {
+	lesson: Record<string, boolean>;
+	problems: { Text: string; Sub: string[] | null }[];
+	steps: { title: string; tags: string[] | null; points: { Text: string; Sub: string[] | null }[] | null }[];
+	ports: { Tag: string; Says: string[] | null }[];
+	none: string[];
+};
+let educateLesson: Record<string, boolean> | undefined;
+
+// drawEducate is Settings › Security › Educate in words (internal/educate,
+// as the window's picture says it): the ticks, what goes wrong, the eight
+// steps with their standards and points, and email's ports.
+async function drawEducate(): Promise<void> {
+	const page = $("sec-page");
+	const q = educateLesson ? "?" + Object.entries(educateLesson).map(([k, v]) => `${k}=${v ? 1 : 0}`).join("&") : "";
+	const got = await getJSON<EducateAnswer>("/mail/educate" + q);
+	if (!got) {
+		page.replaceChildren(el("p", { textContent: "Could not ask comms-mail-wui." }));
+		return;
+	}
+	educateLesson = got.lesson;
+	const tick = (key: string, label: string) => {
+		const box = el("input", { type: "checkbox", checked: !!got.lesson[key], id: "edu-" + key });
+		box.addEventListener("change", () => {
+			educateLesson = { ...got.lesson, [key]: box.checked };
+			void drawEducate();
+		});
+		return el("label", { className: "check" }, box, " " + label);
+	};
+	const subs = (items: string[] | null, mark: string) => el("ul", { className: "plain sub" }, ...(items ?? []).map((t) => el("li", { textContent: mark + " " + t })));
+	const wrong = el("section", { id: "edu-wrong" }, el("h3", { textContent: "What goes wrong" }));
+	if (!got.problems.length) wrong.append(el("p", { textContent: "✓ " + got.none[0] }), subs([got.none[1]], ""));
+	for (const p of got.problems) wrong.append(el("p", { textContent: "! " + p.Text }), subs(p.Sub, ""));
+	const steps = got.steps.map((st, i) => {
+		const sec = el("section", { className: "edu-step" }, el("h3", { textContent: `${i + 1}. ${st.title}` }));
+		if ((st.tags ?? []).length) sec.append(el("p", { className: "tags", textContent: (st.tags ?? []).join("  ·  ") }));
+		const ul = el("ul", { className: "plain" });
+		for (const p of st.points ?? []) ul.append(el("li", {}, el("span", { textContent: "• " + p.Text }), subs(p.Sub, "–")));
+		sec.append(ul);
+		return sec;
+	});
+	const ports = el("section", { id: "edu-ports" }, el("h3", { textContent: "Ports, then and now" }),
+		...got.ports.map((p) => el("div", {}, el("strong", { textContent: p.Tag }), subs(p.Says, ""))));
+	page.replaceChildren(el("h3", { textContent: "Educate" }),
+		el("div", { className: "inline", id: "edu-ticks" }, tick("signed", "Signed"), tick("encrypted", "Encrypted"), tick("tls", "TLS"), tick("mtasts", "MTA-STS"), tick("dane", "DANE")),
+		el("div", { className: "inline" }, tick("mx", "MX"), tick("spf", "SPF"), tick("dkim", "DKIM"), tick("dmarc", "DMARC")),
+		wrong, ...steps, ports);
 }
 
 // --- accounts (the window's account form, OAuth, the place for passwords) -----

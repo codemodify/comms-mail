@@ -102,6 +102,18 @@ func TestTheWindowsWordsFromTheServer(t *testing.T) {
 		t.Errorf("/mail/rules: %d %s", response.StatusCode, body)
 	}
 
+	if response, body = get(t, base+"/mail/educate", nil); response.StatusCode != http.StatusOK || !strings.Contains(body, `"ports"`) || !strings.Contains(body, `"steps"`) {
+		t.Errorf("/mail/educate: %d %s", response.StatusCode, body)
+	}
+	var edu struct {
+		Steps    []struct{ Title string } `json:"steps"`
+		Problems []struct{ Text string }  `json:"problems"`
+	}
+	_, body = get(t, base+"/mail/educate?signed=0&tls=0&mx=1&spf=1&dkim=1&dmarc=1", nil)
+	if json.Unmarshal([]byte(body), &edu) != nil || len(edu.Steps) != 8 || len(edu.Problems) == 0 {
+		t.Errorf("/mail/educate with no TLS: %d steps, %d problems", len(edu.Steps), len(edu.Problems))
+	}
+
 	post := func(origin, rule string) (int, string) {
 		request, _ := http.NewRequest(http.MethodPost, base+"/mail/rule", bytes.NewBufferString(rule))
 		request.Header.Set("Content-Type", "application/json")

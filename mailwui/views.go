@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemodify/comms-mail/internal/educate"
 	"github.com/codemodify/comms-mail/internal/mailprint"
 	"github.com/codemodify/comms-mail/internal/mailwords"
 	"github.com/codemodify/comms-mail/internal/secwords"
@@ -41,6 +42,7 @@ func (thisRef *mailFiles) routes(mux interface {
 	mux.HandleFunc("GET /mail/eml", thisRef.eml)
 	mux.HandleFunc("GET /mail/invite", thisRef.invite)
 	mux.HandleFunc("GET /mail/rules", thisRef.rules)
+	mux.HandleFunc("GET /mail/educate", educatePage)
 	mux.Handle("POST /mail/rule", origins(http.HandlerFunc(thisRef.putRule)))
 }
 
@@ -400,4 +402,42 @@ func (thisRef *mailFiles) putRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, kept)
+}
+
+// educatePage is Settings › Security › Educate in words, as the window's
+// picture says them (internal/educate): the lesson the ticks make (?signed=1
+// &encrypted=1&tls=1&mx=1&spf=1&dkim=1&dmarc=1&mtasts=1&dane=1; none given:
+// the first lesson), what goes wrong, the eight steps with their standards
+// (each group's alternatives joined by " or ") and points, and the ports.
+func educatePage(w http.ResponseWriter, r *http.Request) {
+	l := educate.FirstLesson
+	q := r.URL.Query()
+	if len(q) > 0 {
+		on := func(name string) bool { return q.Get(name) == "1" }
+		l = educate.Lesson{Signed: on("signed"), Encrypted: on("encrypted"), TLS: on("tls"), MX: on("mx"), SPF: on("spf"),
+			DKIM: on("dkim"), DMARC: on("dmarc"), MTASTS: on("mtasts"), DANE: on("dane")}
+	}
+	type step struct {
+		Title  string          `json:"title"`
+		Tags   []string        `json:"tags"`
+		Points []educate.Point `json:"points"`
+	}
+	steps := []step{}
+	for _, st := range educate.Steps(l) {
+		var tags []string
+		for _, g := range st.Tags {
+			tags = append(tags, strings.Join(g, " or "))
+		}
+		steps = append(steps, step{st.Title, tags, st.Points})
+	}
+	problems := educate.Problems(l)
+	if problems == nil {
+		problems = []educate.Problem{}
+	}
+	writeJSON(w, map[string]any{
+		"lesson": map[string]bool{"signed": l.Signed, "encrypted": l.Encrypted, "tls": l.TLS, "mx": l.MX, "spf": l.SPF,
+			"dkim": l.DKIM, "dmarc": l.DMARC, "mtasts": l.MTASTS, "dane": l.DANE},
+		"problems": problems, "steps": steps, "ports": educate.Ports,
+		"none": []string{"Nothing on the way reads or changes it", "Look-alikes still get through: step 8 says what catches them"},
+	})
 }

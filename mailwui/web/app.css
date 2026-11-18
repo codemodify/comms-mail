@@ -243,3 +243,6 @@ fieldset.choices { border: 1px solid var(--line); border-radius: 8px; }
 #search { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); margin-bottom: 6px; }
 .importsrc { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
 .importsrc label { display: block; margin: 3px 0 3px 12px; }
+ul.sub { margin: 0 0 4px 20px; font-size: 13px; color: var(--muted); }
+ul.sub li { border: 0; padding: 0; display: list-item; }
+.edu-step .tags { font-size: 13px; color: var(--accent); margin: 0 0 4px; }
