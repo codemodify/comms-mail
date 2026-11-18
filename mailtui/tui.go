@@ -68,7 +68,6 @@ type UI struct {
 	srvAdded      int
 	rows          []mailcore.Message
 	picked        []mailcore.MessageID // the selection, the primary last
-	anchor        int                  // where Shift+Up/Down extend from
 	unread        map[mailcore.FolderID]int
 	unreadAll     int
 	muted         map[string]bool
@@ -82,7 +81,6 @@ type UI struct {
 	queued        int
 	version       string
 	names         map[mailcore.FolderID]string
-	extending     bool   // Shift+Up/Down moving the cursor
 	afterAccounts func() // Settings › Accounts' table, while it shows
 
 	mu sync.Mutex
@@ -172,7 +170,9 @@ func (u *UI) build() {
 	u.messages.SetHeight(ui.Fill(1))
 	u.messages.SetRowStyle(u.rowStyle)
 	u.messages.OnActivate(func(int) { u.openInTab() })
+	u.messages.SetSelectionMode(widgets.SelectExtended)
 	u.messages.OnSelect(func(i int) { u.cursorMoved(i) })
+	u.messages.OnSelectionChange(func(rows []int) { u.selectionChanged(rows, u.cards) })
 	u.messages.OnSort(func(column int) {
 		if column == u.sortCol {
 			u.sortAsc = !u.sortAsc
@@ -185,7 +185,9 @@ func (u *UI) build() {
 	u.cards.SetName("cards")
 	u.cards.SetHeight(ui.Fill(1))
 	u.cards.OnActivate(func(int) { u.openInTab() })
+	u.cards.SetSelectionMode(widgets.SelectExtended)
 	u.cards.OnSelect(func(i int) { u.cursorMoved(i) })
+	u.cards.OnSelectionChange(func(rows []int) { u.selectionChanged(rows, u.messages) })
 
 	u.undoText = widgets.NewLabel("")
 	u.undoText.SetTone(widgets.ToneAccent)
@@ -612,6 +614,7 @@ func (u *UI) reloadMessages() {
 	} else if len(rows) > 0 && u.cursor() >= len(rows) {
 		u.setCursor(len(rows) - 1)
 	}
+	u.showPicked()
 	u.showPreview()
 	u.drawStatus()
 }
@@ -778,15 +781,10 @@ func (u *UI) mixedFolders() bool {
 	return false
 }
 
-// rowStyle draws unread messages bold and the selected rows marked.
+// rowStyle draws unread messages bold (the list draws the rows selected).
 func (u *UI) rowStyle(row int, style ui.Style) ui.Style {
-	if row >= 0 && row < len(u.rows) {
-		if !u.rows[row].Read {
-			style.Attributes |= colors.Bold
-		}
-		if len(u.picked) > 1 && slices.Contains(u.picked, u.rows[row].ID) {
-			style.Attributes |= colors.Reverse
-		}
+	if row >= 0 && row < len(u.rows) && !u.rows[row].Read {
+		style.Attributes |= colors.Bold
 	}
 	return style
 }
@@ -863,63 +861,91 @@ func (u *UI) setCursor(i int) {
 	u.cards.SetSelected(i)
 }
 
-// cursorMoved is the current row moved (a click, the arrows): one row
-// selected, as the window's click — shown, and marked read.
+// cursorMoved is the current row moved (a click, the arrows; with Shift
+// or Ctrl too; the program's setCursor): the preview follows it, and a
+// message selected alone, as the window's click, is marked read.
 func (u *UI) cursorMoved(i int) {
 	if i < 0 || i >= len(u.rows) {
 		return
 	}
-	if u.extending {
-		return
+	// the other view of the list (the table, or the cards) keeps the
+	// same current row and selection
+	if u.prefs.Cards && u.messages.Selected() != i {
+		u.messages.SetSelected(i)
+		u.messages.SetSelectedRows(u.cards.SelectedRows())
+	} else if !u.prefs.Cards && u.cards.Selected() != i {
+		u.cards.SetSelected(i)
+		u.cards.SetSelectedRows(u.messages.SelectedRows())
 	}
-	u.anchor = i
-	u.picked = []mailcore.MessageID{u.rows[i].ID}
-	u.messages.SetSelected(i)
-	u.cards.SetSelected(i)
-	m := u.rows[i]
-	if !m.Read {
-		read := true
-		go u.cli.SetFlags(m.ID, mailcore.FlagPatch{Read: &read})
-	}
+	u.markReadAlone(i)
 	u.showPreview()
 	u.drawStatus()
 }
 
-// extend is Shift+Up or Shift+Down: the selection grows (or shrinks)
-// from where it was started, the current row moving by.
-func (u *UI) extend(by int) {
-	i := u.cursor() + by
-	if i < 0 || i >= len(u.rows) {
-		return
-	}
-	u.extending = true
-	u.setCursor(i)
-	u.extending = false
-	lo, hi := min(u.anchor, i), max(u.anchor, i)
-	u.picked = u.picked[:0]
-	for j := lo; j <= hi; j++ {
-		if j != i {
-			u.picked = append(u.picked, u.rows[j].ID)
-		}
-	}
-	u.picked = append(u.picked, u.rows[i].ID)
-	u.showPreview()
-	u.drawStatus()
-}
-
-// selectAll is Ctrl+A: every message of the list.
-func (u *UI) selectAll() {
+// selectionChanged is the rows selected changed in the list shown (the
+// window's extended selection, terminal-ui-widgets' SelectExtended: a
+// move or a click selects one row, Shift extends, Ctrl+Space and
+// Ctrl+click toggle one, Ctrl+A every row); the other view of the list
+// keeps the same. One message selected alone, as by a click, is marked
+// read, as the window's click.
+func (u *UI) selectionChanged(rows []int, other interface {
+	SetSelected(int)
+	SetSelectedRows([]int)
+}) {
 	cur := u.cursor()
 	u.picked = u.picked[:0]
-	for j, m := range u.rows {
-		if j != cur {
-			u.picked = append(u.picked, m.ID)
+	primary := false
+	for _, row := range rows {
+		if row >= 0 && row < len(u.rows) {
+			if row == cur {
+				primary = true
+				continue
+			}
+			u.picked = append(u.picked, u.rows[row].ID)
 		}
 	}
-	if cur >= 0 && cur < len(u.rows) {
+	if primary {
 		u.picked = append(u.picked, u.rows[cur].ID)
 	}
+	other.SetSelected(cur)
+	other.SetSelectedRows(rows)
+	u.markReadAlone(cur)
+	u.showPreview()
 	u.drawStatus()
+}
+
+// markReadAlone marks message i read where it is selected alone (a click
+// on it, a plain move to it), as the window does; not as a selection grows
+// over it.
+func (u *UI) markReadAlone(i int) {
+	if i < 0 || i >= len(u.rows) || u.rows[i].Read {
+		return
+	}
+	shown := u.messages.SelectedRows()
+	if u.prefs.Cards {
+		shown = u.cards.SelectedRows()
+	}
+	if len(shown) == 1 && shown[0] == i {
+		read := true
+		go u.cli.SetFlags(u.rows[i].ID, mailcore.FlagPatch{Read: &read})
+	}
+}
+
+// showPicked draws the messages selected (picked) as such in both views
+// of the list, after it was listed again.
+func (u *UI) showPicked() {
+	var rows []int
+	for _, id := range u.picked {
+		if i := slices.IndexFunc(u.rows, func(m mailcore.Message) bool { return m.ID == id }); i >= 0 {
+			rows = append(rows, i)
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	slices.Sort(rows)
+	u.messages.SetSelectedRows(rows)
+	u.cards.SetSelectedRows(rows)
 }
 
 // prunePicked keeps only the selected messages still listed.

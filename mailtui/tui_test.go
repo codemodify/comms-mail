@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	ui "goframework.io/terminal-ui"
 	"goframework.io/terminal-ui/uitest"
+	"goframework.io/terminal/input"
 )
 
 // TestMain keeps every test away from the user's own files (config, data,
@@ -243,8 +245,11 @@ func TestDeleteWaitsAndUndoes(t *testing.T) {
 	}
 }
 
-// TestSelectingSeveral: Shift+Down selects the next too, and a delete
-// takes both; Ctrl+A selects every message.
+// TestSelectingSeveral: the window's extended selection, the list's own
+// (terminal-ui-widgets' SelectExtended): Shift+Down selects the next too,
+// and a delete takes both; Ctrl+click and Ctrl+Space add or take one,
+// Shift+click selects up to one, a plain move one alone; Ctrl+A every
+// message.
 func TestSelectingSeveral(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
 	on(t, driver, func() { u.setCursor(0); u.cursorMoved(0); u.listFocus() })
@@ -252,6 +257,9 @@ func TestSelectingSeveral(t *testing.T) {
 	wait(t, driver, func() bool { return len(u.picked) == 2 })
 	wait(t, driver, shows(driver, "2 selected"))
 	two := append([]mailcore.MessageID(nil), u.picked...)
+	if two[1] != u.rows[1].ID {
+		t.Errorf("the primary (last) is %v, not the current row's %v", two[1], u.rows[1].ID)
+	}
 	driver.Press("delete")
 	wait(t, driver, shows(driver, "Deleted · 2 messages"))
 	for _, id := range two {
@@ -263,8 +271,33 @@ func TestSelectingSeveral(t *testing.T) {
 	wait(t, driver, func() bool {
 		return slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == two[0] })
 	})
+	// The mouse: rows under the table's header.
+	var top ui.Rect
+	on(t, driver, func() { u.setCursor(0); u.listFocus(); top = ui.NodeOf(u.messages).Content() })
+	row := func(i int) (int, int) { return top.X + 20, top.Y + 1 + i }
+	x, y := row(0)
+	driver.Click(x, y)
+	x, y = row(2)
+	clickWith(driver, x, y, input.Ctrl)
+	wait(t, driver, func() bool { return len(u.picked) == 2 && u.picked[1] == u.rows[2].ID })
+	driver.Press("ctrl+space") // the current row, 2, unselected
+	wait(t, driver, func() bool { return len(u.picked) == 1 && u.picked[0] == u.rows[0].ID })
+	x, y = row(3)
+	clickWith(driver, x, y, input.Shift) // from the anchor, 2
+	wait(t, driver, func() bool { return len(u.picked) == 2 && u.picked[1] == u.rows[3].ID })
+	if got := u.cards.SelectedRows(); !slices.Equal(got, []int{2, 3}) {
+		t.Errorf("the cards keep %v, want the table's [2 3]", got)
+	}
+	driver.Press("up")
+	wait(t, driver, func() bool { return len(u.picked) == 1 && u.picked[0] == u.rows[2].ID })
 	driver.Press("ctrl+a")
 	wait(t, driver, func() bool { return len(u.picked) == len(u.rows) && len(u.rows) > 2 })
+}
+
+// clickWith clicks x, y with modifiers held.
+func clickWith(driver *uitest.Driver, x, y int, modifiers input.Modifiers) {
+	driver.Feed(input.Mouse{Column: x, Row: y, Button: input.MouseLeft, Action: input.MousePress, Modifiers: modifiers},
+		input.Mouse{Column: x, Row: y, Button: input.MouseLeft, Action: input.MouseRelease, Modifiers: modifiers})
 }
 
 // TestWritingAndSending: c opens Write; Ctrl+Enter sends (the demo files

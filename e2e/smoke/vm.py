@@ -14,6 +14,7 @@ screen and keeps its first size.
 """
 
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -494,6 +495,17 @@ def smoke(s):
         tui.shot("read")
         tui.key("w", mods=["ctrl"])
         s.wait("the list", lambda: "Folders" in tui.screen_text(), timeout=10)
+    with s.step("TUI: the window's extended selection, the list's own: Shift+Down selects the next too, Home one alone, Ctrl+A every message"):
+        selected = lambda: [int(w) for w in re.findall(r"(\d+) selected", tui.screen_text())]
+        shown = lambda: [int(w) for w in re.findall(r"(\d+) shown", tui.screen_text())]
+        tui.key("Home")
+        tui.key("Down", mods=["shift"])
+        s.wait("two selected", lambda: selected() == [2], timeout=10, seen=lambda: tui.screen_text()[-400:])
+        tui.shot("selected")
+        tui.key("Home")
+        s.wait("one alone", lambda: not selected(), timeout=10, seen=lambda: tui.screen_text()[-400:])
+        tui.key("a", mods=["ctrl"])
+        s.wait("every message selected", lambda: selected() and selected() == shown(), timeout=10, seen=lambda: tui.screen_text()[-400:])
     with s.step("TUI: r replies; Ctrl+Enter sends it"):
         tui.key("Home")
         tui.key("r")
