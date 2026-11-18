@@ -1,14 +1,16 @@
 package mailui
 
 import (
+	"github.com/codemodify/comms-mail/internal/educate"
+
 	"math"
 	"strconv"
 
-	"goframework.io/desktop-ui-widgets"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
-	"goframework.io/graphics-paint2d"
+	paint2d "goframework.io/graphics-paint2d"
 )
 
 // Settings › Security › Educate: email security, step by step, as a
@@ -18,18 +20,17 @@ import (
 // what does what. A standard is the same tag everywhere, so the picture
 // and the words read together.
 
-// step is one of the picture's numbered steps. tags are the standards it
-// uses, each named in its points, in groups: a group of more than one is
-// alternatives, either one doing the job — drawn across the step's line in
-// the picture, and joined by "or" under it.
+// The steps, the problems and the ports are internal/educate's, shared
+// with the terminal and the web page; here, as this file draws them.
+
+// step is one of the picture's numbered steps (educate.Step).
 type step struct {
 	title  string
 	points []point
 	tags   [][]string
 }
 
-// point is one of a step's points, a few words of what does what, and its
-// sub-points: the detail that clears up what it could be taken to mean.
+// point is one of a step's points and its sub-points (educate.Point).
 type point struct {
 	text string
 	sub  []string
@@ -41,449 +42,58 @@ func pt(text string, sub ...string) point { return point{text, sub} }
 // alt is a group of alternatives; one is a group of one.
 func alt(names ...string) []string { return names }
 
-func one(names ...string) [][]string {
-	out := make([][]string, len(names))
-	for i, n := range names {
-		out[i] = []string{n}
-	}
-	return out
-}
+func one(names ...string) [][]string { return educate.One(names...) }
 
-// e2eTags are the standards from YOU to TARGET, past every server: for
-// signing, and for encrypting.
-var e2eTags = [][]string{alt("OpenPGP", "S/MIME")}
+var e2eTags = educate.E2ETags
 
-// What YOU do, by what is done: sign, encrypt, and what either brings.
-var (
-	signPoints = []point{
-		pt("Your private key signs it",
-			"A hash of the message, signed with that key",
-			"Anyone checks it with your public key",
-			"Any change after signing breaks it"),
-	}
-	encryptPoints = []point{
-		pt("A fresh session key encrypts it",
-			"A random AES key, for this message only",
-			"Not derived from any public key",
-			"Encrypts the whole message once: fast"),
-		pt("The session key is encrypted with TARGET's public key",
-			"Only TARGET's private key can decrypt it",
-			"A second copy, with your public key: for Sent",
-			"Both copies travel with the message"),
-		pt("How, depends on the kind of TARGET's key",
-			"Public keys are RSA, or elliptic curve",
-			"Keys comms-mail makes for OpenPGP: elliptic curve (X25519)",
-			"Most S/MIME certificates: RSA",
-			"RSA: encrypts the session key directly",
-			"Elliptic curve: a shared secret instead (ECDH)",
-			"A one-time key pair is made for this",
-			"One-time private key with TARGET's public key: shared secret",
-			"A key from that secret encrypts the session key",
-			"The one-time public key travels with the message",
-			"TARGET rebuilds the secret with its private key"),
-	}
-	keyPoints = []point{
-		pt("OpenPGP: your own keys, trusted by fingerprint",
-			"Fingerprint: a hash of the public key",
-			"Compare it with the owner another way"),
-		pt("S/MIME: certificates from an authority",
-			"The authority vouches the key is the address's"),
-	}
-	hiddenPoints = []point{
-		pt("The subject is encrypted too; outside shows \"...\""),
-		pt("Still visible: sender, recipients, date, size"),
-		pt("No forward secrecy: a stolen key decrypts old mail",
-			"TARGET's key is long-term; TLS keys are thrown away"),
-	}
-)
-
-// lesson is the message and the road Educate explains: what YOU do to
-// the message, whether its connections use TLS, and what the domains on
-// the way publish and do.
+// lesson is the message and the road Educate explains (educate.Lesson).
 type lesson struct {
 	signed, encrypted, tls bool
 	mx, spf, dkim, dmarc   bool
 	mtaSTS, dane           bool
 }
 
-// firstLesson is the one shown first: nothing done to the message, no
-// TLS, and the domains doing all they can — turned off one by one to see
-// what each is for.
-var firstLesson = lesson{mx: true, spf: true, dkim: true, dmarc: true, mtaSTS: true, dane: true}
+func (l lesson) shared() educate.Lesson {
+	return educate.Lesson{Signed: l.signed, Encrypted: l.encrypted, TLS: l.tls, MX: l.mx, SPF: l.spf, DKIM: l.dkim, DMARC: l.dmarc, MTASTS: l.mtaSTS, DANE: l.dane}
+}
 
-// scenarioSteps are the eight steps of l's message: what is done, and
-// what follows from what is not. A protocol's tag has what it runs over,
-// and its default port: SMTP:TCP:25, SMTP:TLS:TCP:465,
-// SMTP:STARTTLS:TCP:587, DNS:UDP:53.
+// firstLesson is the one shown first (educate.FirstLesson).
+var firstLesson = func() lesson {
+	f := educate.FirstLesson
+	return lesson{f.Signed, f.Encrypted, f.TLS, f.MX, f.SPF, f.DKIM, f.DMARC, f.MTASTS, f.DANE}
+}()
+
+func stepOf(s educate.Step) step {
+	out := step{title: s.Title, tags: s.Tags}
+	for _, p := range s.Points {
+		out.points = append(out.points, point{p.Text, p.Sub})
+	}
+	return out
+}
+
 func scenarioSteps(l lesson) []step {
-	return []step{youStep(l.signed, l.encrypted), submitStep(l.tls), domainStep(l), relayStep(l),
-		checkStep(l), fetchStep(l.tls), targetStep(l.signed, l.encrypted), throughStep(l)}
+	var out []step
+	for _, s := range educate.Steps(l.shared()) {
+		out = append(out, stepOf(s))
+	}
+	return out
 }
 
-// domainStep is 3: YOUR SERVER signs it, with DKIM, and finds TARGET
-// SERVER, by its MX record.
-func domainStep(l lesson) step {
-	title := "YOUR SERVER finds TARGET SERVER"
-	points := []point{pt("It asks DNS over UDP, port 53",
-		"Big answers, such as DNSSEC's, over TCP")}
-	tags := [][]string{alt(dnsName)}
-	if l.dkim {
-		title = "YOUR SERVER signs it and finds TARGET SERVER"
-		points = append(points,
-			pt("DKIM signs body and headers, for your domain",
-				"With the domain's key, kept on the server",
-				"Not your personal key: it proves the domain"),
-			pt("Its public key is in your domain's DNS",
-				"At selector._domainkey.yourdomain"))
-		tags = append(tags, alt("DKIM"))
-	} else {
-		points = append(points, pt("No DKIM: your server adds no domain signature",
-			"Nothing proves it left your domain unchanged"))
-	}
-	if l.mx {
-		points = append(points, pt("The MX record in DNS names TARGET SERVER"))
-		tags = append(tags, alt("MX"))
-	} else {
-		points = append(points, pt("No MX record: the domain's own address is used",
-			"Its A or AAAA record in DNS",
-			"Neither there: the mail cannot be delivered"))
-	}
-	return step{title, points, tags}
-}
+func throughStep(l lesson) step { return stepOf(educate.ThroughStep(l.shared())) }
+func relayStep(l lesson) step   { return stepOf(educate.RelayStep(l.shared())) }
+func submitStep(tls bool) step  { return stepOf(educate.SubmitStep(tls)) }
+func fetchStep(tls bool) step   { return stepOf(educate.FetchStep(tls)) }
 
-// throughStep is 8: what gets through anyway, and what catches it.
-func throughStep(l lesson) step {
-	points := []point{
-		pt("acrne.com, posing as your acme.com",
-			"\"rn\" reads as \"m\""),
-		pt("Its own SPF, DKIM and DMARC: all pass",
-			"The attacker owns that domain",
-			"They prove the domain, not the person"),
-		pt("A real account, broken into: passes too"),
-	}
-	if !l.dmarc {
-		points = append(points, pt("Without DMARC: your exact domain, forged",
-			"From: you@yourdomain, sent by anyone"))
-	}
-	// What catches it.
-	sign := pt("Your OpenPGP or S/MIME signature proves you",
-		"Verified with a key TARGET knows is yours",
-		"A look-alike has no such key",
-		"Nor a broken-into mailbox: your key is not there")
-	if l.signed {
-		sign.sub = append(sign.sub, "Yours are signed: an unsigned one stands out")
-	} else {
-		sign.sub = append(sign.sub, "Yours are not signed: nothing tells them apart")
-	}
-	points = append(points, sign,
-		pt("comms-mail warns of a look-alike domain",
-			"One close to a domain you write to",
-			"Or in letters of another alphabet"),
-		pt("BIMI: a brand's verified logo by its mail",
-			"Only with DMARC enforced and a mark certificate",
-			"A look-alike gets none; not all apps show it"),
-		pt("Confirm payment changes another way",
-			"A number you already have, not the mail's"),
-		pt("Distrust attachments and links you did not expect"))
-	return step{"What gets through, and what catches it", points,
-		[][]string{alt("SPF"), alt("DKIM"), alt("DMARC"), alt("OpenPGP", "S/MIME"), alt("BIMI")}}
-}
-
-// submitStep is 2: comms-mail hands it to YOUR SERVER.
-func submitStep(tls bool) step {
-	if !tls {
-		return step{"comms-mail hands it to YOUR SERVER", []point{
-			pt("First, DNS gives YOUR SERVER's address",
-				"A forged answer leads elsewhere, unnoticed"),
-			pt("SMTP in the clear: TCP port 587, or 25"),
-			pt("Anyone on the network can read and change it"),
-			pt("Signs in: password, or OAuth token",
-				"In the clear: anyone on the network sees it"),
-			pt("comms-mail does this only when set up to"),
-			pt("SMTP hands the message over",
-				"First who from and who to, then the message"),
-		}, [][]string{alt("SMTP:TCP:587", "SMTP:TCP:25"), alt("Password", "OAuth")}}
-	}
-	return step{"comms-mail hands it to YOUR SERVER", []point{
-		pt("First, DNS gives YOUR SERVER's address",
-			"A forged answer fails the certificate check"),
-		pt("SMTP inside TLS from the start: TCP port 465"),
-		pt("Or SMTP with STARTTLS: TCP port 587",
-			"Starts plain, then upgrades to TLS",
-			"No upgrade offered: comms-mail does not send"),
-		pt("The server's certificate is checked",
-			"Issued by an authority, for that server's name"),
-		pt("Signs in: password, or OAuth token"),
-		pt("OAuth: scoped, revocable, no password",
-			"You sign in on the provider's own page",
-			"comms-mail gets a token for mail only"),
-		pt("SMTP hands the message over",
-			"First who from and who to, then the message"),
-	}, [][]string{alt("SMTP:TLS:TCP:465", "SMTP:STARTTLS:TCP:587"), alt("Password", "OAuth")}}
-}
-
-// fetchStep is 6: TARGET fetches it.
-func fetchStep(tls bool) step {
-	if !tls {
-		return step{"TARGET fetches it", []point{
-			pt("First, DNS gives TARGET SERVER's address",
-				"A forged answer leads elsewhere, unnoticed"),
-			pt("IMAP (TCP 143): stays on the server, synced"),
-			pt("POP3 (TCP 110): downloaded to one device"),
-			pt("In the clear: the sign-in and the message",
-				"Anyone on the network can read them"),
-		}, [][]string{alt("IMAP:TCP:143", "POP3:TCP:110")}}
-	}
-	return step{"TARGET fetches it", []point{
-		pt("First, DNS gives TARGET SERVER's address",
-			"A forged answer fails the certificate check"),
-		pt("Signs in, over TLS"),
-		pt("IMAP (TCP 993): stays on the server, synced"),
-		pt("POP3 (TCP 995): downloaded to one device"),
-		pt("Or STARTTLS: IMAP on TCP 143, POP3 on 110",
-			"Starts plain, then upgrades to TLS"),
-	}, [][]string{alt("IMAP:TLS:TCP:993", "IMAP:STARTTLS:TCP:143", "POP3:TLS:TCP:995", "POP3:STARTTLS:TCP:110")}}
-}
-
-// youStep is 1: what YOU do to it.
-func youStep(signed, encrypted bool) step {
-	var points []point
-	title := "YOU send it as written"
-	switch {
-	case signed && encrypted:
-		title = "YOU sign and encrypt it"
-	case signed:
-		title = "YOU sign it"
-	case encrypted:
-		title = "YOU encrypt it"
-	}
-	if signed {
-		points = append(points, signPoints...)
-	}
-	if encrypted {
-		points = append(points, encryptPoints...)
-	}
-	if signed || encrypted {
-		points = append(points, keyPoints...)
-	}
-	if encrypted {
-		points = append(points, hiddenPoints...)
-	} else {
-		points = append(points, pt("Every server it passes can read it"))
-	}
-	if !signed && !encrypted {
-		return step{title, append([]point{pt("Headers, body and attachments, as written")}, points...), nil}
-	}
-	return step{title, points, e2eTags}
-}
-
-// relayStep is 4: server to server — encrypted with STARTTLS when the
-// servers use TLS, and that a must with MTA-STS or DANE.
-func relayStep(l lesson) step {
-	last := pt("Each server reads the message")
-	if l.tls {
-		last.sub = []string{"TLS encrypts the connection, not the stored mail"}
-	}
-	if l.encrypted {
-		last = pt("Each server has the message, still encrypted",
-			"Step 1's encryption keeps what it says hidden")
-		if l.tls {
-			last.sub = append([]string{"TLS encrypts the connection, not the stored mail"}, last.sub...)
-		}
-	}
-	if !l.tls {
-		return step{"Server to server", []point{
-			pt("SMTP, on TCP port 25"),
-			pt("In the clear: anyone on the way reads it"),
-			last,
-		}, [][]string{alt("SMTP:TCP:25")}}
-	}
-	points := []point{
-		pt("SMTP, on TCP port 25"),
-		pt("STARTTLS encrypts, if both offer it",
-			"Often without checking the certificate"),
-	}
-	var must []string
-	if l.mtaSTS || l.dane {
-		points = append(points, pt("An attacker stripping the offer stops the mail",
-			"It does not go on unencrypted"))
-	} else {
-		points = append(points, pt("An attacker in between can strip the offer",
-			"The mail then goes on unencrypted",
-			"Nothing here makes TLS a must"))
-	}
-	if l.mtaSTS {
-		points = append(points, pt("MTA-STS: a policy over HTTPS makes TLS a must",
-			"Published at mta-sts.domain, kept by senders"))
-		must = append(must, "MTA-STS")
-	}
-	if l.dane {
-		dane := pt("DANE: the certificate pinned in DNSSEC",
-			"TLSA records, in signed DNS")
-		if l.mtaSTS {
-			dane.sub = append(dane.sub, "With both, a sender that knows DANE uses it")
-		}
-		points = append(points, dane)
-		must = append(must, "DANE")
-	}
-	tags := [][]string{alt("SMTP:STARTTLS:TCP:25")}
-	if len(must) > 0 {
-		tags = append(tags, must)
-	}
-	return step{"Server to server", append(points, last), tags}
-}
-
-// checkStep is 5: TARGET SERVER checks the sender — with what your
-// domain publishes — and keeps the message.
-func checkStep(l lesson) step {
-	var points []point
-	var tags [][]string
-	if l.spf {
-		points = append(points, pt("SPF: is the sending server on the domain's list?",
-			"Checks the bounce address, not the visible From",
-			"Fails when mail is forwarded"))
-		tags = append(tags, alt("SPF"))
-	} else {
-		points = append(points, pt("No SPF: no list of your domain's servers",
-			"The check finds none: it proves nothing"))
-	}
-	if l.dkim {
-		points = append(points, pt("DKIM: does the signature verify, unchanged?",
-			"Survives forwarding; mailing lists can break it"))
-		tags = append(tags, alt("DKIM"))
-	} else {
-		points = append(points, pt("No DKIM signature to check",
-			"Nothing shows the message arrived unchanged"))
-	}
-	switch {
-	case l.dmarc && !l.spf && !l.dkim:
-		points = append(points, pt("DMARC, with neither SPF nor DKIM: all fails",
-			"Even your own mail fails it",
-			"Quarantine or reject: none of it arrives"))
-		tags = append(tags, alt("DMARC"))
-	case l.dmarc:
-		pass := pt("DMARC: does one pass for the visible From?",
-			"Aligned: the domain that passed is From's")
-		if !l.dkim {
-			pass.sub = append(pass.sub, "Only SPF can pass it: forwarding breaks that")
-		}
-		if !l.spf {
-			pass.sub = append(pass.sub, "Only DKIM can pass it")
-		}
-		points = append(points, pass, pt("DMARC, failing: none, quarantine or reject",
-			"The domain's owner chooses, in its DNS"))
-		tags = append(tags, alt("DMARC"))
-	default:
-		points = append(points, pt("No DMARC: nothing ties SPF, DKIM to From",
-			"A forged From with your domain may pass",
-			"TARGET SERVER falls back to its own guesses"))
-	}
-	stored := "As it came: readable by TARGET's provider"
-	if l.encrypted {
-		stored = "As it came: what it says stays encrypted"
-	}
-	points = append(points,
-		pt("ARC: keeps results through forwarders"),
-		pt("The verdict goes into Authentication-Results"),
-		pt("Spam and malware filtered, then stored", stored))
-	return step{"TARGET SERVER checks the sender", points, append(tags, alt("ARC"))}
-}
-
-// targetStep is 7: what TARGET's app does with it.
-func targetStep(signed, encrypted bool) step {
-	title := "TARGET opens it"
-	switch {
-	case signed && encrypted:
-		title = "TARGET decrypts, verifies and opens it"
-	case signed:
-		title = "TARGET verifies and opens it"
-	case encrypted:
-		title = "TARGET decrypts and opens it"
-	}
-	points := []point{
-		pt("Trusts only its own provider's verdict",
-			"The topmost Authentication-Results",
-			"Senders can forge the ones under it"),
-		pt("Warns when a check failed"),
-	}
-	if encrypted {
-		decrypt := pt("TARGET's private OpenPGP or S/MIME key decrypts it",
-			"It decrypts the session key; that decrypts the message")
-		if !signed {
-			decrypt.sub = append(decrypt.sub, "Shows it was for TARGET; not who sent it")
-		}
-		points = append(points, decrypt)
-	}
-	if signed {
-		points = append(points,
-			pt("Verifies the OpenPGP or S/MIME signature",
-				"With the sender's public key"),
-			pt("The signer must be the From address",
-				"Else anyone's valid signature would pass"))
-	}
-	points = append(points,
-		pt("comms-mail flags look-alikes and false names"),
-		pt("Remote images blocked: they report opens",
-			"Loading one tells when, from where, with what"))
-	var tags [][]string
-	if signed || encrypted {
-		tags = e2eTags
-	}
-	return step{title, points, tags}
-}
-
-// problem is what goes wrong on a lesson's road, in a few words, and
-// what follows.
+// problem is what goes wrong on a lesson's road (educate.Problem).
 type problem struct {
 	text string
 	sub  []string
 }
 
-// problems are what goes wrong with what l leaves out — the picture
-// shows where, in red — on the road's order: the message, the
-// connections, the domains. None, and nothing on the way reads or changes
-// the message.
 func problems(l lesson) []problem {
 	var out []problem
-	add := func(text string, sub ...string) { out = append(out, problem{text, sub}) }
-	if !l.signed {
-		add("Not signed: nothing proves you wrote it",
-			"A look-alike passes as you: step 8")
-	}
-	if !l.encrypted {
-		add("Not encrypted: every server on the way reads it",
-			"Stored readable at both providers")
-	}
-	if !l.tls {
-		add("No TLS: anyone on the network reads it",
-			"Your password or sign-in token too",
-			"The red lines: connections in the clear")
-	} else if !l.mtaSTS && !l.dane {
-		add("Between servers, TLS can be stripped",
-			"An attacker in between makes it plain")
-	}
-	if !l.mx {
-		add("No MX: YOUR SERVER cannot look TARGET SERVER up",
-			"It tries the domain's own address (A or AAAA)",
-			"None there: the mail bounces back to you")
-	}
-	if !l.spf {
-		add("No SPF: nothing lists your domain's servers",
-			"Any server can claim to send for it")
-	}
-	if !l.dkim {
-		add("No DKIM: nothing shows it arrived unchanged",
-			"Forwarded mail loses all proof")
-	}
-	switch {
-	case l.dmarc && !l.spf && !l.dkim:
-		add("DMARC fails it: TARGET SERVER rejects it",
-			"TARGET never gets it, nor your domain's other mail")
-	case l.dmarc && !l.dkim:
-		add("DMARC rests on SPF: forwarded mail fails it")
-	case !l.dmarc:
-		add("No DMARC: your exact domain can be forged",
-			"TARGET SERVER only guesses")
+	for _, p := range educate.Problems(l.shared()) {
+		out = append(out, problem{p.Text, p.Sub})
 	}
 	return out
 }
@@ -606,34 +216,19 @@ func educateSection() widget.Component {
 	return newEducatePage(widgets.NewColumn(scene, key).WithGap(10), ticks, side, stepTabs, portList(), scene)
 }
 
-// port is a port email uses, by its tag, and how it came to be: a few
-// words a line, the year first.
+// port is a port email uses (educate.Port).
 type port struct {
 	tag  string
 	says []string
 }
 
-// ports are email's ports: SMTP's, IMAP's, POP3's, and DNS's and HTTPS's,
-// which mail asks on the way.
-var ports = []port{
-	{"SMTP:TCP:25", []string{"1982: server to server", "No encryption, no sign-in"}},
-	{"SMTP:STARTTLS:TCP:25", []string{"1999: upgrades to TLS, starts in the clear",
-		"Anyone in between can strip the upgrade", "2015 DANE, 2018 MTA-STS: TLS a must"}},
-	{"SMTP:TCP:587", []string{"1998: apps hand mail in here, signed in", "Port 25 left to servers"}},
-	{"SMTP:STARTTLS:TCP:587", []string{"1999: upgrades to TLS, starts in the clear",
-		"The app must insist on it: comms-mail does", "MTA-STS and DANE are for port 25 only"}},
-	{"SMTP:TLS:TCP:465", []string{"1997: SMTP over SSL, withdrawn in 1998", "Kept in use anyway",
-		"2018: official again, TLS from the start", "Preferred over STARTTLS"}},
-	{"IMAP:TCP:143", []string{"1988: mail kept on the server", "In the clear"}},
-	{"IMAP:STARTTLS:TCP:143", []string{"1999: upgrades to TLS, starts in the clear"}},
-	{"IMAP:TLS:TCP:993", []string{"Late 1990s: TLS from the start", "2018: preferred over STARTTLS"}},
-	{"POP3:TCP:110", []string{"1988: mail downloaded to one device", "In the clear"}},
-	{"POP3:STARTTLS:TCP:110", []string{"1999: upgrades to TLS, starts in the clear"}},
-	{"POP3:TLS:TCP:995", []string{"Late 1990s: TLS from the start", "2018: preferred over STARTTLS"}},
-	{"DNS:UDP:53", []string{"1987: answers in the clear, unsigned", "A forged one sends mail astray",
-		"2005: DNSSEC signs them; DANE needs it"}},
-	{"HTTPS:TLS:TCP:443", []string{"2018: MTA-STS's policy is published here", "OAuth's sign-in page too"}},
-}
+var ports = func() []port {
+	var out []port
+	for _, p := range educate.Ports {
+		out = append(out, port{p.Tag, p.Says})
+	}
+	return out
+}()
 
 // portList is the ports, each its tag and how it came to be.
 func portList() widget.Component {

@@ -5,9 +5,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/codemodify/comms-mail/internal/mailwords"
 	"github.com/codemodify/comms-mail/mailcore"
-	"goframework.io/desktop-ui"
-	"goframework.io/desktop-ui-widgets"
+	ui "goframework.io/desktop-ui"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
 )
@@ -43,17 +44,7 @@ type importSection struct {
 	filters   *widgets.Checkbox
 }
 
-// importOutcome is what the Import button did.
-type importOutcome struct {
-	accounts int
-	errs     []string
-	didMail  bool
-	mail     mailcore.ImportResult
-	mailErr  error
-	people   int // contacts new to the address book
-	peopleOK bool
-	filters  *mailcore.FilterImport
-}
+type importOutcome = mailwords.ImportOutcome
 
 // openImportWindow lists what each client offers — its account settings and
 // its on-disk mail, each behind its own checkbox — and lets the user add a
@@ -203,30 +194,30 @@ func openImportWindow(a *ui.Application, cli *mailcore.Client, sources []mailcor
 			var r importOutcome
 			for _, acc := range accounts {
 				if _, err := cli.PutAccount(acc); err != nil {
-					r.errs = append(r.errs, acc.Address+": "+err.Error())
+					r.Errs = append(r.Errs, acc.Address+": "+err.Error())
 					continue
 				}
-				r.accounts++
+				r.Accounts++
 			}
 			if len(stores) > 0 {
-				r.didMail = true
-				r.mail, r.mailErr = cli.ImportMail(stores)
+				r.DidMail = true
+				r.Mail, r.MailErr = cli.ImportMail(stores)
 			}
 			if len(people) > 0 {
 				n, err := cli.ImportContacts(people)
 				if err != nil {
-					r.errs = append(r.errs, "Contacts: "+err.Error())
+					r.Errs = append(r.Errs, "Contacts: "+err.Error())
 				} else {
-					r.people, r.peopleOK = n, true
+					r.People, r.PeopleOK = n, true
 				}
 			}
 			// After the accounts: each filter finds its account by server.
 			if len(filters) > 0 {
 				res, err := cli.ImportFilters(filters)
 				if err != nil {
-					r.errs = append(r.errs, "Filters: "+err.Error())
+					r.Errs = append(r.Errs, "Filters: "+err.Error())
 				} else {
-					r.filters = &res
+					r.Filters = &res
 				}
 			}
 			return r, nil
@@ -253,59 +244,11 @@ func openImportWindow(a *ui.Application, cli *mailcore.Client, sources []mailcor
 	return win
 }
 
-// importSummary says what an import did, for the closing message.
-func importSummary(r importOutcome) string {
-	var b strings.Builder
-	if r.accounts > 0 {
-		fmt.Fprintf(&b, "Added %d account(s) — set a password for each in Accounts (or sign in).\n", r.accounts)
-	}
-	if r.didMail {
-		if r.mailErr != nil {
-			fmt.Fprintf(&b, "Emails: %s\n", r.mailErr)
-		} else {
-			fmt.Fprintf(&b, "Imported %d message(s) into %d folder(s) under “%s”.\n", r.mail.Messages, r.mail.Folders, mailcore.LocalAccountName)
-		}
-	}
-	if r.peopleOK {
-		fmt.Fprintf(&b, "Added %d contact(s) to the address book (the rest it already had).\n", r.people)
-	}
-	if f := r.filters; f != nil {
-		fmt.Fprintf(&b, "Added %d filter(s) as rules (the Filters tab in Settings).\n", f.Added)
-		for _, s := range f.Skipped {
-			fmt.Fprintf(&b, "Not imported: %s.\n", s)
-		}
-	}
-	for _, e := range r.errs {
-		fmt.Fprintf(&b, "%s\n", e)
-	}
-	return strings.TrimSpace(b.String())
-}
+func importSummary(r importOutcome) string { return mailwords.ImportSummary(r) }
 
-// accountLine is one account in the import list: address, protocol, host.
-func accountLine(a mailcore.AccountConfig) string {
-	in, proto := a.IMAP, "IMAP"
-	if a.Protocol == mailcore.ProtoPOP3 {
-		in, proto = a.POP, "POP3"
-	}
-	line := fmt.Sprintf("%s  ·  %s %s", a.Address, proto, in.Host)
-	if a.Provider != "" {
-		line += "  ·  sign in with " + a.Provider
-	}
-	return line
-}
+func accountLine(a mailcore.AccountConfig) string { return mailwords.AccountLine(a) }
 
-// storeList names the folders an Emails checkbox covers, up to max.
-func storeList(st []mailcore.LocalMailStore, max int) string {
-	var names []string
-	for i, s := range st {
-		if i == max {
-			names = append(names, fmt.Sprintf("… and %d more", len(st)-max))
-			break
-		}
-		names = append(names, s.Name+"  ("+s.Kind+")")
-	}
-	return strings.Join(names, "\n")
-}
+func storeList(st []mailcore.LocalMailStore, max int) string { return mailwords.StoreList(st, max) }
 
 func indent(c widget.Component) widget.Component {
 	p := widgets.NewPad(0, c)
@@ -320,10 +263,4 @@ func wrapLabel(text string) *widgets.Label {
 	return l
 }
 
-func filterCount(sets []mailcore.FilterSet) int {
-	n := 0
-	for _, s := range sets {
-		n += len(s.Filters)
-	}
-	return n
-}
+func filterCount(sets []mailcore.FilterSet) int { return mailwords.FilterCount(sets) }
