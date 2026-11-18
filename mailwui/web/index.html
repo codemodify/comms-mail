@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,109 +11,184 @@
 <body>
   <a class="skip" href="#list">Skip to the messages</a>
   <header class="bar">
-    <h1 class="app">Mail</h1>
-    <form id="search-form" role="search" class="search">
-      <label class="sr" for="search">Search</label>
-      <input type="search" id="search" placeholder="Search this folder  ( / )" autocomplete="off" spellcheck="false">
-      <label class="check small"><input type="checkbox" id="search-all"> every folder</label>
-    </form>
     <nav class="actions" aria-label="Mail">
-      <button type="button" class="primary" id="act-write" title="Write a message (m)">Write</button>
-      <button type="button" class="quiet" id="act-fetch" title="Get messages ($)">Get messages</button>
-      <button type="button" class="quiet" id="act-accounts" title="Accounts (A)" aria-haspopup="dialog">Accounts</button>
-      <button type="button" class="quiet" id="act-help" title="Keyboard shortcuts (?)" aria-haspopup="dialog">Help</button>
+      <button type="button" class="quiet icon" id="act-menu" aria-label="Menu" aria-haspopup="menu" title="Menu (F10)">☰</button>
+      <button type="button" class="quiet icon" id="act-fetch" aria-label="Fetch new messages for this account" title="Fetch new messages for this account">⤓</button>
+      <button type="button" class="quiet icon" id="act-write" aria-label="Write a new message" title="Write a new message">✎</button>
+      <button type="button" class="quiet icon" id="act-search" aria-label="Search (Ctrl+F)" title="Search (Ctrl+F)" aria-pressed="false" aria-haspopup="dialog">⌕</button>
     </nav>
+    <div id="tabs" role="tablist" aria-label="Tabs" class="tabs"></div>
   </header>
 
-  <main>
+  <main id="main">
     <nav class="side" aria-label="Folders">
       <ul id="folders" role="tree" aria-label="Folders" tabindex="0"></ul>
-      <button type="button" class="quiet" id="act-folder" aria-haspopup="dialog" title="The folder: mark it read, a new folder, rename, delete, compact">Folder…</button>
+      <ul id="outbox" role="tree" aria-label="Outbox" class="outbox" hidden></ul>
     </nav>
 
     <section class="list" aria-labelledby="list-title">
-      <h2 id="list-title" class="heading">Messages</h2>
-      <ul id="list" role="listbox" aria-labelledby="list-title" tabindex="0"></ul>
+      <h2 id="list-title" class="sr">Messages</h2>
+      <div class="cols" id="list-head" role="row"></div>
+      <ul id="list" role="listbox" aria-labelledby="list-title" aria-multiselectable="true" tabindex="0"></ul>
       <p class="empty" id="list-empty" hidden>No messages here.</p>
       <div class="undo" id="undo" role="status" hidden>
         <span id="undo-text"></span>
-        <button type="button" id="undo-button" title="Undo (u)">Undo</button>
+        <button type="button" id="undo-button" title="Undo (Ctrl+Z)">Undo</button>
       </div>
     </section>
 
-    <article class="reader" id="reader" aria-labelledby="r-subject" tabindex="-1">
-      <div class="placeholder" id="r-none">Choose a message to read it.</div>
-      <div id="r-some" hidden>
-        <div class="tools" role="toolbar" aria-label="This message">
-          <button type="button" id="r-reply" title="Reply (r)">Reply</button>
-          <button type="button" id="r-replyall" title="Reply to all (R)">Reply all</button>
-          <button type="button" id="r-forward" title="Forward (f)">Forward</button>
-          <button type="button" id="r-archive" title="Archive (a)">Archive</button>
-          <button type="button" id="r-junk" title="Junk (!)">Junk</button>
-          <button type="button" id="r-move" title="Move to a folder (s)">Move…</button>
-          <button type="button" id="r-delete" title="Delete (d)">Delete</button>
-          <button type="button" id="r-star" title="Star (F)" aria-pressed="false">Star</button>
-          <button type="button" id="r-unread" title="Mark unread (N)">Unread</button>
-          <button type="button" id="r-mute" title="Mute the thread">Mute thread</button>
-          <button type="button" id="r-vip" title="Add the sender to VIP">Add sender to VIP</button>
-          <button type="button" id="r-source" title="Message Source (Ctrl+U)" aria-haspopup="dialog">Source</button>
+    <article class="reader" id="reader" aria-label="The message" tabindex="-1">
+      <div role="tablist" class="rtabs" id="r-tabs" aria-label="The message's tabs">
+        <button type="button" role="tab" id="r-tab-message" aria-controls="r-pane-message" aria-selected="true">Message</button>
+        <button type="button" role="tab" id="r-tab-security" aria-controls="r-pane-security" aria-selected="false">Security</button>
+        <button type="button" role="tab" id="r-tab-source" aria-controls="r-pane-source" aria-selected="false">Source</button>
+        <button type="button" role="tab" id="r-tab-markdown" aria-controls="r-pane-markdown" aria-selected="false">Markdown</button>
+      </div>
+      <div role="tabpanel" id="r-pane-message" aria-labelledby="r-tab-message" class="pane">
+        <div class="head">
+          <h2 id="r-subject">No message selected</h2>
+          <p id="r-from" class="line"></p>
+          <div id="r-chips" class="chips" hidden></div>
+          <ul id="r-notes" class="lines" hidden></ul>
+          <p id="r-to" class="line"></p>
+          <p id="r-cc" class="line" hidden></p>
+          <p id="r-date" class="line"></p>
+          <p id="r-extra" class="line"></p>
+          <ul id="r-crypto" class="lines" hidden></ul>
+          <div class="buttons-row" id="r-unlocks" hidden>
+            <button type="button" id="r-unlock">Unlock secretvault…</button>
+            <button type="button" id="r-unlock-keys">Unlock your keys…</button>
+          </div>
+          <section id="r-invite" class="invite" aria-label="Calendar invitation" hidden>
+            <p id="i-what" class="title"></p>
+            <p id="i-when" class="pre"></p>
+            <p id="i-who" class="pre"></p>
+            <div id="i-opts">
+              <label class="check"><input type="checkbox" id="i-tell" checked> Tell the organizer</label>
+              <span id="i-as-row"><label for="i-as">Answer as</label> <select id="i-as"></select></span>
+              <input type="text" id="i-note" placeholder="Add a note (optional)" aria-label="Add a note (optional)">
+            </div>
+            <p id="i-state"></p>
+            <div class="buttons-row" id="i-buttons">
+              <button type="button" id="i-yes" title="Accept">Yes</button>
+              <button type="button" id="i-maybe" title="Accept tentatively">Maybe</button>
+              <button type="button" id="i-no" title="Decline">No</button>
+              <button type="button" id="i-decline-counter">Decline Proposal</button>
+            </div>
+            <div class="buttons-row">
+              <button type="button" id="i-calendar" title="Hand the event to your calendar application">Open in Calendar</button>
+              <button type="button" id="i-more">Less</button>
+            </div>
+          </section>
+          <div class="buttons-row" id="r-actions" hidden>
+            <button type="button" id="r-att-open" title="Open the selected attachment">Open</button>
+            <button type="button" id="r-att-save" title="Save the selected attachment as…">Save</button>
+            <button type="button" id="r-att-all" title="Save every attachment">Save All</button>
+            <button type="button" id="r-open-html" title="Open the message as it was sent, in a tab of your browser. Its remote images are fetched by comms-maild; scripts are blocked.">Open HTML</button>
+          </div>
+          <ul class="attachments" id="r-attachments" role="listbox" aria-label="Attachments" hidden></ul>
+          <p class="retry" id="r-retry" hidden><button type="button" id="r-retry-button">Retry</button></p>
         </div>
-        <h2 id="r-subject"></h2>
-        <dl class="headers" id="r-headers"></dl>
-        <p class="warning" id="r-warning" hidden></p>
-        <ul class="attachments" id="r-attachments" aria-label="Attachments" hidden></ul>
-        <div class="view-choice" id="r-views" hidden>
-          <button type="button" id="r-show-html" aria-pressed="true">As sent (HTML)</button>
-          <button type="button" id="r-show-text" aria-pressed="false">Plain text</button>
-          <span class="remote" id="r-remote" hidden>
-            Remote images are blocked.
-            <button type="button" id="r-load-remote">Load them</button>
-          </span>
-        </div>
-        <iframe id="r-frame" title="The message" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
         <pre id="r-text" tabindex="0"></pre>
+      </div>
+      <div role="tabpanel" id="r-pane-security" aria-labelledby="r-tab-security" class="pane" hidden>
+        <div id="r-security"></div>
+      </div>
+      <div role="tabpanel" id="r-pane-source" aria-labelledby="r-tab-source" class="pane" hidden>
+        <pre id="r-source" tabindex="0"></pre>
+      </div>
+      <div role="tabpanel" id="r-pane-markdown" aria-labelledby="r-tab-markdown" class="pane" hidden>
+        <div class="images-bar" id="r-images" role="status" hidden>
+          <span id="r-images-notice"></span>
+          <button type="button" id="r-show-images">Show Images</button>
+          <button type="button" id="r-always">Always</button>
+        </div>
+        <iframe id="r-frame" title="The message, rendered" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
       </div>
     </article>
   </main>
 
   <footer class="status">
-    <span id="st-link" role="status" aria-live="polite">connecting…</span>
     <span id="st-note" aria-live="polite"></span>
+    <span id="st-shown"></span>
+    <span id="st-link" role="status" aria-live="polite">connecting…</span>
+    <span id="st-version"></span>
   </footer>
+
+  <ul id="menu" class="menu" role="menu" hidden></ul>
 
   <dialog id="dlg-write" aria-labelledby="write-title" class="wide">
     <form method="dialog" id="write-form">
       <h2 id="write-title">Write</h2>
+      <div class="toolbar" role="toolbar" aria-label="Write">
+        <button type="submit" class="primary" id="w-send" title="Send Now (Ctrl+Enter)">Send</button>
+        <button type="button" id="w-draft" title="Save as Draft (Ctrl+S)">Save</button>
+        <label class="file-button" title="Attach files">Attach<input type="file" id="w-files" multiple class="sr"></label>
+        <span class="spacer"></span>
+        <button type="button" id="w-about">About Write</button>
+        <button type="button" id="w-close">Close</button>
+      </div>
       <div class="row"><label for="w-from">From</label><select id="w-from"></select></div>
       <div class="row"><label for="w-to">To</label><input type="text" id="w-to" autocomplete="off" spellcheck="false" list="w-contacts"></div>
       <div class="row"><label for="w-cc">Cc</label><input type="text" id="w-cc" autocomplete="off" spellcheck="false" list="w-contacts"></div>
       <div class="row"><label for="w-bcc">Bcc</label><input type="text" id="w-bcc" autocomplete="off" spellcheck="false" list="w-contacts"></div>
       <datalist id="w-contacts"></datalist>
       <div class="row"><label for="w-subject">Subject</label><input type="text" id="w-subject"></div>
-      <ul class="attachments" id="w-attached" aria-label="Attached" hidden></ul>
+      <div class="row" id="w-security-row" hidden><span>Security</span>
+        <span class="inline"><label class="check"><input type="checkbox" id="w-sign"> Sign</label>
+        <label class="check"><input type="checkbox" id="w-encrypt"> Encrypt</label>
+        <small id="w-keynote"></small></span></div>
+      <div class="row" id="w-attached-row" hidden><span>Attached</span><ul class="attachments" id="w-attached" aria-label="Attached"></ul></div>
       <label class="sr" for="w-body">Message</label>
       <textarea id="w-body" rows="14"></textarea>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-search" aria-labelledby="search-title">
+    <form method="dialog" id="search-form" class="content">
+      <h2 id="search-title">Search</h2>
+      <input type="search" id="search" placeholder="Subject, people or text" aria-label="Subject, people or text" autocomplete="off" spellcheck="false">
+      <label class="check"><input type="checkbox" id="search-all"> All folders</label>
+      <label class="check"><input type="checkbox" id="search-server"> On the server too</label>
+      <p class="lead">Finds words in mail not downloaded yet; the mail server is asked as well.</p>
       <div class="buttons">
-        <label class="file-button">Attach…<input type="file" id="w-files" multiple class="sr"></label>
+        <button type="button" id="search-clear" title="Show the whole folder again">Clear</button>
         <span class="spacer"></span>
-        <button type="button" id="w-draft" title="Keep as a draft (Ctrl+P)">Keep as a draft</button>
-        <button type="button" id="w-close">Close</button>
-        <button type="submit" class="primary" id="w-send" title="Send (Ctrl+Enter)">Send</button>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="search-go">Search</button>
       </div>
     </form>
   </dialog>
 
-  <dialog id="dlg-accounts" aria-labelledby="accounts-title">
+  <dialog id="dlg-settings" aria-labelledby="settings-title" class="wide tall">
     <div class="content">
-      <h2 id="accounts-title">Accounts</h2>
-      <ul id="accounts-list" class="plain"></ul>
-      <div class="buttons">
-        <button type="button" id="acc-add">Add an account…</button>
-        <button type="button" id="acc-google">Sign in with Google…</button>
-        <button type="button" id="acc-microsoft">Sign in with Microsoft…</button>
-        <button type="button" id="acc-store">Where passwords are kept…</button>
+      <h2 id="settings-title" class="sr">Settings</h2>
+      <div role="tablist" class="stabs" id="set-tabs" aria-label="Settings">
+        <button type="button" role="tab" id="set-tab-accounts" data-pane="set-accounts" aria-selected="true">Accounts</button>
+        <button type="button" role="tab" id="set-tab-signatures" data-pane="set-signatures" aria-selected="false">Signatures</button>
+        <button type="button" role="tab" id="set-tab-tags" data-pane="set-tags" aria-selected="false">Tags</button>
+        <button type="button" role="tab" id="set-tab-filters" data-pane="set-filters" aria-selected="false">Filters</button>
+        <button type="button" role="tab" id="set-tab-security" data-pane="set-security" aria-selected="false">Security</button>
+        <button type="button" role="tab" id="set-tab-appearance" data-pane="set-appearance" aria-selected="false">Appearance</button>
       </div>
-      <div class="buttons"><button type="button" data-close>Close</button></div>
+      <div role="tabpanel" id="set-accounts" class="spane"></div>
+      <div role="tabpanel" id="set-signatures" class="spane" hidden></div>
+      <div role="tabpanel" id="set-tags" class="spane" hidden></div>
+      <div role="tabpanel" id="set-filters" class="spane" hidden></div>
+      <div role="tabpanel" id="set-security" class="spane" hidden>
+        <div class="topics">
+          <ul id="sec-topics" role="listbox" aria-label="Security" class="plain picks"></ul>
+          <div id="sec-page"></div>
+        </div>
+      </div>
+      <div role="tabpanel" id="set-appearance" class="spane" hidden>
+        <fieldset class="choices"><legend>Theme</legend>
+          <label class="check"><input type="radio" name="theme" id="theme-light" value="light"> Light</label>
+          <label class="check"><input type="radio" name="theme" id="theme-dark" value="dark"> Dark</label>
+        </fieldset>
+      </div>
+      <div class="buttons"><button type="button" data-close id="settings-close">Close</button></div>
+      <p class="statusline" id="settings-status"></p>
     </div>
   </dialog>
 
@@ -130,11 +205,15 @@
       <div class="row"><label for="a-password">Password</label><input type="password" id="a-password" autocomplete="current-password"></div>
       <p class="lead" id="a-note" aria-live="polite"></p>
       <div class="buttons">
+        <button type="button" id="a-google">Sign in with Google</button>
+        <button type="button" id="a-microsoft">Sign in with Microsoft</button>
+      </div>
+      <div class="buttons">
         <button type="button" id="a-find">Find settings</button>
-        <button type="button" id="a-test">Test</button>
+        <button type="button" id="a-test">Test connection</button>
         <span class="spacer"></span>
         <button type="button" data-close>Cancel</button>
-        <button type="submit" class="primary">Save</button>
+        <button type="submit" class="primary">Save account</button>
       </div>
     </form>
   </dialog>
@@ -166,12 +245,17 @@
     </form>
   </dialog>
 
-  <dialog id="dlg-move" aria-labelledby="move-title">
-    <div class="content">
-      <h2 id="move-title">Move to</h2>
-      <ul id="move-list" class="plain picks" role="listbox" aria-labelledby="move-title"></ul>
-      <div class="buttons"><button type="button" data-close>Cancel</button></div>
-    </div>
+  <dialog id="dlg-pass" aria-labelledby="pass-title">
+    <form method="dialog" id="pass-form">
+      <h2 id="pass-title"></h2>
+      <p class="lead" id="pass-lead"></p>
+      <div class="row" id="pass-row-1"><label for="pass-1" id="pass-label-1">Passphrase</label><input type="password" id="pass-1" autocomplete="off"></div>
+      <div class="row" id="pass-row-2"><label for="pass-2">Type it again</label><input type="password" id="pass-2" autocomplete="off"></div>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="pass-ok">OK</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlg-confirm" aria-labelledby="confirm-title">
@@ -182,14 +266,6 @@
     </form>
   </dialog>
 
-  <dialog id="dlg-folder" aria-labelledby="folder-title">
-    <div class="content">
-      <h2 id="folder-title">Folder</h2>
-      <ul id="folder-actions" class="plain picks"></ul>
-      <div class="buttons"><button type="button" data-close>Close</button></div>
-    </div>
-  </dialog>
-
   <dialog id="dlg-name" aria-labelledby="name-title">
     <form method="dialog" id="name-form" class="content">
       <h2 id="name-title"></h2>
@@ -197,6 +273,57 @@
       <div class="buttons">
         <button type="button" data-close>Cancel</button>
         <button type="submit" class="primary" id="name-ok">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-tag" aria-labelledby="tag-title">
+    <form method="dialog" id="tag-form" class="content">
+      <h2 id="tag-title">Add tag</h2>
+      <div class="row"><label for="tag-name">Name</label><input type="text" id="tag-name" placeholder="Name"></div>
+      <div class="row"><label for="tag-color">Color</label><input type="text" id="tag-color" placeholder="#rrggbb"></div>
+      <p class="lead" id="tag-hint"></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-rule" aria-labelledby="rule-title" class="wide">
+    <form method="dialog" id="rule-form" class="content">
+      <h2 id="rule-title">New Rule</h2>
+      <div class="row"><label for="rule-name">Name</label><input type="text" id="rule-name" placeholder="Name (optional)"></div>
+      <p class="inline"><label for="rule-match">When a message matches</label>
+        <select id="rule-match"><option value="all">all of these</option><option value="any">any of these</option></select></p>
+      <ul id="rule-tests" class="plain"></ul>
+      <p><button type="button" id="rule-add-test">Add a test</button></p>
+      <p>Then</p>
+      <ul id="rule-acts" class="plain"></ul>
+      <p><button type="button" id="rule-add-act">Add an action</button></p>
+      <label class="check"><input type="checkbox" id="rule-inbox"> Only mail arriving in an Inbox</label>
+      <label class="check"><input type="checkbox" id="rule-stop"> Stop: no later rule runs on it</label>
+      <label class="check"><input type="checkbox" id="rule-on"> On</label>
+      <p class="lead" id="rule-scope" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-import" aria-labelledby="import-title" class="wide">
+    <form method="dialog" id="import-form" class="content">
+      <h2 id="import-title">Import from other mail clients</h2>
+      <p class="lead">Pick what to bring in from each client. Passwords are never imported — set one for each account (or sign in) afterward. Mail kept on an IMAP server is not listed: it syncs down once its account is added.</p>
+      <div id="import-sources"></div>
+      <div class="buttons">
+        <button type="button" id="import-add-folder" title="A Maildir, an MH folder or a folder of .eml files">Add a folder…</button>
+        <button type="button" id="import-add-file" title="An mbox file">Add a mailbox file…</button>
+        <span class="spacer"></span>
+        <span id="import-status"></span>
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="import-go">Import</button>
       </div>
     </form>
   </dialog>
@@ -211,7 +338,7 @@
 
   <dialog id="dlg-help" aria-labelledby="help-title" class="wide">
     <div class="content">
-      <h2 id="help-title">Keyboard</h2>
+      <h2 id="help-title">Keyboard shortcuts</h2>
       <pre id="help-text" tabindex="0"></pre>
       <div class="buttons"><button type="button" data-close>Close</button></div>
     </div>

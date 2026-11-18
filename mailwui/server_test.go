@@ -256,7 +256,6 @@ func TestThePageHasNoSignOut(t *testing.T) {
 // done when the page has ended already or sign-in is off.
 var endsOnlySignedIn = regexp.MustCompile(`function \w+\(\)\{if\(!\(\w+\|\|!\w+\)\)\{\w+=!0,\w+\.abort\(\)`)
 
-
 // TestThePolicyIsStrict: the page's policy runs only its own scripts and
 // styles, nothing inline, frames of its own origin only; a message's frame
 // loads nothing from the network, runs nothing, sends no form.

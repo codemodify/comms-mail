@@ -182,12 +182,13 @@ func New(config Config) (server *Server, err error) {
 	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		fmt.Fprintf(w, "{\"on\":%t}\n", !launch.Off())
+		fmt.Fprintf(w, "{\"on\":%t,\"version\":%q}\n", !launch.Off(), mailcore.Version)
 	})
 	mux.Handle("POST /logout", origins(launch.Logout()))
 	mail := &mailFiles{connect: config.Mail, log: config.Log}
 	mux.HandleFunc("GET /mail/html", mail.html)
 	mux.HandleFunc("GET /mail/part", mail.part)
+	mail.routes(mux, origins)
 	state := &daemon{ensure: config.Ensure}
 	mux.Handle("GET /daemon", state)
 	if config.Ensure != nil {
