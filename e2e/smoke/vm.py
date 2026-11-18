@@ -520,6 +520,7 @@ def smoke(s):
     with s.step("TUI, as the window: F10 is the Menu (View, Notify, Settings); Shift+F10 the message menu (Print…, Save As…, Move to)"):
         tui.key("F10")
         s.wait("the Menu", lambda: all(w in tui.screen_text() for w in ("View", "Notify", "Settings", "Quit")), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        s.check("Keys" not in tui.screen_text(), "no keys list in the Menu (the window shows none)", tui.screen_text()[-600:])
         tui.shot("menu")
         tui.key("Escape")
         tui.key("Home")
@@ -549,8 +550,12 @@ def smoke(s):
         s.wait("Dark kept", lambda: prefs.exists() and '"dark": true' in prefs.read_text(), timeout=10,
                seen=lambda: prefs.read_text() if prefs.exists() else "no comms-mail-tui.json")
         tui.shot("dark")
-    with s.step("TUI: Ctrl+Q quits"):
-        tui.key("q", mods=["ctrl"])
+    with s.step("TUI: Ctrl+L and Ctrl+C do nothing (no terminal-only keys); Alt+X quits, as every suite TUI"):
+        tui.key("l", mods=["ctrl"])
+        tui.key("c", mods=["ctrl"])
+        time.sleep(1)
+        s.check(tui.alive() and bool(tui.windows()), "still running after Ctrl+L, Ctrl+C")
+        tui.key("x", mods=["alt"])
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
 
     with s.step("web: the page opens, sign-in off, the Inbox listed", critical=False):
@@ -624,6 +629,8 @@ def smoke(s):
         page_folder(page, "Junk")
         page.wait("the message", f"!!{page_row('Fresh news')}")
         page.click("#act-menu")
+        page.wait("the Menu without a keys list (the window shows none)",
+                  "!!document.querySelector('#am-settings') && !document.querySelector('#am-keys') && !document.querySelector('#dlg-help')")
         page.click("#am-settings")
         page.wait("Settings", "document.querySelector('#dlg-settings')?.open === true")
         page.wait("the window's tabs", "['accounts', 'signatures', 'tags', 'filters', 'security', 'appearance'].every(t => !!document.querySelector('#set-tab-' + t))")

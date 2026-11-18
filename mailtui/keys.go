@@ -1,7 +1,6 @@
 package mailtui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/codemodify/comms-mail/mailcore"
@@ -75,7 +74,7 @@ func (u *UI) bindKeys() {
 		}
 	}
 	anywhere := map[string]bool{"mail.search": true, "mail.source": true, "mail.print": true, "mail.settings": true, "mail.menu": true,
-		"mail.context": true, "mail.quit": true, "mail.closeTab": true, "mail.settingsLegacy": true, "mail.nextTabLegacy": true, "mail.previousTabLegacy": true}
+		"mail.context": true, "mail.closeTab": true, "mail.settingsLegacy": true, "mail.nextTabLegacy": true, "mail.previousTabLegacy": true}
 	// the window's Menu keys work anywhere on the Mail screen, whatever has
 	// the focus (or none)
 	main := func(run func()) func() bool {
@@ -111,7 +110,6 @@ func (u *UI) bindKeys() {
 		{Name: "mail.settings", Title: "Settings", Keys: []string{"ctrl+,"}, Handle: main(u.openSettings)},
 		{Name: "mail.menu", Title: "Menu", Keys: []string{"f10"}, Handle: main(u.openAppMenu)},
 		{Name: "mail.context", Title: "The menu of what has the focus", Keys: []string{"shift+f10", "menu"}, Hidden: true, Handle: main(u.openContextMenu)},
-		{Name: "mail.quit", Title: "Quit", Keys: []string{"ctrl+q"}, Run: u.quit},
 		{Name: "mail.closeTab", Title: "Close Tab", Keys: []string{"ctrl+w"}, Handle: main(u.closeActiveTab)},
 		// an older terminal's Alt fallbacks (rule 3)
 		{Name: "mail.replyAllLegacy", Title: "Reply All", Keys: []string{"alt+R"}, Hidden: true, Handle: u.onlyLegacy(func() {
@@ -131,10 +129,18 @@ func (u *UI) bindKeys() {
 		}
 		u.app.AddCommand(c)
 	}
-	// Ctrl+Z is the window's undo, Ctrl+C its copy: not the terminal's
-	// suspend and quit (Ctrl+Q quits, as the window's)
-	u.app.Bind("app.suspend")
-	u.app.Bind("app.quit")
+	terminalKeys(u.app)
+}
+
+// terminalKeys leaves the terminal only the window's keys (the owner,
+// 2026-11-18): Ctrl+Q quits as the window's, and Alt+X, every suite TUI's
+// quit; Ctrl+Z is the window's undo and Ctrl+C its copy, not terminal-ui's
+// suspend and quit; terminal-ui's Ctrl+L redraw has no meaning in the
+// window, so it goes. The starting screen has them too.
+func terminalKeys(app *ui.App) {
+	app.Bind("app.quit", "ctrl+q", "alt+x")
+	app.Bind("app.suspend")
+	app.Bind("app.redraw")
 }
 
 // typing says a text field has the focus: a letter is typed, not a key.
@@ -166,7 +172,7 @@ func check(title string, on bool, run func()) widgets.MenuItem {
 func sep() widgets.MenuItem { return widgets.MenuItem{Separator: true} }
 
 // openAppMenu is F10 and the title bar's Menu: View, Notify, Settings,
-// the keys, Quit.
+// Quit (no keys list: the window shows none, the owner, 2026-11-18).
 func (u *UI) openAppMenu() {
 	p := u.prefs
 	view := []widgets.MenuItem{
@@ -195,7 +201,6 @@ func (u *UI) openAppMenu() {
 		{Title: "Notify", Submenu: notify},
 		sep(),
 		item("Settings", u.keyName("Ctrl+,", "Alt+,"), u.openSettings),
-		item("Keys", "", u.showHelp),
 		sep(),
 		item("Quit", "Ctrl+Q", u.quit),
 	}
@@ -382,61 +387,3 @@ func (u *UI) folderMoveMenu(f mailcore.Folder) []widgets.MenuItem {
 	}
 	return items
 }
-
-// ------------------------------------------------------------- the keys list
-
-// showHelp is the app menu's Keys: the window's keys, and an older
-// terminal's Alt ones when this terminal needs them.
-func (u *UI) showHelp() {
-	u.showText("Keys · comms-mail "+mailcore.Version, keysText(u.legacy()))
-}
-
-// keysText is the keys list: the window's, and the Alt ones only for an
-// older terminal.
-func keysText(legacy bool) string {
-	if legacy {
-		return helpText + "\n\n" + legacyHelp
-	}
-	return helpText
-}
-
-// helpText is the window's keys, as its ShortcutHelp and menus have them.
-const helpText = `The message list
-  n / p              next / previous message
-  e  Return          open the message in a tab of its own
-  r                  reply
-  Shift+R            reply all (also Ctrl+Shift+R)
-  f                  forward
-  c                  write
-  m                  mark as read
-  s                  star / unstar
-  t                  the tag menu
-  a                  archive
-  j                  junk
-  d  #  Delete       delete
-  Ctrl+Z             undo the last move, delete or tag
-  Shift+Up/Down      select the next or previous too; Ctrl+A every message
-
-Anywhere
-  Ctrl+F             Search
-  Ctrl+U             Message Source
-  Ctrl+P             Print…
-  Ctrl+,             Settings
-  F10                the Menu: View, Notify, Settings, Quit
-  Shift+F10  Menu    the message's menu; in the folders, the folder's
-  Ctrl+Tab           the next tab (Ctrl+Shift+Tab the previous); Ctrl+W closes it
-  Ctrl+Q             Quit
-
-Write
-  Ctrl+Enter         Send Now
-  Ctrl+S             Save as Draft`
-
-// legacyHelp is said only in a terminal without the kitty keyboard
-// protocol, which cannot send those keys.
-const legacyHelp = `This terminal cannot send some of these keys; the same on Alt:
-  Alt+Shift+R        reply all (for Ctrl+Shift+R)
-  Alt+,              Settings (for Ctrl+,)
-  Alt+Tab            the next tab, Alt+Shift+Tab the previous (for Ctrl+Tab)
-  Alt+Enter          Send Now, in Write (for Ctrl+Enter)`
-
-var _ = fmt.Sprint

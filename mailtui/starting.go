@@ -13,7 +13,7 @@ import (
 // app-plugin/client/ensure, through mailcore.EnsureDaemon): it says
 // "Connecting…", or "Starting comms-maild…" when it starts it, then gives
 // the screen to the mail (New). When that fails the screen stays, saying
-// why in the daemon's own words, with Retry (Ctrl+C quits).
+// why in the daemon's own words, with Retry (Ctrl+Q or Alt+X quits).
 type Starting struct {
 	app     *ui.App
 	connect func(starting func()) (*mailcore.Client, error)
@@ -34,6 +34,7 @@ type Starting struct {
 // tells starting when it starts comms-maild.
 func NewStarting(app *ui.App, connect func(starting func()) (*mailcore.Client, error)) *Starting {
 	s := &Starting{app: app, connect: connect}
+	terminalKeys(app)
 	// the look chosen (Light, the default, or Dark) from the first screen
 	if loadPrefs().Dark {
 		app.SetTheme(ui.DarkTheme())

@@ -1868,48 +1868,8 @@ async function openAppMenu(): Promise<void> {
 		},
 		{ sep: true },
 		{ label: "Settings", key: "Ctrl+,", run: () => void openSettings(), id: "am-settings" },
-		{ label: "Keyboard shortcuts", run: showHelp, id: "am-keys" },
 	];
 	showMenuUnder(items, $("act-menu"));
-}
-
-const helpText = `The message list (not a text field)
-  n  p                next, previous message
-  ↑  ↓  Home  End     move; Shift with an arrow selects more
-  Ctrl+A              select every message
-  e  Return           open the message in a tab of its own
-  r                   reply
-  Shift+R  Ctrl+Shift+R   reply all
-  f                   forward
-  c                   compose (Write)
-  m                   mark as read
-  s                   star, unstar
-  t                   tag the message (the tag menu)
-  a                   archive
-  j                   junk
-  d  #  Delete        delete
-  Ctrl+Z              undo the last move, delete or tag
-
-Anywhere
-  Ctrl+F              Search
-  Ctrl+U              Message Source
-  Ctrl+P              Print the message
-  Ctrl+,              Settings
-  F10                 the app menu
-  Shift+F10, Menu     the message's or the folder's menu
-  Escape              closes a menu or a dialog
-
-Write
-  Ctrl+Enter          Send Now
-  Ctrl+S              Save as Draft
-  Escape              close (asking first, when something is written)
-
-A browser keeps Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+Q for itself: the
-tabs' × and the buttons do what they do in the window.`;
-
-function showHelp(): void {
-	$("help-text").textContent = helpText;
-	$<HTMLDialogElement>("dlg-help").showModal();
 }
 
 // --- settings ----------------------------------------------------------------------

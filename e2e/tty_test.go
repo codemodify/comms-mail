@@ -110,6 +110,7 @@ const (
 	keyCtrlComma = "\x1b[44;5u" // the kitty keyboard protocol's Ctrl+,
 	keyCtrlEnter = "\x1b[13;5u" // and Ctrl+Enter
 	keyShiftF10  = "\x1b[21;2~"
+	keyAltX      = "\x1b[120;3u" // the kitty keyboard protocol's Alt+X
 )
 
 // ctrl is Ctrl and a letter.

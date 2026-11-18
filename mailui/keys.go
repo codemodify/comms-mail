@@ -78,7 +78,8 @@ func isHashDelete(e widget.KeyEvent) bool {
 
 // ShortcutHelp is documented in docs/mail.md. The owner, 2026-11-18: F5,
 // Ctrl+N, Ctrl+L and F7/F8 out (no code handles them), and the keys
-// handleKey has that it did not list in.
+// handleKey has that it did not list in; then Ctrl+R Reply out (no code
+// handles it either; the owner, 2026-11-18, answer 21).
 const ShortcutHelp = `Thunderbird-like (thread list focused, not a text field)
   n / p     next / previous message
   e         open the message in a tab of its own
@@ -95,7 +96,6 @@ const ShortcutHelp = `Thunderbird-like (thread list focused, not a text field)
   Ctrl+Z    undo the last move or delete
 
 Menus
-  Ctrl+R    Reply
   Ctrl+F    Search
   Ctrl+P    Print the message
   Ctrl+,    Settings

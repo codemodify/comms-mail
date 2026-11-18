@@ -1202,6 +1202,22 @@ Documented in desktop-ui-widgets' readme and doc comments. When the thread list 
 | **F10** | The app menu |
 | **Ctrl+Q** | Quit |
 
+The terminal UI (comms-mail-tui) has the same keys, and **Alt+X** quits it
+too, as every suite TUI (the owner, 2026-11-18). It has none of a
+terminal's own keys (no Ctrl+L redraw, Ctrl+Z suspend or Ctrl+C quit). A
+terminal without the kitty keyboard protocol cannot send Ctrl+Shift+R,
+Ctrl+,, Ctrl+Tab or Ctrl+Enter: there Alt+Shift+R, Alt+,, Alt+Tab and
+Alt+Enter do the same (the Menu names Alt+, then). Neither the terminal
+nor the web page shows a keys list: the window shows none.
+
+The web page (comms-mail-wui) has the window's keys a browser tab lets a
+page take. What a page cannot do, accepted by the owner (2026-11-18):
+no Quit (a tab cannot close itself); Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+Tab
+stay the browser's (the buttons and the tabs' × do them); Import takes
+typed paths on the daemon's machine; Print opens the message as a PDF in
+a new tab, printed from there; Save As, attachments and key backups are
+downloads, under the browser's own download permissions.
+
 ## How to try (dogfood)
 
 ```bash

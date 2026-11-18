@@ -103,7 +103,7 @@ go run ./cmd/comms-maild
 # Terminal 2 — the window. It offers to add an account on first run.
 go run ./cmd/comms-mail
 
-# or in a terminal (over ssh too): ? lists the keys, A adds an account
+# or in a terminal (over ssh too): the window's keys; Alt+X quits
 go run ./cmd/comms-mail-tui
 
 # or in a browser: it prints the page's address, http://127.0.0.1:47785/

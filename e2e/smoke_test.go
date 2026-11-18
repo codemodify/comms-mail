@@ -412,7 +412,14 @@ func TestSmoke(t *testing.T) {
 			os.WriteFile(filepath.Join(out, "gui-headless.png"), data, 0o644)
 		}
 	})
-	step(t, "terminal UI: Ctrl+Q quits", func(t *testing.T) {
-		tui.quit(t, ctrl('q'))
+	step(t, "terminal UI: Ctrl+L and Ctrl+C are not the terminal's redraw and quit; Alt+X quits", func(t *testing.T) {
+		tui.send(t, ctrl('l')+ctrl('c'))
+		time.Sleep(time.Second)
+		select {
+		case <-tui.ended:
+			t.Fatal("Ctrl+L or Ctrl+C ended the terminal UI")
+		default:
+		}
+		tui.quit(t, keyAltX)
 	})
 }

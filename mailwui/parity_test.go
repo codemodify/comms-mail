@@ -47,8 +47,10 @@ func TestThePageIsTheWindow(t *testing.T) {
 			t.Errorf("index.html has no %s", id)
 		}
 	}
-	for _, gone := range []string{`id="act-accounts"`, `id="act-help"`, `id="r-show-html"`, `id="r-reply"`, `id="act-folder"`, `prefers-color-scheme`} {
-		if strings.Contains(html, gone) || strings.Contains(readPage(t, "app.css"), gone) {
+	// the keys list is gone too: the window shows none (the owner, 2026-11-18)
+	for _, gone := range []string{`id="act-accounts"`, `id="act-help"`, `id="r-show-html"`, `id="r-reply"`, `id="act-folder"`, `prefers-color-scheme`,
+		`id="dlg-help"`, `Keyboard shortcuts`} {
+		if strings.Contains(html, gone) || strings.Contains(readPage(t, "app.css"), gone) || strings.Contains(script, gone) {
 			t.Errorf("the page still has %s, which the window does not", gone)
 		}
 	}

@@ -181,17 +181,41 @@ func TestTheWindowsKeysOnly(t *testing.T) {
 	wait(t, driver, func() bool { return u.cursor() == before+1 })
 	driver.Press("p")
 	wait(t, driver, func() bool { return u.cursor() == before })
-	for _, key := range []string{"/", "$", "?", "q", "u", "!", "k"} {
+	// the mutt keys, and terminal-ui's own: Ctrl+C quit, Ctrl+L redraw,
+	// Ctrl+Z suspend (here the window's undo, with nothing to undo)
+	for _, key := range []string{"/", "$", "?", "q", "u", "!", "k", "ctrl+c", "ctrl+l"} {
 		driver.Press(key)
 	}
 	driver.Settle()
-	if strings.Contains(driver.Screen(), "Keys · comms-mail") || strings.Contains(driver.Screen(), "Getting messages") {
+	if strings.Contains(driver.Screen(), "Getting messages") {
 		t.Fatalf("a terminal-only key acted:\n%s", driver.Screen())
 	}
 	select {
 	case <-driver.App.Done():
-		t.Fatal("q quit")
+		t.Fatal("a terminal-only key quit")
 	default:
+	}
+	for _, name := range []string{"app.redraw", "app.suspend"} {
+		if c, ok := driver.App.Command(name); ok && len(c.Keys) > 0 {
+			t.Fatalf("%s still on %v", name, c.Keys)
+		}
+	}
+	if c, _ := driver.App.Command("app.quit"); !slices.Equal(c.Keys, []string{"ctrl+q", "alt+x"}) {
+		t.Fatalf("app.quit on %v, want Ctrl+Q and Alt+X", c.Keys)
+	}
+}
+
+// TestAltXQuits: Alt+X quits, as in every suite TUI (the owner,
+// 2026-11-18); Ctrl+Q too, the window's.
+func TestAltXQuits(t *testing.T) {
+	for _, key := range []string{"alt+x", "ctrl+q"} {
+		_, _, _, driver := newTestUI(t)
+		driver.Press(key)
+		select {
+		case <-driver.App.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not quit:\n%s", key, driver.Screen())
+		}
 	}
 }
 
@@ -306,8 +330,8 @@ func TestADraftIsKeptAndSentWithAttachments(t *testing.T) {
 }
 
 // TestAltEnterSendsOnlyInAnOldTerminal: a terminal without the kitty
-// keyboard protocol sends with Alt+Enter, and the keys list says so; one
-// with it does not, and says nothing of it.
+// keyboard protocol sends with Alt+Enter, and the Menu names its Alt+,
+// for Settings; one with it does neither.
 func TestAltEnterSendsOnlyInAnOldTerminal(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		var options []uitest.Option
@@ -315,11 +339,12 @@ func TestAltEnterSendsOnlyInAnOldTerminal(t *testing.T) {
 			options = append(options, uitest.Legacy())
 		}
 		u, _, _, driver := newTestUI(t, options...)
-		var said string
-		on(t, driver, func() { said = keysText(u.legacy()) })
-		if got := strings.Contains(said, "Alt+Enter"); got != legacy {
-			t.Fatalf("legacy %v: Alt+Enter listed %v:\n%s", legacy, got, said)
+		driver.Press("f10")
+		wait(t, driver, shows(driver, "Settings", "Quit"))
+		if got := strings.Contains(driver.Screen(), "Alt+,"); got != legacy {
+			t.Fatalf("legacy %v: Alt+, shown %v:\n%s", legacy, got, driver.Screen())
 		}
+		driver.Press("escape")
 		on(t, driver, func() { u.writer.open(mailcore.Message{To: "bob@example.org", Subject: "Hi"}, "", "") })
 		wait(t, driver, shows(driver, "Subject"))
 		driver.Press("alt+enter")
@@ -378,6 +403,9 @@ func TestTheMenus(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
 	driver.Press("f10")
 	wait(t, driver, shows(driver, "View", "Notify", "Settings", "Quit"))
+	if strings.Contains(driver.Screen(), "Keys") {
+		t.Fatalf("the Menu lists keys (the window shows none):\n%s", driver.Screen())
+	}
 	driver.Press("escape")
 	selectSubject(t, u, driver, "Welcome to Mail")
 	on(t, driver, u.listFocus)
