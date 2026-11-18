@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-mail/mailcore"
-	ui "goframework.io/terminal-ui"
 	"goframework.io/terminal-ui/uitest"
 )
 
@@ -478,10 +477,13 @@ func TestSettingsTabs(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
 	driver.Press("ctrl+,")
 	wait(t, driver, shows(driver, "Accounts", "Signatures", "Tags", "Filters", "Security", "Appearance", "Close"))
-	on(t, driver, func() {
-		s := u.screen.(*ui.Flex)
-		_ = s
-	})
+	driver.Press("shift+tab", "right", "right", "right", "right", "right", "tab")
+	wait(t, driver, shows(driver, "The look of comms-mail-tui"))
+	driver.Press("down", "space")
+	wait(t, driver, func() bool { return u.prefs.Dark })
+	if got := loadPrefs(); !got.Dark {
+		t.Fatal("Dark (Shift+Tab to the tabs, Right to Appearance, Tab, Down, Space) not kept")
+	}
 	on(t, driver, func() { u.prefs.Dark = true; u.savePrefs(); u.applyTheme() })
 	if got := loadPrefs(); !got.Dark {
 		t.Fatal("Dark not kept")

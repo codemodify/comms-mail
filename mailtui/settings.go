@@ -41,6 +41,17 @@ func (u *UI) openSettings() {
 	s.tabs.AddTab("Appearance", s.appearanceTab())
 	s.tabs.SetHeight(ui.Fill(1))
 	s.tabs.SetName("settings-tabs")
+	// the first tab's first control takes the focus; the tab bar is a
+	// stop of its own (Shift+Tab), its Left and Right switch, as the
+	// window's tab bar
+	firsts := []string{"accounts", "signatures-from", "tags", "rules", "security-topics", "looks"}
+	focusTab := func(i int) {
+		if i >= 0 && i < len(firsts) {
+			if w := u.app.Find(firsts[i]); w != nil {
+				ui.NodeOf(w).Focus()
+			}
+		}
+	}
 	s.tabs.OnChange(func(i int) {
 		if i == 4 {
 			shown()
@@ -58,7 +69,7 @@ func (u *UI) openSettings() {
 	s.root.SetHeight(ui.Fill(1))
 	s.root.SetName("settings")
 	u.show(s.root)
-	s.tabs.Focus()
+	focusTab(0)
 }
 
 // buttons is a row of buttons, as the window's foldRow.
@@ -195,6 +206,7 @@ func (s *settings) signaturesTab() ui.Widget {
 	})
 	list.SetWidth(ui.Cells(36))
 	list.SetBorder(true, "From")
+	list.SetName("signatures-from")
 	list.OnSelect(func(i int) {
 		if i < 0 || i >= len(idents) || i == cur {
 			return

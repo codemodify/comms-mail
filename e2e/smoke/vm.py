@@ -201,7 +201,25 @@ def shoot(s, gui, name, known=(), **options):
 # ---- the web page --------------------------------------------------------------
 
 def page_row(subject):
-    return f"[...document.querySelectorAll('#list li')].find(li => li.querySelector('.subject')?.textContent === {json.dumps(subject)})"
+    return f"[...document.querySelectorAll('#list li')].find(li => li.querySelector('.c-topic')?.textContent === {json.dumps(subject)})"
+
+
+def page_menu_item(label):
+    """A row of the menu open (the last popup, a submenu over its parent) by its words."""
+    return (f"[...document.querySelectorAll('ul.menu')].reverse().map(u => [...u.querySelectorAll('li[role^=menuitem]')]"
+            f".find(li => li.querySelector('.label')?.textContent === {json.dumps(label)})).find(Boolean)")
+
+
+def page_message_menu(page, subject):
+    """The message's menu, as a right click opens it."""
+    page.eval(f"(() => {{ const li = {page_row(subject)}; const r = li.getBoundingClientRect(); "
+              f"li.dispatchEvent(new MouseEvent('contextmenu', {{bubbles: true, clientX: r.x + 20, clientY: r.y + 5}})); return true; }})()")
+    page.wait("the message menu", "!!document.querySelector('#mm-open')")
+
+
+def page_pick(page, label):
+    page.wait(f"{label!r} in the menu", f"!!{page_menu_item(label)}")
+    page.eval(f"{page_menu_item(label)}.click(); true")
 
 
 def page_select(page, subject):
@@ -454,7 +472,7 @@ def smoke(s):
         s.wait("Settings closed", lambda: not window(gui, "Settings"), timeout=10)
         shoot(s, gui, "themed")
 
-    with s.step("TUI: opens on the same comms-maild, the Inbox listed"):
+    with s.step("TUI: opens on the same comms-maild, the Inbox listed; the window's title bar, folder pane and status bar"):
         tui = s.terminal("tui", ["comms-mail-tui"], home=ada, env=env)
         tui.shot("default-size")
         # the terminal as large as the screen, as one does for a mail reader
@@ -465,65 +483,96 @@ def smoke(s):
         seen = []
         s.wait("settled", lambda: seen.append(tui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
         tui.first = tui.size()
-        s.wait("the Inbox", lambda: "Fresh news" in tui.screen_text() and "Release notes" in tui.screen_text(), timeout=20,
-               seen=lambda: tui.screen_text()[:400])
+        s.wait("the Inbox", lambda: all(w in tui.screen_text() for w in ("Fresh news", "Release notes", "Menu", "Fetch", "Tags", "unread", "shown")),
+               timeout=20, seen=lambda: tui.screen_text()[:600])
         tui.shot("main")
-    with s.step("TUI: Enter reads the first message; q goes back"):
-        tui.key("g")
+    with s.step("TUI: the reading pane shows the message; Return opens it in a tab; Ctrl+W closes it"):
+        tui.key("Home")
+        s.wait("the reading pane", lambda: "From:" in tui.screen_text() and "Security" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:600])
         tui.key("Return")
-        s.wait("the message", lambda: "Subject: Fresh news" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
+        s.wait("the message's tab", lambda: tui.screen_text().count("Fresh news") >= 2, timeout=10, seen=lambda: tui.screen_text()[:600])
         tui.shot("read")
-        tui.key("q")
+        tui.key("w", mods=["ctrl"])
         s.wait("the list", lambda: "Folders" in tui.screen_text(), timeout=10)
-    with s.step("TUI: r replies; Ctrl+S sends it"):
-        tui.key("g")
+    with s.step("TUI: r replies; Ctrl+Enter sends it"):
+        tui.key("Home")
         tui.key("r")
-        s.wait("the reply", lambda: "Write · Reply" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
+        s.wait("the reply", lambda: "Re: Fresh news" in tui.screen_text() and "Attach" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
         tui.type("Thanks, Noah. ")
         tui.shot("reply")
-        tui.key("s", mods=["ctrl"])
+        tui.key("Return", mods=["ctrl"])
         sent_holding(s, spool, "Subject: Re: Fresh news", "Thanks, Noah.")
         s.wait("the list", lambda: "Folders" in tui.screen_text(), timeout=10)
-    with s.step("TUI: / searches; Escape shows the folder whole"):
-        tui.key("slash")
+    with s.step("TUI: Ctrl+F is the window's Search; Clear shows the folder whole"):
+        tui.key("f", mods=["ctrl"])
+        s.wait("the Search dialog", lambda: "On the server too" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
         tui.type("release")
         tui.key("Return")
         s.wait("only the notes", lambda: "Release notes" in tui.screen_text() and "Fresh news" not in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[:400])
         tui.shot("search")
-        tui.key("Escape")
-        s.wait("the whole folder", lambda: "Fresh news" in tui.screen_text(), timeout=10)
-    with s.step("TUI, as the window: Ctrl+U shows the source; Ctrl+K has the window's folder menu (Mark Folder Read)"):
-        tui.key("g")
-        tui.key("u", mods=["ctrl"])
-        s.wait("the source", lambda: "Source · q closes" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
-        tui.shot("source")
-        tui.key("q")
-        s.wait("the list", lambda: "Source · q closes" not in tui.screen_text(), timeout=10)
-        tui.key("k", mods=["ctrl"])
-        tui.type("mark folder")
-        s.wait("the palette's entry", lambda: "Mark Folder Read" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
-        tui.shot("palette")
+        tui.key("f", mods=["ctrl"])
+        s.wait("the Search dialog again", lambda: "On the server too" in tui.screen_text(), timeout=10)
+        for _ in range(3):  # the words, All folders, On the server too: then Clear
+            tui.key("Tab")
         tui.key("Return")
-        s.wait("marked read", lambda: "Folder marked read" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-300:])
-    with s.step("TUI: q quits"):
-        tui.key("q")
+        s.wait("the whole folder", lambda: "Fresh news" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:400])
+    with s.step("TUI, as the window: F10 is the Menu (View, Notify, Settings); Shift+F10 the message menu (Print…, Save As…, Move to)"):
+        tui.key("F10")
+        s.wait("the Menu", lambda: all(w in tui.screen_text() for w in ("View", "Notify", "Settings", "Quit")), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        tui.shot("menu")
+        tui.key("Escape")
+        tui.key("Home")
+        tui.key("F10", mods=["shift"])
+        s.wait("the message menu", lambda: all(w in tui.screen_text() for w in ("Open in New Tab", "Mute Thread", "Print…", "Save As…", "Move to")),
+               timeout=10, seen=lambda: tui.screen_text()[-600:])
+        tui.shot("message-menu")
+        tui.key("Escape")
+    with s.step("TUI, as the window: Ctrl+U shows the Source tab; the Security tab says the window's words"):
+        tui.key("Home")
+        tui.key("u", mods=["ctrl"])
+        s.wait("the source", lambda: "Subject: Fresh news" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:600])
+        tui.shot("source")
+    with s.step("TUI: Settings (Ctrl+,): the window's tabs; Appearance's Dark kept"):
+        tui.key("comma", mods=["ctrl"])
+        s.wait("Settings", lambda: all(w in tui.screen_text() for w in ("Accounts", "Signatures", "Filters", "Appearance", "Close")), timeout=10,
+               seen=lambda: tui.screen_text()[:600])
+        tui.shot("settings")
+        prefs = ada.folder / ".config" / "comms-mail" / "comms-mail-tui.json"
+        tui.key("Tab", mods=["shift"])  # the tab bar, as the window's
+        for _ in range(5):  # Accounts → Appearance
+            tui.key("Right")
+        s.wait("Appearance", lambda: "Light" in tui.screen_text() and "Dark" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:600])
+        tui.key("Tab")
+        tui.key("Down")
+        tui.key("space")
+        s.wait("Dark kept", lambda: prefs.exists() and '"dark": true' in prefs.read_text(), timeout=10,
+               seen=lambda: prefs.read_text() if prefs.exists() else "no comms-mail-tui.json")
+        tui.shot("dark")
+    with s.step("TUI: Ctrl+Q quits"):
+        tui.key("q", mods=["ctrl"])
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
 
     with s.step("web: the page opens, sign-in off, the Inbox listed", critical=False):
         s.program("wui", "comms-mail-wui", home=ada, env=env)
         s.wait_port(47785)
         page = s.browser().open(PAGE, 1280, 800, name="wui")
-        page.wait("connected", "document.querySelector('#st-link')?.textContent === 'connected to comms-maild'", timeout=15)
+        page.wait("connected", "document.querySelector('#st-link')?.textContent.startsWith('Online')", timeout=15)
         page.wait("the Inbox's messages", f"!!{page_row('Fresh news')} && !!{page_row('Release notes')}", timeout=15)
         page.shot("main")
-    with s.step("web: a message read, its file listed"):
+    with s.step("web: a message read, its file listed; the reader's four tabs"):
         page_select(page, "Release notes")
         page.wait("its text", "document.querySelector('#r-text')?.textContent.includes('The draft of the release notes is attached.')")
         page.wait("its file", "document.querySelector('#r-attachments')?.textContent.includes('notes.txt')")
+        page.wait("the four tabs", "['#r-tab-message', '#r-tab-security', '#r-tab-source', '#r-tab-markdown'].every(q => !!document.querySelector(q))")
         page.shot("read")
-    with s.step("web: Reply; Send sends it"):
-        page.click("#r-reply")
+        page.click("#r-tab-security")
+        page.wait("the Security tab", "document.querySelector('#r-security')?.textContent.includes('Signature and encryption')", timeout=15)
+        page.shot("security")
+        page.click("#r-tab-message")
+    with s.step("web: R (the window's key) replies; Send sends it"):
+        page.eval("document.querySelector('#list').focus(); true")
+        page.key("r")
         page.wait("the Write dialog", "document.querySelector('#dlg-write')?.open === true")
         page.eval("const b = document.querySelector('#w-body'); b.focus(); b.setSelectionRange(0, 0); true")
         page.send("Input.insertText", {"text": "Seen in the browser too. "})
@@ -546,52 +595,76 @@ def smoke(s):
         page.shot("write")
         page.click("#w-send")
         sent_holding(s, spool, "Subject: A plan from the page", "plan.txt")
-    with s.step("web: search narrows the list"):
+    with s.step("web: the window's Search dialog narrows the list; Clear shows it whole"):
+        page.click("#act-search")
+        page.wait("the Search dialog", "document.querySelector('#dlg-search')?.open === true")
         page_set(page, "#search", "fresh")
-        page.eval("document.querySelector('#search-form').requestSubmit(); true")
+        page.click("#search-go")
         page.wait("only the news", f"!!{page_row('Fresh news')} && !{page_row('Release notes')}")
         page.shot("search")
-        page_set(page, "#search", "")
-        page.eval("document.querySelector('#search-form').requestSubmit(); true")
+        page.click("#act-search")
+        page.click("#search-clear")
         page.wait("the whole folder", f"!!{page_row('Release notes')}")
-    with s.step("web: Move… moves a message to Junk, on the server too", timeout=60):
+    with s.step("web: the message menu › Move to › Junk, on the server too", timeout=60):
         page_select(page, "Fresh news")
-        page.click("#r-move")
-        page.wait("the folders", "document.querySelector('#dlg-move')?.open === true")
+        page_message_menu(page, "Fresh news")
+        page.wait("Print… and Save As…", "!!document.querySelector('#mm-print') && !!document.querySelector('#mm-save')")
+        page.click("#mm-move")
         page.shot("move")
-        page.eval("[...document.querySelectorAll('#move-list li')].find(li => li.textContent.trim() === 'Junk').click(); true")
+        page_pick(page, "Junk")
         page.wait("gone from the list", f"!{page_row('Fresh news')}")
         in_box(s, "Junk", "Fresh news")
-    with s.step("web: Delete; the message leaves the server's Inbox", timeout=60):
+    with s.step("web: d deletes; the message leaves the server's Inbox", timeout=60):
         page_select(page, "Release notes")
-        page.click("#r-delete")
+        page.eval("document.querySelector('#list').focus(); true")
+        page.key("d")
         page.wait("gone from the list", f"!{page_row('Release notes')}")
         in_box(s, "INBOX", "Release notes", present=False)
-    with s.step("web: the Junk folder lists the message moved; dark, it still fits"):
+    with s.step("web: the Junk folder lists the message moved; Settings › Appearance › Dark, it still fits"):
         page_folder(page, "Junk")
         page.wait("the message", f"!!{page_row('Fresh news')}")
-        page.dark(True)
+        page.click("#act-menu")
+        page.click("#am-settings")
+        page.wait("Settings", "document.querySelector('#dlg-settings')?.open === true")
+        page.wait("the window's tabs", "['accounts', 'signatures', 'tags', 'filters', 'security', 'appearance'].every(t => !!document.querySelector('#set-tab-' + t))")
+        page.click("#set-tab-security")
+        page.wait("Security's topics", "!!document.querySelector('#sec-topic-educate')", timeout=10)
+        page.click("#sec-topic-educate")
+        page.wait("Educate's steps", "document.querySelectorAll('.edu-step').length === 8", timeout=15)
+        page.shot("educate")
+        page.click("#set-tab-appearance")
+        page.click("#theme-dark")
+        page.wait("dark", "document.documentElement.dataset.theme === 'dark'")
+        page.click("#settings-close")
         page.shot("dark")
-        page.dark(False)
-    with s.step("web, as the window: Folder… makes a folder; the message's Source shows it; Mute thread"):
+        page.click("#act-menu")
+        page.click("#am-settings")
+        page.click("#set-tab-appearance")
+        page.click("#theme-light")
+        page.click("#settings-close")
+    with s.step("web, as the window: the folder menu makes a folder and has Empty Trash; the Source tab; Mute Thread"):
         page_folder(page, "Junk")
-        page.click("#act-folder")
-        page.wait("the folder's menu", "document.querySelector('#dlg-folder')?.open === true && "
-                  "[...document.querySelectorAll('#folder-actions li')].map(li => li.textContent).join('|').includes('Mark Folder Read')")
+        page.eval("(() => { const li = [...document.querySelectorAll('#folders li[role=treeitem]')].find(li => li.getAttribute('aria-label').split(',')[0] === 'Junk'); "
+                  "const r = li.getBoundingClientRect(); li.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.x + 20, clientY: r.y + 5})); return true; })()")
+        page.wait("the folder menu", "!!document.querySelector('#fm-empty-trash')", timeout=10)
         page.shot("folder-menu")
-        page.eval("[...document.querySelectorAll('#folder-actions li')].find(li => li.textContent === 'New Folder…').click(); true")
+        page_pick(page, "New Folder…")
         page.wait("its name asked", "document.querySelector('#dlg-name')?.open === true")
         page_set(page, "#name-input", "Receipts")
         page.eval("document.querySelector('#name-form').requestSubmit(); true")
         page.wait("listed", "[...document.querySelectorAll('#folders li')].some(li => li.textContent.includes('Receipts'))", timeout=20)
+        page.eval("(() => { const li = [...document.querySelectorAll('#folders li[role=treeitem]')].find(li => li.getAttribute('aria-label').split(',')[0].trim() === 'Receipts'); "
+                  "const r = li.getBoundingClientRect(); li.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.x + 20, clientY: r.y + 5})); return true; })()")
+        page.wait("a folder of yours has Move Folder To", "!!document.querySelector('#fm-move')", timeout=10)
+        page.eval("document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); true")  # a click elsewhere closes it
         page_folder(page, "Junk")
         page_select(page, "Fresh news")
-        page.click("#r-source")
-        page.wait("the source", "document.querySelector('#dlg-source')?.open === true && "
-                  "document.querySelector('#source-text').textContent.includes('Subject: Fresh news')", timeout=10)
+        page.click("#r-tab-source")
+        page.wait("the source", "document.querySelector('#r-source')?.textContent.includes('Subject: Fresh news')", timeout=10)
         page.shot("source")
-        page.eval("document.querySelector('#dlg-source').close(); true")
-        page.click("#r-mute")
+        page.click("#r-tab-message")
+        page_message_menu(page, "Fresh news")
+        page_pick(page, "Mute Thread")
         page.wait("muted", "document.body.innerText.includes('Muted thread')", timeout=10)
     with s.step("GUI: closing the window ends it, comms-maild serves on"):
         close_others(s, gui)

@@ -111,7 +111,7 @@ func (u *UI) bindKeys() {
 		{Name: "mail.settings", Title: "Settings", Keys: []string{"ctrl+,"}, Handle: main(u.openSettings)},
 		{Name: "mail.menu", Title: "Menu", Keys: []string{"f10"}, Handle: main(u.openAppMenu)},
 		{Name: "mail.context", Title: "The menu of what has the focus", Keys: []string{"shift+f10", "menu"}, Hidden: true, Handle: main(u.openContextMenu)},
-		{Name: "mail.quit", Title: "Quit", Keys: []string{"ctrl+q"}, Handle: main(u.quit)},
+		{Name: "mail.quit", Title: "Quit", Keys: []string{"ctrl+q"}, Run: u.quit},
 		{Name: "mail.closeTab", Title: "Close Tab", Keys: []string{"ctrl+w"}, Handle: main(u.closeActiveTab)},
 		// an older terminal's Alt fallbacks (rule 3)
 		{Name: "mail.replyAllLegacy", Title: "Reply All", Keys: []string{"alt+R"}, Hidden: true, Handle: u.onlyLegacy(func() {

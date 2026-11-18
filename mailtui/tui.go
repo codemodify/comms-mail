@@ -290,8 +290,7 @@ func (u *UI) Start() {
 		})
 	})
 	if st, err := u.cli.Status(); err == nil {
-		u.backend = st.Backend
-		u.online = st.Online
+		u.backend = st.Backend // Online, as the window starts
 	}
 	u.reloadAll()
 	if waiting, err := u.cli.PendingRemovals(); err == nil {
