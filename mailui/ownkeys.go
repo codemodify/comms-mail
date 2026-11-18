@@ -6,9 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/codemodify/comms-mail/internal/secwords"
 	"github.com/codemodify/comms-mail/mailcore"
-	"goframework.io/desktop-ui"
-	"goframework.io/desktop-ui-widgets"
+	ui "goframework.io/desktop-ui"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
@@ -615,24 +616,7 @@ func askP12Password(from widget.Component, name string, done func([]byte), cance
 
 // groupFingerprint is a fingerprint in groups of four, as people compare
 // them.
-func groupFingerprint(fp string) string {
-	fp = strings.ToUpper(strings.NewReplacer(" ", "", ":", "").Replace(fp))
-	var b strings.Builder
-	for i, r := range fp {
-		if i > 0 && i%4 == 0 {
-			b.WriteByte(' ')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
+func groupFingerprint(fp string) string { return secwords.GroupFingerprint(fp) }
 
 // certName is a certificate's issuer by its common name, where it has one.
-func certName(dn string) string {
-	for _, part := range strings.Split(dn, ",") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(part), "CN="); ok {
-			return v
-		}
-	}
-	return dn
-}
+func certName(dn string) string { return secwords.CertName(dn) }

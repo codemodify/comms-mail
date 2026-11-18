@@ -1,9 +1,9 @@
 package mailui
 
 import (
+	"github.com/codemodify/comms-mail/internal/secwords"
 	"github.com/codemodify/comms-mail/mailcore"
-	"goframework.io/desktop-ui-widgets"
-	"goframework.io/desktop-ui/style"
+	widgets "goframework.io/desktop-ui-widgets"
 )
 
 // The reading pane's say on who sent a message, under From: the receiving
@@ -31,12 +31,8 @@ func (p *senderPart) clear() {
 
 func (p *senderPart) show(c mailcore.SenderCheck) {
 	p.view.ClearChildren()
-	line := func(icon style.ToolIcon, text string) { p.view.Add(iconLine(icon, text)) }
-	for _, w := range c.Warnings {
-		line(style.IconWarning, w)
-	}
-	for _, n := range c.Notes {
-		line(style.IconInfo, n)
+	for _, l := range secwords.SenderNotes(c) {
+		p.view.Add(iconLine(markIcon(l.Mark), l.Text))
 	}
 	p.view.SetVisible(len(c.Warnings)+len(c.Notes) > 0)
 	p.view.RequestLayout()

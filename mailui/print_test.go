@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codemodify/comms-mail/internal/mailprint"
 	"github.com/codemodify/comms-mail/mailcore"
 	pdf "goframework.io/codecs-document-pdf"
 	printing "goframework.io/desktop-ui-print"
@@ -33,22 +34,22 @@ func TestPrintLayout(t *testing.T) {
 	if err := style.LoadEmbeddedFonts(); err != nil {
 		t.Skip(err)
 	}
-	fonts := bakePrintFonts()
+	fonts := mailprint.BakeFonts()
 	setup := printing.A4
 	width := float32(setup.Width - setup.Left - setup.Right)
 	height := float32(setup.Height - setup.Top - setup.Bottom)
-	lines := printLines(printTestMessage(3), fonts, width)
+	lines := mailprint.Lines(printTestMessage(3), fonts, width)
 	var texts []string
 	rules := 0
 	for _, l := range lines {
-		if l.rule {
+		if l.Rule {
 			rules++
 			continue
 		}
-		if w := l.font.Advance(l.text); w > width+0.5 {
-			t.Fatalf("line %q is %.1f wide, the column %.1f", l.text, w, width)
+		if w := l.Font.Advance(l.Text); w > width+0.5 {
+			t.Fatalf("line %q is %.1f wide, the column %.1f", l.Text, w, width)
 		}
-		texts = append(texts, l.text)
+		texts = append(texts, l.Text)
 	}
 	all := strings.Join(texts, "\n")
 	for _, want := range []string{"Weekly <b>&</b>", "From:  News <n@example.com>", "To:  ada@example.com", "Attachments:  a.pdf", "Date:  Thursday, 10 September 2026 08:00 UTC", "Paragraph of the weekly letter"} {
@@ -59,12 +60,12 @@ func TestPrintLayout(t *testing.T) {
 	if rules != 1 {
 		t.Fatalf("%d rules", rules)
 	}
-	if pages := paginate(lines, height); len(pages) != 1 {
+	if pages := mailprint.Paginate(lines, height); len(pages) != 1 {
 		t.Fatalf("a short message on %d pages", len(pages))
 	}
 
-	long := printLines(printTestMessage(80), fonts, width)
-	pages := paginate(long, height)
+	long := mailprint.Lines(printTestMessage(80), fonts, width)
+	pages := mailprint.Paginate(long, height)
 	if len(pages) < 2 {
 		t.Fatalf("a long message on %d page", len(pages))
 	}
@@ -72,10 +73,10 @@ func TestPrintLayout(t *testing.T) {
 	for i, page := range pages {
 		used := float32(0)
 		for j, l := range page {
-			if j == 0 && l.gap != 0 {
+			if j == 0 && l.Gap != 0 {
 				t.Fatalf("page %d starts with room above", i)
 			}
-			used += l.height()
+			used += l.Height()
 		}
 		if used > height+0.5 {
 			t.Fatalf("page %d holds %.1f of %.1f", i, used, height)
@@ -97,11 +98,11 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 		t.Skip(err)
 	}
 	m := printTestMessage(80)
-	job := messagePrintJob(m, printing.A4)
+	job := mailprint.Job(m, printing.A4)
 	if job.Pages < 2 || job.Title != m.Subject || job.Paginate == nil {
 		t.Fatalf("job of %d pages, title %q", job.Pages, job.Title)
 	}
-	fonts := bakePrintFonts()
+	fonts := mailprint.BakeFonts()
 	turned := printing.A4
 	turned.Width, turned.Height, turned.Landscape = turned.Height, turned.Width, true
 	counts := map[string]int{}
@@ -110,7 +111,7 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 		setup platform.PageSetup
 	}{{"A4", printing.A4}, {"Letter", printing.Letter}, {"A4 turned", turned}} {
 		setup := paper.setup
-		want := len(paginate(printLines(m, fonts, float32(setup.Width-setup.Left-setup.Right)), float32(setup.Height-setup.Top-setup.Bottom)))
+		want := len(mailprint.Paginate(mailprint.Lines(m, fonts, float32(setup.Width-setup.Left-setup.Right)), float32(setup.Height-setup.Top-setup.Bottom)))
 		if got := job.Paginate(setup); got != want {
 			t.Fatalf("%s: paginated to %d pages, laid out %d", paper.name, got, want)
 		}
@@ -164,7 +165,7 @@ func TestEMLFileName(t *testing.T) {
 		"":                           "message.eml",
 		"...":                        "message.eml",
 	} {
-		if got := emlFileName(mailcore.Message{Subject: subj}); got != want {
+		if got := mailprint.EMLFileName(mailcore.Message{Subject: subj}); got != want {
 			t.Fatalf("%q → %q want %q", subj, got, want)
 		}
 	}

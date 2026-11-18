@@ -1,19 +1,15 @@
 package mailui
 
 import (
-	"sort"
-	"strconv"
-	"strings"
-	"time"
-
+	"github.com/codemodify/comms-mail/internal/secwords"
 	"github.com/codemodify/comms-mail/mailcore"
-	"goframework.io/desktop-ui-widgets"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/a11y"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
-	"goframework.io/graphics-paint2d"
+	paint2d "goframework.io/graphics-paint2d"
 )
 
 // The reading pane's say on a message's security, in two places: a row of
@@ -343,13 +339,7 @@ func (v *securityView) show(m mailcore.Message) {
 }
 
 // fromDomain is the domain of m's From, as a person reads it.
-func fromDomain(m mailcore.Message) string {
-	addr := strings.ToLower(mailcore.ExtractAddr(m.From))
-	if i := strings.LastIndexByte(addr, '@'); i >= 0 {
-		return addr[i+1:]
-	}
-	return ""
-}
+func fromDomain(m mailcore.Message) string { return secwords.FromDomain(m) }
 
 // chipsFor are the chips for m, as few as say it: its sender — the
 // warnings about it, when there are any — its signature and encryption,
@@ -357,137 +347,17 @@ func fromDomain(m mailcore.Message) string {
 // way here, and a weak signature by From's domain. The rest is the tab's.
 func (v *securityView) chipsFor(m mailcore.Message) []*secChip {
 	var out []*secChip
-	add := func(tone secTone, icon style.ToolIcon, text, section string) {
-		out = append(out, newSecChip(tone, icon, text, section))
+	for _, c := range secwords.Chips(m, v.report, v.sec) {
+		out = append(out, newSecChip(secTone(c.Tone), markIcon(c.Mark), c.Text, c.Section))
 	}
-	dom := fromDomain(m)
-	if dom == "" {
-		dom = "The sender"
-	}
-	if r := v.report; r != nil {
-		switch n := len(r.Sender.Warnings); {
-		case n > 0:
-			add(secBad, style.IconWarning, pluralize(n, "warning")+" about the sender", secSectionSender)
-		case r.Sender.Auth == mailcore.AuthPass:
-			add(secGood, style.IconCheck, dom+" confirmed", secSectionSender)
-		case r.Sender.Auth == mailcore.AuthFail:
-			add(secBad, style.IconError, dom+" not confirmed", secSectionSender)
-		case r.Trust == mailcore.AuthByOther:
-			add(secWarn, style.IconWarning, "Sender check not your provider's", secSectionSender)
-		default:
-			add(secNeutral, style.IconInfo, dom+" not checked", secSectionSender)
-		}
-	}
-	switch {
-	case !m.Signed && !m.Encrypted:
-		add(secNeutral, style.IconInfo, "Not signed or encrypted", secSectionCrypto)
-	default:
-		if m.Signed || v.sec != nil && len(v.sec.Signatures) > 0 {
-			tone, text := signatureChip(v.sec)
-			icon := map[secTone]style.ToolIcon{secGood: style.IconCheck, secWarn: style.IconQuestion, secBad: style.IconError, secNeutral: style.IconInfo}[tone]
-			add(tone, icon, text, secSectionCrypto)
-		} else {
-			add(secNeutral, style.IconInfo, "Not signed", secSectionCrypto)
-		}
-		switch {
-		case !m.Encrypted:
-			add(secNeutral, style.IconInfo, "Not encrypted", secSectionCrypto)
-		case v.sec == nil:
-			add(secNeutral, style.IconLock, "Encrypted: opening…", secSectionCrypto)
-		case v.sec.Decrypted:
-			add(secGood, style.IconLock, "Encrypted", secSectionCrypto)
-		default:
-			add(secWarn, style.IconLock, "Encrypted, not opened", secSectionCrypto)
-		}
-	}
-	if c, ok := contentOf(m, v.report, v.sec); ok {
-		contentChips(c, add)
-	}
-	if r := v.report; r != nil {
-		if tone, text, ok := routeSummary(newRouteView(r.Route, r.Fetched).edges()); ok {
-			icon := map[secTone]style.ToolIcon{secGood: style.IconLock, secWarn: style.IconWarning, secNeutral: style.IconInfo}[tone]
-			add(tone, icon, text, secSectionRoute)
-		}
-		for _, d := range r.DKIM {
-			// Only From's domain's, which is what vouches for the sender.
-			if d.Aligned && d.Result == "pass" && (d.Weak != "" || d.Length > 0) {
-				add(secWarn, style.IconWarning, "Weak domain signature", secSectionDKIM)
-				break
-			}
-		}
-	}
-	// Worst first: what is worth stopping for, then a look, then what
-	// holds, then what is simply not there.
-	rank := map[secTone]int{secBad: 0, secWarn: 1, secGood: 2, secNeutral: 3}
-	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Tone] < rank[out[j].Tone] })
 	return out
 }
 
 // signatureChip is the signature chip's tone and words, from what the
 // signatures came to (nil: not yet).
 func signatureChip(sec *mailcore.MessageSecurity) (secTone, string) {
-	switch {
-	case sec == nil:
-		return secNeutral, "Signed: checking…"
-	case len(sec.Signatures) == 0:
-		return secNeutral, "Signed, not checked"
-	}
-	sig := sec.Signatures[0]
-	who := sig.Signer
-	if who == "" {
-		who = "an unknown signer"
-	}
-	switch sig.Status {
-	case "valid":
-	case "bad":
-		return secBad, "Signature broken"
-	case "unknown-key":
-		return secWarn, "Signed, unknown key"
-	default:
-		return secBad, "Signature not trusted"
-	}
-	switch sig.Trust {
-	case "verified":
-		return secGood, "Signed by " + who
-	case "suspicious":
-		return secBad, "Signed with another's key"
-	}
-	return secWarn, "Signed, key not verified"
-}
-
-// forwarders are the servers that passed the message on and said so
-// (ARC), other than the one that checked it on arrival.
-func forwarders(r mailcore.SecurityReport) []string {
-	var out []string
-	for _, a := range r.ARC {
-		name := a.Server
-		if name == "" {
-			name = a.Signer
-		}
-		if name == "" || name == r.Server || a.Signer != "" && containsFold(r.Provider, orgOf(a.Signer)) {
-			continue
-		}
-		out = append(out, name)
-	}
-	return out
-}
-
-// orgOf is d's last two labels: enough to tell a provider's servers by.
-func orgOf(d string) string {
-	labels := strings.Split(strings.Trim(d, "."), ".")
-	if len(labels) <= 2 {
-		return d
-	}
-	return strings.Join(labels[len(labels)-2:], ".")
-}
-
-func containsFold(list []string, s string) bool {
-	for _, x := range list {
-		if strings.EqualFold(x, s) {
-			return true
-		}
-	}
-	return false
+	tone, text := secwords.SignatureChip(sec)
+	return secTone(tone), text
 }
 
 // resultIcon is the mark for a check's result.
@@ -506,387 +376,75 @@ func resultIcon(result string) style.ToolIcon {
 // senderRows are the Who sent it section: who checked the sender, and
 // what each check found, then the sender check's warnings and notes.
 func senderRows(m mailcore.Message, r mailcore.SecurityReport) []widget.Component {
-	rows := []widget.Component{iconLine(style.IconMail, "From "+m.From)}
-	server := r.Server
-	if server == "?" {
-		server = "a server that does not name itself (Microsoft 365's do not)"
-	}
-	switch {
-	case r.Server == "":
-		rows = append(rows, iconLine(style.IconInfo, "No server added a check of the sender to this message"))
-	case r.Trust == mailcore.AuthByProvider:
-		rows = append(rows, iconLine(style.IconCheck, "Checked by your provider's server, "+server))
-	case r.Trust == mailcore.AuthByOther:
-		rows = append(rows, iconLine(style.IconWarning, "Checked by "+server+", which is not your provider's: these results came with the message, and prove nothing"))
-	default:
-		rows = append(rows, iconLine(style.IconInfo, "Checked by "+server+" (imported mail: there is no account to tell your provider by)"))
-	}
-	for _, c := range r.Checks {
-		rows = append(rows, iconLine(resultIcon(c.Result), checkWords(c)))
-	}
-	if r.Sender.Auth == mailcore.AuthPass {
-		rows = append(rows, iconLine(style.IconCheck, "So it comes from "+fromDomain(m)+": the domain, not the person — a signature proves the person"))
-	}
-	for _, w := range r.Sender.Warnings {
-		rows = append(rows, iconLine(style.IconWarning, w))
-	}
-	for _, n := range r.Sender.Notes {
-		rows = append(rows, iconLine(style.IconInfo, n))
-	}
-	return rows
+	return lineRows(secwords.Sender(m, r))
 }
 
 // checkWords says one check in a few words: the method, its result, what
 // that means, and whether the domain it checked is From's.
-func checkWords(c mailcore.AuthCheck) string {
-	d := c.Domain
-	if d == "" {
-		d = "the domain"
-	}
-	result := strings.ToUpper(c.Method) + " " + c.Result
-	unchecked := result + ": it could not be checked"
-	var says string
-	switch c.Method {
-	case "spf":
-		says = map[string]string{
-			"pass":     "sent from a server " + d + " allows",
-			"fail":     "sent from a server " + d + " does not allow",
-			"softfail": d + " says this server probably may not send for it",
-			"neutral":  d + " says nothing either way",
-			"none":     d + " lists no servers",
-		}[c.Result]
-	case "dkim":
-		says = map[string]string{
-			"pass": "signed by " + d,
-			"fail": "the signature by " + d + " does not hold: changed on the way, or forged",
-			"none": "no domain signature",
-		}[c.Result]
-		if c.Selector != "" && c.Result == "pass" {
-			says += " (key " + c.Selector + ")"
-		}
-	case "dmarc":
-		says = map[string]string{
-			"pass": d + "'s policy is met",
-			"fail": d + "'s policy is not met",
-			"none": d + " publishes no policy",
-		}[c.Result]
-		if p := policyWords(c.Policy); p != "" && c.Result != "none" {
-			says += "; it asks to " + p
-		}
-		if c.Disposition != "" && c.Disposition != "none" && c.Result == "fail" {
-			says += "; the server did: " + c.Disposition
-		}
-	case "arc":
-		says = map[string]string{
-			"pass": "the chain of servers that forwarded it holds",
-			"fail": "the chain of servers that forwarded it is broken",
-			"none": "not forwarded with ARC",
-		}[c.Result]
-	case "compauth":
-		says = "Microsoft's overall verdict"
-		if c.Reason != "" {
-			says += " (reason " + c.Reason + ")"
-		}
-	case "iprev":
-		says = map[string]string{
-			"pass": "the sending server's address names it back",
-			"fail": "the sending server's name and address do not match",
-		}[c.Result]
-		if c.Address != "" && says != "" {
-			says += " (" + c.Address + ")"
-		}
-	case "bimi":
-		says = map[string]string{
-			"pass": d + " has a verified logo",
-		}[c.Result]
-	case "auth":
-		if c.Result == "pass" {
-			says = "sent by someone signed in to the server"
-			if c.User != "" {
-				says += " (" + c.User + ")"
-			}
-		}
-	}
-	if says == "" {
-		if c.Result == "temperror" || c.Result == "permerror" {
-			return unchecked
-		}
-		return result
-	}
-	out := result + ": " + says
-	if c.Domain != "" && (c.Method == "spf" || c.Method == "dkim") && c.Result == "pass" {
-		if c.Aligned {
-			out += " — From's domain"
-		} else {
-			out += " — not From's domain"
-		}
-	}
-	return out
-}
+func checkWords(c mailcore.AuthCheck) string { return secwords.CheckWords(c) }
 
 // policyWords is what a DMARC policy asks of mail that fails it.
-func policyWords(p string) string {
-	switch p {
-	case "reject":
-		return "reject what fails"
-	case "quarantine":
-		return "put what fails in spam"
-	case "none":
-		return "only report what fails"
-	}
-	return ""
-}
+func policyWords(p string) string { return secwords.PolicyWords(p) }
 
 // forwardRows are the Forwarded on the way section: what each server
 // that passed the message on saw, as it said (ARC).
 func forwardRows(r mailcore.SecurityReport) []widget.Component {
-	var rows []widget.Component
-	by := map[string]bool{}
-	for _, f := range forwarders(r) {
-		by[f] = true
-	}
-	for _, a := range r.ARC {
-		name := a.Server
-		if name == "" {
-			name = a.Signer
-		}
-		if !by[name] {
-			continue
-		}
-		var saw []string
-		for _, c := range a.Checks {
-			if c.Method == "arc" {
-				continue
-			}
-			s := strings.ToUpper(c.Method) + " " + c.Result
-			if c.Domain != "" {
-				s += " for " + c.Domain
-			}
-			saw = append(saw, s)
-		}
-		text := strconv.Itoa(a.Instance) + ". " + name
-		if len(saw) > 0 {
-			text += " saw " + strings.Join(saw, ", ")
-		}
-		icon := style.IconForward
-		if a.Seal == "fail" {
-			icon = style.IconWarning
-			text += "; the chain was already broken when it got it"
-		}
-		rows = append(rows, iconLine(icon, text))
-	}
-	if len(rows) > 0 {
-		rows = append(rows, iconLine(style.IconInfo, "A forwarder or a mailing list changes a message on the way, which can break its checks; what it saw on arrival is said here, signed by it"))
-	}
-	return rows
+	return lineRows(secwords.Forward(r))
 }
 
 // dkimRows are the Domain signatures section: each DKIM-Signature, what
 // the server found of it, and what makes one weak.
 func dkimRows(r mailcore.SecurityReport) []widget.Component {
-	if len(r.DKIM) == 0 {
-		return []widget.Component{iconLine(style.IconInfo, "No domain signed it")}
-	}
-	var rows []widget.Component
-	for _, d := range r.DKIM {
-		parts := []string{d.Domain}
-		if d.Selector != "" {
-			parts = append(parts, "key "+d.Selector)
-		}
-		if d.Algorithm != "" {
-			parts = append(parts, d.Algorithm)
-		}
-		if d.Aligned {
-			parts = append(parts, "From's domain")
-		} else {
-			parts = append(parts, "not From's domain")
-		}
-		if !d.Signed.IsZero() {
-			parts = append(parts, "signed "+d.Signed.Local().Format("02 Jan 2006 15:04"))
-		}
-		icon, held := resultIcon(d.Result), ""
-		switch d.Result {
-		case "pass":
-			held = "holds"
-		case "fail":
-			held = "does not hold"
-		case "":
-			icon, held = style.IconInfo, "not checked by your server"
-		default:
-			held = d.Result
-		}
-		rows = append(rows, iconLine(icon, strings.Join(parts, " · ")+": "+held))
-		if d.Weak != "" {
-			rows = append(rows, iconLine(style.IconWarning, "Its algorithm uses "+d.Weak))
-		}
-		if d.Length > 0 {
-			rows = append(rows, iconLine(style.IconWarning, "It signs only the first "+strconv.Itoa(d.Length)+" bytes of the text: more can be added after them, and it still holds"))
-		}
-		if !d.Expires.IsZero() && d.Expires.Before(time.Now()) {
-			rows = append(rows, iconLine(style.IconInfo, "It stopped holding on "+d.Expires.Local().Format("02 Jan 2006")))
-		}
-	}
-	return rows
+	return lineRows(secwords.DKIM(r))
 }
 
 // cryptoRows are the Signature and encryption section's lines besides
 // security.go's: each signature's key, what checked it, and what is not
 // done and what follows.
 func cryptoRows(m mailcore.Message, sec *mailcore.MessageSecurity, r *mailcore.SecurityReport) []widget.Component {
-	var rows []widget.Component
-	if sec != nil {
-		for _, sig := range sec.Signatures {
-			rows = append(rows, signatureDetailRows(sig)...)
-		}
-		for _, enc := range sec.Encryptions {
-			rows = append(rows, encryptionRows(enc)...)
-		}
-		switch sec.Engine {
-		case mailcore.EngineSecretVault:
-			vault := sec.Vault
-			if vault == "" {
-				vault = "its default vault"
-			} else {
-				vault = "the vault " + vault
-			}
-			rows = append(rows, iconLine(style.IconInfo, "Checked by secretvault, with "+vault))
-		case mailcore.EngineOwn:
-			rows = append(rows, iconLine(style.IconInfo, "Checked by comms-mail, with the keys in Settings › Security › Keys"))
-		}
-		if sec.Subject != "" {
-			rows = append(rows, iconLine(style.IconInfo, "The subject shown is the one inside the encryption"))
-		}
-	}
-	if !m.Signed {
-		rows = append(rows, iconLine(style.IconInfo, "Not signed: nothing proves who wrote it"))
-	}
-	if !m.Encrypted {
-		rows = append(rows, iconLine(style.IconInfo, "Not encrypted: each server on its way could read it, and both providers keep it readable"))
-	}
-	if m.Autocrypt || r != nil && r.Autocrypt {
-		rows = append(rows, iconLine(style.IconInfo, "It carries the sender's OpenPGP key (Autocrypt), kept for writing back encrypted"))
-	}
-	return rows
+	return lineRows(secwords.Crypto(m, sec, r))
 }
-
-// day is a date as the tab says it.
-func day(t time.Time) string { return t.Local().Format("02 Jan 2006") }
 
 // signatureDetailRows are what is known of how a signature was made: its
 // key, when, with what, and an S/MIME signer's certificate.
 func signatureDetailRows(sig mailcore.SignatureCheck) []widget.Component {
-	var rows []widget.Component
-	format := "OpenPGP"
-	if sig.Format == "smime" {
-		format = "S/MIME"
-	}
-	if sig.Fingerprint != "" {
-		key := format + " key " + groupFingerprint(sig.Fingerprint)
-		if sig.KeyBits > 0 {
-			key += ", " + strconv.Itoa(sig.KeyBits) + "-bit"
-		}
-		if !sig.KeyCreated.IsZero() {
-			key += ", made " + day(sig.KeyCreated)
-		}
-		if !sig.KeyExpires.IsZero() {
-			key += ", expires " + day(sig.KeyExpires)
-		}
-		rows = append(rows, iconLine(style.IconKey, key))
-	}
-	if !sig.SignedAt.IsZero() || sig.Hash != "" {
-		made := "Signed"
-		if !sig.SignedAt.IsZero() {
-			made += " " + sig.SignedAt.Local().Format("Mon 02 Jan 2006 15:04")
-		}
-		switch {
-		case sig.Hash != "" && sig.Algorithm != "":
-			made += " with " + sig.Hash + " and " + sig.Algorithm
-		case sig.Hash != "":
-			made += " with " + sig.Hash
-		}
-		rows = append(rows, iconLine(style.IconInfo, made))
-	}
-	if h := strings.ToUpper(strings.ReplaceAll(sig.Hash, "-", "")); h == "SHA1" || h == "MD5" {
-		rows = append(rows, iconLine(style.IconWarning, sig.Hash+" is broken: a signature made with it can be forged"))
-	}
-	if strings.HasPrefix(strings.ToUpper(sig.Algorithm), "RSA") && sig.KeyBits > 0 && sig.KeyBits < 2048 {
-		rows = append(rows, iconLine(style.IconWarning, "A "+strconv.Itoa(sig.KeyBits)+"-bit RSA key is too short to be safe"))
-	}
-	if !sig.KeyExpires.IsZero() && sig.KeyExpires.Before(time.Now()) {
-		rows = append(rows, iconLine(style.IconWarning, "The key expired on "+day(sig.KeyExpires)))
-	}
-	if sig.Issuer != "" {
-		cert := "Certificate from " + certName(sig.Issuer)
-		if !sig.NotBefore.IsZero() && !sig.NotAfter.IsZero() {
-			cert += ", valid " + day(sig.NotBefore) + " to " + day(sig.NotAfter)
-		}
-		rows = append(rows, iconLine(style.IconInfo, cert))
-		if !sig.NotAfter.IsZero() && sig.NotAfter.Before(time.Now()) {
-			rows = append(rows, iconLine(style.IconWarning, "The certificate expired on "+day(sig.NotAfter)))
-		}
-	}
-	if len(sig.Chain) > 0 {
-		var names []string
-		for _, c := range sig.Chain {
-			names = append(names, certName(c))
-		}
-		rows = append(rows, iconLine(style.IconInfo, "Chain: "+strings.Join(names, " → ")))
-	}
-	return rows
+	return lineRows(secwords.SignatureDetail(sig))
 }
 
 // encryptionRows are whom an encrypted layer is encrypted to — and which
 // of them opened it — and with what.
 func encryptionRows(enc mailcore.EncryptionCheck) []widget.Component {
-	var rows []widget.Component
-	if n := len(enc.Recipients); n > 0 {
-		var who []string
-		for _, r := range enc.Recipients {
-			var s string
-			switch {
-			case r.Passphrase:
-				s = "a passphrase"
-			case r.KeyID == "hidden":
-				s = "a key it does not name"
-			case r.Fingerprint != "":
-				s = groupFingerprint(r.Fingerprint)
-			case r.KeyID != "":
-				s = groupFingerprint(r.KeyID)
-			case r.Serial != "":
-				s = "certificate " + r.Serial
-				if r.Issuer != "" {
-					s += " from " + certName(r.Issuer)
-				}
-			case r.SubjectKeyID != "":
-				s = "certificate key " + groupFingerprint(r.SubjectKeyID)
-			default:
-				s = "a key"
-			}
-			if r.Algorithm != "" {
-				s += " (" + r.Algorithm + ")"
-			}
-			if r.Opened {
-				s += ", which opened it"
-			}
-			who = append(who, s)
-		}
-		rows = append(rows, iconLine(style.IconLock, "Encrypted to "+pluralize(n, "key")+": "+strings.Join(who, "; ")))
+	return lineRows(secwords.Encryption(enc))
+}
+
+// markIcon is the window's icon for a mark of secwords.
+func markIcon(m secwords.Mark) style.ToolIcon {
+	switch m {
+	case secwords.MarkCheck:
+		return style.IconCheck
+	case secwords.MarkError:
+		return style.IconError
+	case secwords.MarkWarning:
+		return style.IconWarning
+	case secwords.MarkQuestion:
+		return style.IconQuestion
+	case secwords.MarkMail:
+		return style.IconMail
+	case secwords.MarkKey:
+		return style.IconKey
+	case secwords.MarkLock:
+		return style.IconLock
+	case secwords.MarkForward:
+		return style.IconForward
 	}
-	switch enc.Integrity {
-	case "aead":
-		cipher := enc.Cipher
-		if cipher == "" {
-			cipher = "Its cipher"
-		}
-		rows = append(rows, iconLine(style.IconCheck, cipher+", with authenticated encryption: any change on the way would show"))
-	case "mdc":
-		rows = append(rows, iconLine(style.IconInfo, strings.TrimSpace(enc.Cipher+" with the older integrity check (MDC): a change would show, but AEAD is the newer way")))
-	case "none":
-		rows = append(rows, iconLine(style.IconWarning, "Nothing keeps it from being changed on the way: it has no integrity check"))
-	default:
-		if enc.Cipher != "" {
-			rows = append(rows, iconLine(style.IconInfo, "Cipher: "+enc.Cipher))
-		}
+	return style.IconInfo
+}
+
+// lineRows are lines of secwords, each a line with its icon.
+func lineRows(lines []secwords.Line) []widget.Component {
+	var rows []widget.Component
+	for _, l := range lines {
+		rows = append(rows, iconLine(markIcon(l.Mark), l.Text))
 	}
 	return rows
 }

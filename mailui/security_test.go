@@ -697,7 +697,7 @@ func TestTheWayItCame(t *testing.T) {
 			rv = v
 		}
 	})
-	if rv == nil || len(rv.hops) != 4 || len(rv.nodes()) != 5 || rv.nodes()[0].name != "the sender's app" || rv.nodes()[4].note != "your mailbox" {
+	if rv == nil || len(rv.hops) != 4 || len(rv.nodes()) != 5 || rv.nodes()[0].Name != "the sender's app" || rv.nodes()[4].Note != "your mailbox" {
 		t.Fatalf("route %+v", rv)
 	}
 	var n a11y.Node
@@ -805,7 +805,7 @@ func TestTheLastHopIsYours(t *testing.T) {
 	v := newRouteView(hops, &mailcore.ConnectionInfo{Protocol: "IMAP", Server: "imap.example.org:993", Mode: "ssl", Live: true,
 		Version: "TLS 1.3", Cipher: "TLS_AES_128_GCM_SHA256", Issuer: "Let's Encrypt R10"})
 	nodes, edges := v.nodes(), v.edges()
-	if len(nodes) != 3 || nodes[2].name != "you, in comms-mail" || len(edges) != 2 || edges[1].TLS != mailcore.HopTLS {
+	if len(nodes) != 3 || nodes[2].Name != "you, in comms-mail" || len(edges) != 2 || edges[1].TLS != mailcore.HopTLS {
 		t.Fatalf("nodes %+v edges %+v", nodes, edges)
 	}
 	if how, _ := hopWords(edges[1], time.Time{}); how != "IMAP · TLS 1.3 TLS_AES_128_GCM_SHA256" || !strings.Contains(v.fetchWhen(), "certified by Let's Encrypt R10") {
