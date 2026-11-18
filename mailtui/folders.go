@@ -8,50 +8,14 @@ import (
 	"github.com/codemodify/comms-mail/mailcore"
 )
 
-// What the window does to folders and threads from its menus, which have
-// no key there: here commands of the palette (Ctrl+K), in the window's
-// words, through the same comms-maild calls (the owner signed the window
-// off, 2026-11-17).
+// What the window's folder menu and message menu do, in its words,
+// through the same comms-maild calls.
 
-// folderCommands are the window's folder menu and message menu entries.
-func (u *UI) folderCommands() []struct {
-	name, title string
-	run         func()
-} {
-	return []struct {
-		name, title string
-		run         func()
-	}{
-		{"mail.markFolderRead", "Mark Folder Read", u.markFolderRead},
-		{"mail.newFolder", "New Folder…", func() { u.newFolder(false) }},
-		{"mail.newSubfolder", "New Subfolder…", func() { u.newFolder(true) }},
-		{"mail.renameFolder", "Rename Folder…", u.renameFolder},
-		{"mail.deleteFolder", "Delete Folder…", u.deleteFolder},
-		{"mail.compactFolder", "Compact Folder", u.compactFolder},
-		{"mail.muteThread", "Mute Thread", u.muteThread},
-		{"mail.addVIP", "Add sender to VIP", u.addVIP},
-	}
-}
-
-// openFolder is the folder shown, when it is one the window's folder menu
-// acts on.
-func (u *UI) openFolder(what string) (mailcore.Folder, bool) {
-	if u.folder.ID == "" || u.folder.Virtual {
-		u.say(what + ": open a folder first")
-		return mailcore.Folder{}, false
-	}
-	return u.folder, true
-}
-
-func (u *UI) markFolderRead() {
-	f, ok := u.openFolder("Mark Folder Read")
-	if !ok || f.NoSelect {
-		return
-	}
+func (u *UI) markFolderRead(f mailcore.Folder) {
 	u.say("Marking read…")
 	u.async(func() (any, error) { return nil, u.cli.MarkFolderRead(f.ID) }, func(_ any, err error) {
 		if err != nil {
-			u.fail("Mark Folder Read", err)
+			u.warn("Mark Folder Read", err.Error())
 			return
 		}
 		u.reloadAll()
@@ -59,29 +23,21 @@ func (u *UI) markFolderRead() {
 	})
 }
 
-// newFolder makes a folder in the open folder's account: at the top, or
-// (sub) inside the open folder.
-func (u *UI) newFolder(sub bool) {
-	account, parent, title := "", mailcore.FolderID(""), "New Folder"
-	switch {
-	case sub:
-		f, ok := u.openFolder("New Subfolder")
-		if !ok {
-			return
-		}
-		account, parent, title = f.AccountID, f.ID, "New Folder in “"+f.Name+"”"
-	case u.folder.AccountID != "":
-		account = u.folder.AccountID
-	case len(u.accounts) > 0:
-		account = u.accounts[0].ID
-	default:
-		u.say("No account yet: A adds one.")
+// newFolder makes a folder: at the top of the account acted on, or
+// inside parent.
+func (u *UI) newFolder(parent *mailcore.Folder) {
+	account, under, title := u.accountID(), mailcore.FolderID(""), "New Folder"
+	if parent != nil {
+		account, under, title = parent.AccountID, parent.ID, "New Folder in “"+parent.Name+"”"
+	}
+	if account == "" {
+		u.say("No account yet: Settings › Accounts › Add.")
 		return
 	}
 	u.prompt(title+": folder name", "", func(name string) {
-		u.async(func() (any, error) { return u.cli.CreateFolder(account, name, parent) }, func(_ any, err error) {
+		u.async(func() (any, error) { return u.cli.CreateFolder(account, name, under) }, func(_ any, err error) {
 			if err != nil {
-				u.fail("New Folder", err)
+				u.warn("New Folder", err.Error())
 				return
 			}
 			u.reloadAll()
@@ -90,22 +46,14 @@ func (u *UI) newFolder(sub bool) {
 	})
 }
 
-func (u *UI) renameFolder() {
-	f, ok := u.openFolder("Rename Folder")
-	if !ok {
-		return
-	}
-	if f.Kind != mailcore.FolderCustom {
-		u.say("Rename Folder: " + f.Name + " is the account's own; only folders of yours are renamed")
-		return
-	}
+func (u *UI) renameFolder(f mailcore.Folder) {
 	u.prompt("Rename Folder: new name for “"+f.Name+"”", f.Name, func(name string) {
 		if name == f.Name {
 			return
 		}
 		u.async(func() (any, error) { return u.cli.RenameFolder(f.ID, name) }, func(_ any, err error) {
 			if err != nil {
-				u.fail("Rename Folder", err)
+				u.warn("Rename Folder", err.Error())
 				return
 			}
 			u.reloadAll()
@@ -114,15 +62,19 @@ func (u *UI) renameFolder() {
 	})
 }
 
-func (u *UI) deleteFolder() {
-	f, ok := u.openFolder("Delete Folder")
-	if !ok {
-		return
-	}
-	if f.Kind != mailcore.FolderCustom {
-		u.say("Delete Folder: " + f.Name + " is the account's own; only folders of yours are deleted")
-		return
-	}
+// moveFolder puts f under parent ("" the top level).
+func (u *UI) moveFolder(f mailcore.Folder, parent mailcore.FolderID) {
+	u.async(func() (any, error) { return u.cli.MoveFolder(f.ID, parent) }, func(_ any, err error) {
+		if err != nil {
+			u.warn("Move Folder", err.Error())
+			return
+		}
+		u.reloadAll()
+		u.say("Moved " + f.Name)
+	})
+}
+
+func (u *UI) deleteFolder(f mailcore.Folder) {
 	widgets.Confirm(u.app, "Delete folder?", fmt.Sprintf("Delete %q and its messages from the server? This cannot be undone.", f.Name),
 		[]string{"Delete", "Keep it"}, func(i int) {
 			if i != 0 {
@@ -130,29 +82,73 @@ func (u *UI) deleteFolder() {
 			}
 			u.async(func() (any, error) { return nil, u.cli.DeleteFolder(f.ID) }, func(_ any, err error) {
 				if err != nil {
-					u.fail("Delete Folder", err)
+					u.warn("Delete Folder", err.Error())
 					return
 				}
+				u.folder = mailcore.Folder{}
 				u.reloadAll()
 				u.say("Deleted " + f.Name)
 			})
 		})
 }
 
-func (u *UI) compactFolder() {
-	f, ok := u.openFolder("Compact Folder")
-	if !ok || f.NoSelect {
-		return
-	}
+func (u *UI) compactFolder(f mailcore.Folder) {
 	u.say("Compacting " + f.Name + "…")
 	u.async(func() (any, error) { return nil, u.cli.CompactFolder(f.ID) }, func(_ any, err error) {
 		if err != nil {
-			u.fail("Compact Folder", err)
+			u.warn("Compact Folder", err.Error())
 			return
 		}
 		u.reloadAll()
 		u.say("Compacted " + f.Name)
 	})
+}
+
+// emptyTrash deletes every message of the account's Trash, once asked.
+func (u *UI) emptyTrash() {
+	trash, ok := mailcore.SpecialFolderClient(u.cli, u.accountID(), mailcore.FolderTrash)
+	if !ok {
+		u.say("No Trash")
+		return
+	}
+	list, _ := u.cli.ListMessages(trash.ID, mailcore.Filter{})
+	if len(list) == 0 {
+		u.say("Trash is empty")
+		return
+	}
+	widgets.Confirm(u.app, "Empty Trash?", fmt.Sprintf("Permanently delete %d messages? (demo store only)", len(list)),
+		[]string{"Yes", "No"}, func(i int) {
+			if i != 0 {
+				u.say("Kept trash")
+				return
+			}
+			ids := make([]mailcore.MessageID, len(list))
+			for i, m := range list {
+				ids[i] = m.ID
+			}
+			u.say("Emptying Trash…")
+			u.async(func() (any, error) { return nil, u.cli.Delete(ids) }, func(_ any, err error) {
+				if err != nil {
+					u.warn("Empty Trash", err.Error())
+				} else {
+					u.say("Trash emptied")
+				}
+				u.picked = nil
+				u.reloadAll()
+			})
+		})
+}
+
+// removeCurrentAccount is Remove Account…: the account acted on.
+func (u *UI) removeCurrentAccount() {
+	id := u.accountID()
+	for _, a := range u.accounts {
+		if a.ID == id {
+			u.removeAccount(a)
+			return
+		}
+	}
+	u.warn("Remove account", "There is no account to remove.")
 }
 
 func (u *UI) muteThread() {

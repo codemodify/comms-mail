@@ -1,6 +1,6 @@
-// Command comms-mail-tui is comms-mail in a terminal: the folders, the
-// messages, reading, writing, searching and the accounts, keyboard first
-// (mutt's and aerc's keys where they have them; ? lists them all). It talks
+// Command comms-mail-tui is comms-mail in a terminal: the signed-off window
+// in a terminal's way, with the window's keys (the Menu's Keys lists them;
+// F10 opens the Menu), Light or Dark. It talks
 // to comms-maild over the same socket and the same API as the window, so
 // both may be open at once and agree, and it starts comms-maild when it is
 // not running.

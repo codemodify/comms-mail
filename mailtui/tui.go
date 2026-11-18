@@ -5,13 +5,12 @@
 // window shows here as it is made (the daemon's events), and the other way
 // round.
 //
-// It is meant for a whole day over ssh, as mutt and aerc are: keyboard
-// first, their keys where they have them (j and k, Enter, r, R, f, d, s,
-// /, ?), every command in the help screen (?) and the command palette
-// (Ctrl+K).
-//
-// Three screens: the index (the folders, the messages), the reader (one
-// message, its attachments) and Write. Accounts are a dialog.
+// It is the signed-off window in a terminal (the owner, 2026-11-18): the
+// window's keys and only those (keys.go), its title bar's Menu, Fetch,
+// Write and Search, its folder pane (the accounts, their folders, Tags,
+// the Outbox), its message list, its reading pane and message tabs (four
+// tabs each: Message, Security, Source, Markdown), its menus, its Search,
+// Settings and Write, its status bar. Light (the default) or Dark.
 package mailtui
 
 import (
@@ -33,52 +32,105 @@ type UI struct {
 	app *ui.App
 	cli *mailcore.Client
 
-	root   *ui.Flex // holds the screen showing, then the bars
+	root   *ui.Flex // the screen showing, then the status bar
 	screen ui.Widget
 
-	// the index
+	// the main screen: the title bar, then the tabs (Mail, then each
+	// message opened in a tab of its own)
+	main                                   *ui.Flex
+	menuBtn, fetchBtn, writeBtn, searchBtn *widgets.Button
+	tabs                                   *widgets.Tabs
+	opened                                 []*reader // the message tabs, in order after Mail
+
+	// the Mail tab
 	index    *ui.Flex
 	folders  *widgets.List
+	listCol  *ui.Flex
 	messages *widgets.Table
-	heading  *widgets.Label
-	undoBar  *widgets.Label
+	cards    *widgets.List
+	undoBar  *ui.Flex
+	undoText *widgets.Label
+	preview  *reader
+	panes    *ui.Flex
 	status   *widgets.StatusBar
 
-	reader *reader
 	writer *writer
+	prefs  tuiPrefs
 
-	// what the index shows; the UI goroutine's alone
-	accounts   []mailcore.Account
-	folderRows []folderRow
-	folder     mailcore.Folder
-	rows       []mailcore.Message
-	query      string // the search showing, "" for none
-	everywhere bool   // the search is of every folder
-	unread     map[mailcore.FolderID]int
-	pending    []mailcore.Pending
-	note       string // the status bar's last word, until the next
+	// what the Mail tab shows; the UI goroutine's alone
+	accounts      []mailcore.Account
+	folderRows    []folderRow
+	folder        mailcore.Folder
+	tags          []mailcore.Tag
+	filter        mailcore.Filter // the pins and the search's words
+	searchAll     bool
+	srv           serverSearch
+	srvAdded      int
+	rows          []mailcore.Message
+	picked        []mailcore.MessageID // the selection, the primary last
+	anchor        int                  // where Shift+Up/Down extend from
+	unread        map[mailcore.FolderID]int
+	unreadAll     int
+	muted         map[string]bool
+	sortCol       int
+	sortAsc       bool
+	pending       []mailcore.Pending
+	tagUndo       *tagUndo
+	note          string // the status bar's first part, until the next
+	online        bool
+	backend       string
+	queued        int
+	version       string
+	names         map[mailcore.FolderID]string
+	extending     bool   // Shift+Up/Down moving the cursor
+	afterAccounts func() // Settings › Accounts' table, while it shows
 
 	mu sync.Mutex
 	up bool // comms-maild answers
 }
 
-// folderRow is a row of the folder list: an account's heading, or a folder
-// under it.
+// The kinds of a folder pane row.
+const (
+	rowAccount = iota // an account, by its address
+	rowFolder         // a folder of an account, a tag's folder, the Outbox
+	rowTags           // the Tags heading
+	rowPin            // Unread, Starred, Attachment: a filter on the list
+)
+
+// folderRow is a row of the folder pane.
 type folderRow struct {
-	account mailcore.Account // a heading when folder.ID is ""
+	kind    int
+	account mailcore.Account
 	folder  mailcore.Folder
+	pin     string // rowPin: "unread", "starred", "attachment"
+	label   string
 	depth   int
+	color   string
 }
 
+// The message list's columns, as the window's.
 const (
-	folderWidth = 30
-	// Columns of the message list.
-	colFlags, colDate, colFrom, colSubject = 0, 1, 2, 3
+	colStar, colAttach, colStatus, colTopic, colWho, colWhen = 0, 1, 2, 3, 4, 5
 )
+
+// colSort is each column's sort, mailcore's.
+var colSort = [...]int{
+	colStar:   mailcore.SortStarred,
+	colAttach: mailcore.SortAttach,
+	colStatus: mailcore.SortStatus,
+	colTopic:  mailcore.SortSubject,
+	colWho:    mailcore.SortWho,
+	colWhen:   mailcore.SortDate,
+}
+
+const folderWidth = 30
 
 // New builds the terminal UI over a connected client, in app.
 func New(app *ui.App, cli *mailcore.Client) *UI {
-	u := &UI{app: app, cli: cli, up: true, unread: map[mailcore.FolderID]int{}}
+	u := &UI{app: app, cli: cli, up: true, online: true, unread: map[mailcore.FolderID]int{},
+		muted: map[string]bool{}, sortCol: colWhen, version: mailcore.Version, names: map[mailcore.FolderID]string{}}
+	u.prefs = loadPrefs()
+	u.applyTheme()
 	u.build()
 	return u
 }
@@ -87,88 +139,136 @@ func New(app *ui.App, cli *mailcore.Client) *UI {
 func (u *UI) Root() ui.Widget { return u.root }
 
 func (u *UI) build() {
+	u.menuBtn = widgets.NewButton("≡ Menu", u.openAppMenu)
+	u.menuBtn.SetFlat(true)
+	u.fetchBtn = widgets.NewButton("Fetch", u.fetch)
+	u.fetchBtn.SetFlat(true)
+	u.writeBtn = widgets.NewButton("Write", u.write)
+	u.writeBtn.SetFlat(true)
+	u.searchBtn = widgets.NewButton("Search", u.openSearch)
+	u.searchBtn.SetFlat(true)
+	top := ui.Row(u.menuBtn, u.fetchBtn, u.writeBtn, u.searchBtn)
+	top.SetName("titlebar")
+
 	u.folders = widgets.NewList(0, u.paintFolder)
 	u.folders.SetBorder(true, "Folders")
 	u.folders.SetWidth(ui.Cells(folderWidth))
 	u.folders.SetName("folders")
-	u.folders.OnActivate(func(i int) { u.openFolderRow(i, true) })
+	u.folders.OnSelect(func(i int) { u.selectFolderRow(i) })
+	u.folders.OnActivate(func(i int) {
+		u.selectFolderRow(i)
+		u.listFocus()
+	})
 
 	u.messages = widgets.NewTable([]widgets.Column{
-		{Title: "", Width: ui.Cells(3)},
-		{Title: "Date", Width: ui.Cells(12)},
-		{Title: "From", Width: ui.Cells(24)},
-		{Title: "Subject", Width: ui.Fill(1)},
+		colStar:   {Title: "★", Width: ui.Cells(1)},
+		colAttach: {Title: "+", Width: ui.Cells(1)},
+		colStatus: {Title: "●", Width: ui.Cells(1)},
+		colTopic:  {Title: "Topic", Width: ui.Fill(1)},
+		colWho:    {Title: "Who", Width: ui.Cells(16)},
+		colWhen:   {Title: "When", Width: ui.Cells(10)},
 	}, 0, u.cell)
-	u.messages.SetBorder(true, "")
 	u.messages.SetName("messages")
 	u.messages.SetHeight(ui.Fill(1))
 	u.messages.SetRowStyle(u.rowStyle)
-	u.messages.OnActivate(func(int) { u.openSelected() })
-	u.messages.OnSelect(func(int) { u.drawStatus() })
+	u.messages.OnActivate(func(int) { u.openInTab() })
+	u.messages.OnSelect(func(i int) { u.cursorMoved(i) })
+	u.messages.OnSort(func(column int) {
+		if column == u.sortCol {
+			u.sortAsc = !u.sortAsc
+		} else {
+			u.sortCol, u.sortAsc = column, column != colWhen
+		}
+		u.reloadMessages()
+	})
+	u.cards = widgets.NewList(0, u.paintCard)
+	u.cards.SetName("cards")
+	u.cards.SetHeight(ui.Fill(1))
+	u.cards.OnActivate(func(int) { u.openInTab() })
+	u.cards.OnSelect(func(i int) { u.cursorMoved(i) })
 
-	u.heading = widgets.NewLabel("")
-	u.heading.SetTruncate(widgets.TruncateEnd)
-	u.undoBar = widgets.NewLabel("")
-	u.undoBar.SetTone(widgets.ToneAccent)
+	u.undoText = widgets.NewLabel("")
+	u.undoText.SetTone(widgets.ToneAccent)
+	undo := widgets.NewButton("Undo", u.undo)
+	undo.SetName("undo")
+	u.undoBar = ui.Row(u.undoText, undo)
 	u.undoBar.SetHidden(true)
 
-	right := ui.Column(u.heading, u.messages, u.undoBar)
-	right.SetWidth(ui.Fill(1))
-	u.index = ui.Row(u.folders, right)
-	u.index.SetHeight(ui.Fill(1))
+	u.listCol = ui.Column(u.messages, u.cards, u.undoBar)
+	u.preview = newReader(u, false)
+	u.index = ui.Row(u.folders)
 	u.index.SetName("index")
+	u.layoutPanes()
+
+	u.tabs = widgets.NewTabs()
+	u.tabs.AddTab("Mail", u.index)
+	u.tabs.SetPinned(0, true)
+	u.tabs.SetClosable(true)
+	u.tabs.OnClose(func(i int) { u.closeTab(i) })
+	u.tabs.SetHeight(ui.Fill(1))
+	u.tabs.SetName("tabs")
 
 	u.status = widgets.NewStatusBar()
-	u.screen = u.index
-	u.root = ui.Column(u.index, u.status)
+	u.main = ui.Column(top, u.tabs)
+	u.main.SetHeight(ui.Fill(1))
+	u.main.SetName("main")
+	u.screen = u.main
+	u.root = ui.Column(u.main, u.status)
 	u.root.SetWidth(ui.Fill(1))
 	u.root.SetHeight(ui.Fill(1))
 
-	u.reader = newReader(u)
 	u.writer = newWriter(u)
+	u.bindKeys()
+}
 
-	// mutt's and aerc's j and k beside the arrows, in every list
-	for _, prefix := range []string{"table", "list"} {
-		u.app.Bind(prefix+".down", "down", "j")
-		u.app.Bind(prefix+".up", "up", "k")
-		u.app.Bind(prefix+".first", "home", "g")
-		u.app.Bind(prefix+".last", "end", "G")
+// layoutPanes lays the Mail tab out as View says: the list beside the
+// reading pane (Vertical) or above it (Classic), the table or the cards,
+// the density's borders.
+func (u *UI) layoutPanes() {
+	if u.panes != nil {
+		u.index.Remove(u.panes)
 	}
-	for _, command := range []ui.Command{
-		{Name: "mail.help", Title: "Keys and commands", Keys: []string{"?", "f1"}, Run: u.showHelp},
-		{Name: "mail.quit", Title: "Quit", Keys: []string{"q"}, Run: u.quit},
-		{Name: "mail.focusFolders", Title: "Folders", Keys: []string{"c"}, Run: func() { u.folders.Focus() }},
-		{Name: "mail.switchPane", Title: "Folders or messages", Keys: []string{"tab"}, Hidden: true, Run: u.switchPane},
-		{Name: "mail.compose", Title: "Write", Keys: []string{"m", "C"}, Run: func() { u.writer.open(mailcore.Message{}, "", "") }},
-		{Name: "mail.reply", Title: "Reply", Keys: []string{"r"}, Run: func() { u.prepare(mailcore.PrepareReply) }},
-		{Name: "mail.replyAll", Title: "Reply to all", Keys: []string{"R"}, Run: func() { u.prepare(mailcore.PrepareReplyAll) }},
-		{Name: "mail.forward", Title: "Forward", Keys: []string{"f"}, Run: func() { u.prepare(mailcore.PrepareForward) }},
-		{Name: "mail.delete", Title: "Delete", Keys: []string{"d", "delete"}, Run: u.deleteSelected},
-		{Name: "mail.archive", Title: "Archive", Keys: []string{"a"}, Run: func() { u.moveToKind(mailcore.FolderArchive, "Archive", "Archived") }},
-		{Name: "mail.junk", Title: "Junk", Keys: []string{"!"}, Run: func() { u.moveToKind(mailcore.FolderJunk, "Junk", "Moved to Junk") }},
-		{Name: "mail.move", Title: "Move to…", Keys: []string{"s"}, Run: u.moveSelected},
-		{Name: "mail.undo", Title: "Undo", Keys: []string{"u", "ctrl+z"}, Run: u.undo},
-		{Name: "mail.read", Title: "Read or unread", Keys: []string{"N"}, Run: u.toggleRead},
-		{Name: "mail.star", Title: "Star", Keys: []string{"F"}, Run: u.toggleStar},
-		{Name: "mail.search", Title: "Search this folder", Keys: []string{"/"}, Run: func() { u.askSearch(false) }},
-		{Name: "mail.searchAll", Title: "Search every folder", Keys: []string{"\\"}, Run: func() { u.askSearch(true) }},
-		{Name: "mail.clearSearch", Title: "Clear the search", Keys: []string{"escape"}, Hidden: true, Run: u.clearSearch},
-		{Name: "mail.fetch", Title: "Get messages", Keys: []string{"$", "f5"}, Run: u.fetch},
-		{Name: "mail.accounts", Title: "Accounts", Keys: []string{"A"}, Run: u.showAccounts},
-		{Name: "mail.palette", Title: "Command palette", Keys: []string{"ctrl+k"}, Hidden: true, Run: func() { widgets.OpenCommandPalette(u.app) }},
-		// the window's keys a terminal has too (the owner signed the
-		// window off, 2026-11-17): Ctrl+F searches, Ctrl+U the source,
-		// # deletes, E reads
-		{Name: "mail.searchWindow", Title: "Search this folder", Keys: []string{"ctrl+f"}, Hidden: true, Run: func() { u.askSearch(false) }},
-		{Name: "mail.source", Title: "Message Source", Keys: []string{"ctrl+u"}, Run: u.showSource},
-		{Name: "mail.deleteHash", Title: "Delete", Keys: []string{"#"}, Hidden: true, Run: u.deleteSelected},
-		{Name: "mail.open", Title: "Read it", Keys: []string{"e"}, Hidden: true, Run: u.openSelected},
-	} {
-		u.index.AddCommand(command)
+	u.listCol.Remove(u.messages)
+	u.listCol.Remove(u.cards)
+	u.listCol.Remove(u.undoBar)
+	if u.prefs.Cards {
+		u.listCol.Add(u.cards)
+	} else {
+		u.listCol.Add(u.messages)
 	}
-	for _, c := range u.folderCommands() {
-		u.index.AddCommand(ui.Command{Name: c.name, Title: c.title, Run: c.run})
+	u.listCol.Add(u.undoBar)
+	if u.prefs.Classic {
+		u.listCol.SetWidth(ui.Fill(1))
+		u.listCol.SetHeight(ui.Fill(1))
+		u.preview.root.SetWidth(ui.Fill(1))
+		u.preview.root.SetHeight(ui.Fill(1))
+		u.panes = ui.Column(u.listCol, u.preview.root)
+	} else {
+		// the list wider than the reading pane, as the window's
+		u.listCol.SetWidth(ui.Fill(3))
+		u.listCol.SetHeight(ui.Fill(1))
+		u.preview.root.SetWidth(ui.Fill(2))
+		u.preview.root.SetHeight(ui.Fill(1))
+		u.panes = ui.Row(u.listCol, u.preview.root)
 	}
+	u.panes.SetWidth(ui.Fill(1))
+	u.panes.SetHeight(ui.Fill(1))
+	u.index.Add(u.panes)
+	u.index.SetHeight(ui.Fill(1))
+	// Density: Compact draws no frames, Default frames the panes, Relaxed
+	// frames them with room inside.
+	border := u.prefs.Density != densityCompact
+	pad := ui.Edges{}
+	if u.prefs.Density == densityRelaxed {
+		pad = ui.Edges{Left: 1, Right: 1}
+	}
+	u.folders.SetBorder(border, "Folders")
+	u.messages.SetBorder(border, "")
+	u.cards.SetBorder(border, "")
+	u.folders.SetPadding(pad)
+	u.messages.SetPadding(pad)
+	u.cards.SetPadding(pad)
+	u.preview.setBorder(border, pad)
 }
 
 // Start connects the events, shows what the daemon has and puts the cursor
@@ -189,13 +289,17 @@ func (u *UI) Start() {
 			u.drawStatus()
 		})
 	})
+	if st, err := u.cli.Status(); err == nil {
+		u.backend = st.Backend
+		u.online = st.Online
+	}
 	u.reloadAll()
 	if waiting, err := u.cli.PendingRemovals(); err == nil {
 		u.showPending(waiting)
 	}
-	u.messages.Focus()
+	u.listFocus()
 	if len(u.accounts) == 0 {
-		u.say("No account yet: A adds one.")
+		u.say("No account yet: Settings › Accounts › Add.")
 	}
 }
 
@@ -211,32 +315,41 @@ func (u *UI) show(screen ui.Widget) {
 	u.screen = screen
 }
 
-// showIndex goes back to the index, its list focused.
+// showIndex goes back to the main screen, the Mail tab's list focused.
 func (u *UI) showIndex() {
-	u.show(u.index)
-	u.messages.Focus()
+	u.show(u.main)
+	u.tabs.Select(0)
+	u.listFocus()
 	u.drawStatus()
 }
 
-func (u *UI) quit() { u.app.Quit() }
-
-func (u *UI) switchPane() {
-	if u.folders.HasFocus() {
-		u.messages.Focus()
+// listFocus puts the focus in the message list (the table or the cards).
+func (u *UI) listFocus() {
+	if u.prefs.Cards {
+		u.cards.Focus()
 	} else {
-		u.folders.Focus()
+		u.messages.Focus()
 	}
+}
+
+func (u *UI) quit() {
+	u.app.Quit()
 }
 
 // async runs work off the app's goroutine, then done on it.
 func (u *UI) async(work func() (any, error), done func(any, error)) {
 	go func() {
 		v, err := work()
-		u.app.Do(func() { done(v, err) })
+		u.app.Do(func() {
+			if done != nil {
+				done(v, err)
+			}
+		})
 	}()
 }
 
-// say puts a word in the status bar until the next.
+// say puts a word in the status bar's first part until the next, as the
+// window's mark.
 func (u *UI) say(text string) {
 	u.note = text
 	u.drawStatus()
@@ -250,6 +363,11 @@ func (u *UI) fail(what string, err error) {
 	}
 	u.say(what + ": " + err.Error())
 	u.app.Bell()
+}
+
+// warn says what went wrong in a dialog, as the window's widgets.Warn.
+func (u *UI) warn(title, text string) {
+	widgets.Confirm(u.app, title, text, []string{"OK"}, func(int) {})
 }
 
 // ------------------------------------------------------------- events
@@ -300,7 +418,8 @@ func (u *UI) reloadAll() {
 	u.drawStatus()
 }
 
-// reloadFolders reads the accounts, their folders and the unread counts.
+// reloadFolders reads the accounts, their folders, the tags, the Outbox
+// and the unread counts: the window's folder pane.
 func (u *UI) reloadFolders() {
 	accounts, err := u.cli.Accounts()
 	if err != nil {
@@ -308,17 +427,40 @@ func (u *UI) reloadFolders() {
 		return
 	}
 	u.accounts = accounts
+	if tags, err := u.cli.Tags(); err == nil {
+		u.tags = tags
+	}
+	if counts, total, err := u.cli.UnreadAll(); err == nil {
+		u.unread, u.unreadAll = counts, total
+	}
 	var rows []folderRow
 	for _, a := range accounts {
 		folders, err := u.cli.ListFolders(a.ID)
 		if err != nil {
 			continue
 		}
-		rows = append(rows, folderRow{account: a})
+		for _, f := range folders {
+			u.names[f.ID] = f.Name
+		}
+		rows = append(rows, folderRow{kind: rowAccount, account: a, label: a.Address})
 		rows = append(rows, orderFolders(folders)...)
 	}
-	if counts, _, err := u.cli.UnreadAll(); err == nil {
-		u.unread = counts
+	rows = append(rows, folderRow{kind: rowTags, label: "Tags"})
+	for _, t := range u.tags {
+		if pin, ok := systemPin(t.Name); ok {
+			rows = append(rows, folderRow{kind: rowPin, pin: pin, label: t.Name, depth: 1, color: t.Color})
+			continue
+		}
+		id := mailcore.TagFolderID(t.Name)
+		rows = append(rows, folderRow{kind: rowFolder, depth: 1, label: t.Name, color: t.Color,
+			folder: mailcore.Folder{ID: id, AccountID: mailcore.AccountTags, Name: t.Name, Kind: mailcore.FolderCustom, Virtual: true, Tag: t.Name}})
+	}
+	if vfs, err := u.cli.VirtualFolders(); err == nil {
+		for _, f := range vfs {
+			if f.ID == mailcore.FolderOutbox {
+				rows = append(rows, folderRow{kind: rowFolder, folder: f, label: f.Name})
+			}
+		}
 	}
 	keep := u.folder.ID
 	// The cursor stays on the row it was on (a refresh, as mail is
@@ -328,7 +470,7 @@ func (u *UI) reloadFolders() {
 	if i := u.folders.Selected(); i >= 0 && i < len(u.folderRows) {
 		was := u.folderRows[i]
 		for j, r := range rows {
-			if r.folder.ID == was.folder.ID && r.account.ID == was.account.ID {
+			if r.kind == was.kind && r.folder.ID == was.folder.ID && r.account.ID == was.account.ID && r.pin == was.pin {
 				cursor = j
 				break
 			}
@@ -338,14 +480,14 @@ func (u *UI) reloadFolders() {
 	u.folders.SetCount(len(rows))
 	at := -1
 	for i, r := range rows {
-		if r.folder.ID != "" && r.folder.ID == keep {
+		if r.kind == rowFolder && r.folder.ID != "" && r.folder.ID == keep {
 			at = i
 		}
 	}
 	if at < 0 {
 		// the first Inbox, else the first folder
 		for i, r := range rows {
-			if r.folder.ID != "" && (at < 0 || r.folder.Kind == mailcore.FolderInbox && rows[at].folder.Kind != mailcore.FolderInbox) {
+			if r.kind == rowFolder && !r.folder.Virtual && (at < 0 || r.folder.Kind == mailcore.FolderInbox && rows[at].folder.Kind != mailcore.FolderInbox) {
 				at = i
 			}
 		}
@@ -354,12 +496,24 @@ func (u *UI) reloadFolders() {
 		} else {
 			u.folder = mailcore.Folder{}
 		}
+	} else {
+		u.folder = rows[at].folder
 	}
 	if cursor >= 0 {
 		u.folders.SetSelected(cursor)
 	} else if at >= 0 {
 		u.folders.SetSelected(at)
 	}
+}
+
+// systemPin is a system tag's pin on the list: Unread, Starred,
+// Attachment.
+func systemPin(name string) (string, bool) {
+	switch p := strings.ToLower(strings.TrimSpace(name)); p {
+	case "unread", "starred", "attachment":
+		return p, true
+	}
+	return "", false
 }
 
 // orderFolders is an account's folders as the sidebar lists them: the
@@ -395,7 +549,7 @@ func orderFolders(folders []mailcore.Folder) []folderRow {
 			return ri < rj
 		})
 		for _, f := range list {
-			out = append(out, folderRow{folder: f, depth: depth})
+			out = append(out, folderRow{kind: rowFolder, folder: f, label: f.Name, depth: depth + 1})
 			walk(f.ID, depth+1)
 		}
 	}
@@ -403,50 +557,106 @@ func orderFolders(folders []mailcore.Folder) []folderRow {
 	return out
 }
 
-// reloadMessages reads the list of the folder showing, or the search's.
+// reloadMessages reads the list of the folder showing, or the search's,
+// as the window's loadVisible: the server's hits merged in, muted threads
+// hidden when View says so, threaded or sorted.
 func (u *UI) reloadMessages() {
 	var (
 		rows []mailcore.Message
 		err  error
 	)
+	kind := u.folder.Kind
+	searching := u.searchAll && strings.TrimSpace(u.filter.Query) != ""
 	switch {
-	case u.query != "" && u.everywhere:
-		rows, err = u.cli.Search(mailcore.SearchQuery{Filter: mailcore.Filter{Query: u.query}})
+	case searching:
+		rows, err = u.cli.Search(mailcore.SearchQuery{Filter: u.filter})
+		kind = mailcore.FolderInbox
 	case u.folder.ID == "":
 		rows = nil
 	default:
-		rows, err = u.cli.ListMessages(u.folder.ID, mailcore.Filter{Query: u.query})
+		rows, err = u.cli.ListMessages(u.folder.ID, u.filter)
 	}
 	if err != nil {
 		u.fail("Messages", err)
 		return
 	}
-	// newest first, as every mail client lists them
-	slices.SortStableFunc(rows, func(a, b mailcore.Message) int { return b.Date.Compare(a.Date) })
-	selected := u.selectedID()
+	rows, u.srvAdded = u.mergeServerHits(rows)
+	u.maybeSearchServer()
+	if ids, err := u.cli.MutedThreads(); err == nil {
+		u.muted = map[string]bool{}
+		for _, id := range ids {
+			u.muted[id] = true
+		}
+	}
+	if u.prefs.HideMuted && len(u.muted) > 0 {
+		keep := rows[:0]
+		for _, m := range rows {
+			if m.ThreadID == "" || !u.muted[m.ThreadID] {
+				keep = append(keep, m)
+			}
+		}
+		rows = keep
+	}
+	if u.prefs.Threaded && !searching {
+		rows = mailcore.GroupThreaded(rows, kind, colSort[u.sortCol], u.sortAsc)
+	} else {
+		mailcore.SortMessages(rows, colSort[u.sortCol], u.sortAsc, kind)
+	}
+	primary := u.primaryID()
 	u.rows = rows
 	u.messages.SetCount(len(rows))
-	if i := slices.IndexFunc(rows, func(m mailcore.Message) bool { return m.ID == selected }); i >= 0 {
-		u.messages.SetSelected(i)
+	u.cards.SetCount(len(rows))
+	u.messages.SetSortMark(u.sortCol, u.sortAsc)
+	u.prunePicked()
+	if i := slices.IndexFunc(rows, func(m mailcore.Message) bool { return m.ID == primary }); i >= 0 {
+		u.setCursor(i)
+	} else if len(rows) > 0 && u.cursor() >= len(rows) {
+		u.setCursor(len(rows) - 1)
 	}
-	u.drawHeading()
+	u.showPreview()
 	u.drawStatus()
 }
 
-// openFolderRow shows the folder of row i; with focus, the message list
-// takes the focus.
-func (u *UI) openFolderRow(i int, focus bool) {
-	if i < 0 || i >= len(u.folderRows) || u.folderRows[i].folder.ID == "" || u.folderRows[i].folder.NoSelect {
+// selectFolderRow is a row of the folder pane chosen: a folder shows, an
+// account its Inbox, a pin toggles its filter.
+func (u *UI) selectFolderRow(i int) {
+	if i < 0 || i >= len(u.folderRows) {
 		return
 	}
-	u.folder = u.folderRows[i].folder
-	u.query, u.everywhere = "", false
-	u.messages.SetSelected(0)
-	u.reloadMessages()
-	go u.cli.FocusFolder(u.folder.ID) // IDLE on it
-	if focus {
-		u.messages.Focus()
+	r := u.folderRows[i]
+	switch r.kind {
+	case rowPin:
+		switch r.pin {
+		case "unread":
+			u.filter.Unread = !u.filter.Unread
+		case "starred":
+			u.filter.Starred = !u.filter.Starred
+		case "attachment":
+			u.filter.Attachment = !u.filter.Attachment
+		}
+		u.reloadMessages()
+		return
+	case rowAccount:
+		if inbox, ok := mailcore.SpecialFolderClient(u.cli, r.account.ID, mailcore.FolderInbox); ok {
+			u.openFolder(inbox)
+		}
+		return
+	case rowFolder:
+		if r.folder.NoSelect || r.folder.ID == u.folder.ID {
+			return
+		}
+		u.openFolder(r.folder)
 	}
+}
+
+// openFolder shows f's messages.
+func (u *UI) openFolder(f mailcore.Folder) {
+	u.folder = f
+	u.searchAll = false
+	u.picked = nil
+	u.setCursor(0)
+	u.reloadMessages()
+	go u.cli.FocusFolder(f.ID) // IDLE on it
 }
 
 // ------------------------------------------------------------- drawing
@@ -457,80 +667,127 @@ func (u *UI) paintFolder(painter *ui.Painter, i int, style ui.Style) {
 	}
 	r := u.folderRows[i]
 	theme := painter.Theme()
-	if r.folder.ID == "" {
+	switch r.kind {
+	case rowAccount, rowTags:
 		heading := withGround(theme.Muted, style)
-		painter.Text(1, 0, accountTitle(r.account), heading)
+		heading.Attributes |= colors.Bold
+		painter.Text(1, 0, r.label, heading)
+		return
+	case rowPin:
+		on := r.pin == "unread" && u.filter.Unread || r.pin == "starred" && u.filter.Starred || r.pin == "attachment" && u.filter.Attachment
+		mark := "  "
+		if on {
+			mark = "✓ "
+		}
+		painter.Text(1+2*r.depth, 0, mark+r.label, style)
 		return
 	}
-	x := 2 + 2*r.depth
-	name := r.folder.Name
+	x := 1 + 2*r.depth
+	name := r.label
 	if r.folder.ID == u.folder.ID {
 		name = "▸ " + name
 	}
-	x += painter.Text(x, 0, name, style)
-	if n := u.unread[r.folder.ID]; n > 0 {
+	text := name
+	n := u.unread[r.folder.ID]
+	if n > 0 {
+		text = fmt.Sprintf("%s (%d)", name, n)
 		bold := style
 		bold.Attributes |= colors.Bold
-		painter.Text(x, 0, fmt.Sprintf(" (%d)", n), bold)
+		painter.Text(x, 0, text, bold)
+		return
 	}
+	painter.Text(x, 0, text, style)
 }
 
-// accountTitle is an account as the sidebar names it: its name, else its
-// address.
-func accountTitle(a mailcore.Account) string {
-	if strings.TrimSpace(a.Name) != "" {
-		return a.Name
-	}
-	return a.Address
-}
-
-// cell is a message list cell's text.
+// cell is a message list cell's text: the window's marks and words.
 func (u *UI) cell(row, column int) string {
 	if row < 0 || row >= len(u.rows) {
 		return ""
 	}
 	m := u.rows[row]
 	switch column {
-	case colFlags:
-		return flags(m)
-	case colDate:
+	case colStar:
+		if m.Starred {
+			return "★"
+		}
+	case colAttach:
+		if m.HasAttach {
+			return "+"
+		}
+	case colStatus:
+		switch {
+		case !m.Read:
+			return "●"
+		case m.Forwarded:
+			return "→"
+		case m.Answered:
+			return "←"
+		}
+	case colTopic:
+		sub := m.Subject
+		if strings.TrimSpace(sub) == "" {
+			sub = "(no subject)"
+		}
+		if m.ThreadID != "" && u.muted[m.ThreadID] {
+			sub = "(muted) " + sub
+		}
+		return sub
+	case colWho:
+		who := m.Correspondent(u.listKind())
+		if u.mixedFolders() {
+			if name := u.names[m.Folder]; name != "" {
+				who += "  ·  " + name
+			}
+		}
+		return who
+	case colWhen:
 		return mailcore.FormatDate(m.Date, u.app.Now())
-	case colFrom:
-		if u.folder.Kind == mailcore.FolderSent || u.folder.Kind == mailcore.FolderDrafts {
-			return "To " + mailcore.DisplayName(mailcore.FirstAddr(m.To))
-		}
-		return mailcore.DisplayName(m.From)
-	case colSubject:
-		if m.Subject == "" {
-			return "(no subject)"
-		}
-		return m.Subject
 	}
 	return ""
 }
 
-// flags are a message's marks, mutt's way: N new, * starred, + an
-// attachment, r answered.
-func flags(m mailcore.Message) string {
-	b := []byte("   ")
-	if !m.Read {
-		b[0] = 'N'
-	} else if m.Answered {
-		b[0] = 'r'
+// paintCard is a message as Card view shows it: its marks, who and when,
+// then its topic.
+func (u *UI) paintCard(painter *ui.Painter, i int, style ui.Style) {
+	if i < 0 || i >= len(u.rows) {
+		return
 	}
-	if m.Starred {
-		b[1] = '*'
-	}
-	if m.HasAttach {
-		b[2] = '+'
-	}
-	return string(b)
+	style = u.rowStyle(i, style)
+	marks := u.cell(i, colStar) + u.cell(i, colAttach) + u.cell(i, colStatus)
+	line := fmt.Sprintf("%-3s %s · %s — %s", marks, u.cell(i, colWho), u.cell(i, colWhen), u.cell(i, colTopic))
+	painter.Text(0, 0, line, style)
 }
 
-// rowStyle draws unread messages bold.
+func (u *UI) listKind() mailcore.FolderKind {
+	if u.searchAll && strings.TrimSpace(u.filter.Query) != "" {
+		return mailcore.FolderInbox
+	}
+	return u.folder.Kind
+}
+
+// mixedFolders says the list holds more than one folder's messages.
+func (u *UI) mixedFolders() bool {
+	if len(u.rows) == 0 {
+		return false
+	}
+	first := u.rows[0].Folder
+	for _, m := range u.rows[1:] {
+		if m.Folder != first {
+			return true
+		}
+	}
+	return false
+}
+
+// rowStyle draws unread messages bold and the selected rows marked.
 func (u *UI) rowStyle(row int, style ui.Style) ui.Style {
-	if row >= 0 && row < len(u.rows) && !u.rows[row].Read {
-		style.Attributes |= colors.Bold
+	if row >= 0 && row < len(u.rows) {
+		if !u.rows[row].Read {
+			style.Attributes |= colors.Bold
+		}
+		if len(u.picked) > 1 && slices.Contains(u.picked, u.rows[row].ID) {
+			style.Attributes |= colors.Reverse
+		}
 	}
 	return style
 }
@@ -542,19 +799,9 @@ func withGround(role, row ui.Style) ui.Style {
 	return role
 }
 
-func (u *UI) drawHeading() {
-	switch {
-	case u.query != "" && u.everywhere:
-		u.heading.SetText(fmt.Sprintf(" Search of every folder: %q · %s · Escape clears", u.query, count(len(u.rows), "message")))
-	case u.query != "":
-		u.heading.SetText(fmt.Sprintf(" %s: %q · %s · Escape clears", u.folder.Name, u.query, count(len(u.rows), "message")))
-	case u.folder.ID == "":
-		u.heading.SetText(" No folder")
-	default:
-		u.heading.SetText(fmt.Sprintf(" %s · %s", u.folder.Name, count(len(u.rows), "message")))
-	}
-}
-
+// drawStatus is the window's status bar: "N unread · k selected" (or the
+// last word said), "Folder · n shown", "Online · backend · n queued", and
+// the version.
 func (u *UI) drawStatus() {
 	u.mu.Lock()
 	up := u.up
@@ -564,15 +811,34 @@ func (u *UI) drawStatus() {
 		u.status.SetRight("")
 		return
 	}
-	left := u.note
-	if left == "" && u.folder.ID != "" {
-		left = u.folder.Name
-		if n := u.unread[u.folder.ID]; n > 0 {
-			left += fmt.Sprintf(" · %d unread", n)
+	first := u.note
+	if first == "" {
+		first = fmt.Sprintf("%d unread", u.unreadAll)
+		if n := len(u.picked); n > 1 {
+			first += fmt.Sprintf("  ·  %d selected", n)
 		}
 	}
-	u.status.SetLeft(left)
-	u.status.SetRight("? keys   m write   / search   A accounts   q quit")
+	name := u.folder.Name
+	if u.folder.Virtual {
+		name = "Virtual · " + name
+	}
+	shown := fmt.Sprintf("%s  ·  %d shown", name, len(u.rows))
+	if u.srvAdded > 0 {
+		shown += fmt.Sprintf(" (%d from the server)", u.srvAdded)
+	}
+	u.status.SetLeft(first + "   " + shown)
+	line := u.backend
+	if line == "" {
+		line = "comms-maild"
+	}
+	if ops, err := u.cli.Outbox(); err == nil && len(ops) > 0 {
+		line += fmt.Sprintf(" · %d queued", len(ops))
+	}
+	state := "Online · "
+	if !u.online {
+		state = "Offline · "
+	}
+	u.status.SetRight(state + line + "   " + u.version)
 }
 
 func count(n int, what string) string {
@@ -584,123 +850,325 @@ func count(n int, what string) string {
 
 // ------------------------------------------------------------- selection
 
-func (u *UI) selectedID() mailcore.MessageID {
+// cursor is the list's current row.
+func (u *UI) cursor() int {
+	if u.prefs.Cards {
+		return u.cards.Selected()
+	}
+	return u.messages.Selected()
+}
+
+// setCursor moves the list's current row, in the table and the cards.
+func (u *UI) setCursor(i int) {
+	u.messages.SetSelected(i)
+	u.cards.SetSelected(i)
+}
+
+// cursorMoved is the current row moved (a click, the arrows): one row
+// selected, as the window's click — shown, and marked read.
+func (u *UI) cursorMoved(i int) {
+	if i < 0 || i >= len(u.rows) {
+		return
+	}
+	if u.extending {
+		return
+	}
+	u.anchor = i
+	u.picked = []mailcore.MessageID{u.rows[i].ID}
+	u.messages.SetSelected(i)
+	u.cards.SetSelected(i)
+	m := u.rows[i]
+	if !m.Read {
+		read := true
+		go u.cli.SetFlags(m.ID, mailcore.FlagPatch{Read: &read})
+	}
+	u.showPreview()
+	u.drawStatus()
+}
+
+// extend is Shift+Up or Shift+Down: the selection grows (or shrinks)
+// from where it was started, the current row moving by.
+func (u *UI) extend(by int) {
+	i := u.cursor() + by
+	if i < 0 || i >= len(u.rows) {
+		return
+	}
+	u.extending = true
+	u.setCursor(i)
+	u.extending = false
+	lo, hi := min(u.anchor, i), max(u.anchor, i)
+	u.picked = u.picked[:0]
+	for j := lo; j <= hi; j++ {
+		if j != i {
+			u.picked = append(u.picked, u.rows[j].ID)
+		}
+	}
+	u.picked = append(u.picked, u.rows[i].ID)
+	u.showPreview()
+	u.drawStatus()
+}
+
+// selectAll is Ctrl+A: every message of the list.
+func (u *UI) selectAll() {
+	cur := u.cursor()
+	u.picked = u.picked[:0]
+	for j, m := range u.rows {
+		if j != cur {
+			u.picked = append(u.picked, m.ID)
+		}
+	}
+	if cur >= 0 && cur < len(u.rows) {
+		u.picked = append(u.picked, u.rows[cur].ID)
+	}
+	u.drawStatus()
+}
+
+// prunePicked keeps only the selected messages still listed.
+func (u *UI) prunePicked() {
+	keep := u.picked[:0]
+	for _, id := range u.picked {
+		if slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == id }) {
+			keep = append(keep, id)
+		}
+	}
+	u.picked = keep
+}
+
+func (u *UI) primaryID() mailcore.MessageID {
 	if m, ok := u.selected(); ok {
 		return m.ID
 	}
 	return ""
 }
 
+// selected is the list's current message.
 func (u *UI) selected() (mailcore.Message, bool) {
-	i := u.messages.Selected()
+	i := u.cursor()
 	if i < 0 || i >= len(u.rows) {
 		return mailcore.Message{}, false
 	}
 	return u.rows[i], true
 }
 
-// current is the message acted on: the one read, else the one selected.
+// activeTab is the message tab showing, nil on Mail.
+func (u *UI) activeTab() *reader {
+	i := u.tabs.Selected()
+	if u.screen != u.main || i <= 0 || i-1 >= len(u.opened) {
+		return nil
+	}
+	return u.opened[i-1]
+}
+
+// current is the message acted on: the open tab's, else the list's
+// current one.
 func (u *UI) current() (mailcore.Message, bool) {
-	if u.screen == u.reader.root && u.reader.msg.ID != "" {
-		return u.reader.msg, true
+	if r := u.activeTab(); r != nil {
+		return r.msg, true
 	}
 	return u.selected()
 }
 
-// openSelected opens the selected message in the reader.
-func (u *UI) openSelected() {
+// ids are what an action applies to, as the window's: the open tab's
+// message, else every selected message.
+func (u *UI) ids() []mailcore.MessageID {
+	if r := u.activeTab(); r != nil {
+		return []mailcore.MessageID{r.msg.ID}
+	}
+	if len(u.picked) > 0 {
+		return append([]mailcore.MessageID(nil), u.picked...)
+	}
 	if m, ok := u.selected(); ok {
-		if m.Folder != "" && u.folder.Kind == mailcore.FolderDrafts {
-			u.openDraft(m)
-			return
+		return []mailcore.MessageID{m.ID}
+	}
+	return nil
+}
+
+func (u *UI) messageByID(id mailcore.MessageID) (mailcore.Message, bool) {
+	for _, m := range u.rows {
+		if m.ID == id {
+			return m, true
 		}
-		u.reader.open(m)
+	}
+	for _, r := range u.opened {
+		if r.msg.ID == id {
+			return r.msg, true
+		}
+	}
+	return mailcore.Message{}, false
+}
+
+// showPreview shows the current message in the reading pane.
+func (u *UI) showPreview() {
+	m, ok := u.selected()
+	if !ok {
+		u.preview.clear()
+		return
+	}
+	if u.preview.msg.ID != m.ID {
+		u.preview.open(m)
+	} else {
+		u.preview.msg.Read, u.preview.msg.Starred, u.preview.msg.Tags = m.Read, m.Starred, m.Tags
+		u.preview.drawHeaders()
 	}
 }
 
-// step selects the message by in the list (the next one with 1) and
-// returns it.
-func (u *UI) step(by int) (mailcore.Message, bool) {
-	i := u.messages.Selected() + by
-	if i < 0 || i >= len(u.rows) {
-		return mailcore.Message{}, false
+// moveSel is n or p: the next or the previous message.
+func (u *UI) moveSel(by int) {
+	if u.activeTab() != nil {
+		return
 	}
-	u.messages.SetSelected(i)
-	return u.rows[i], true
+	i := u.cursor() + by
+	if i < 0 || i >= len(u.rows) {
+		return
+	}
+	u.setCursor(i)
+	u.cursorMoved(i)
+}
+
+// ------------------------------------------------------------- tabs
+
+// openInTab is E, Return or Open in New Tab: the message in a tab of its
+// own; a draft goes on in Write.
+func (u *UI) openInTab() {
+	if u.activeTab() != nil {
+		return
+	}
+	m, ok := u.selected()
+	if !ok {
+		u.say("No message")
+		return
+	}
+	if u.folder.Kind == mailcore.FolderDrafts && !u.searchAll {
+		u.openDraft(m)
+		return
+	}
+	for i, r := range u.opened {
+		if r.msg.ID == m.ID {
+			u.tabs.Select(i + 1)
+			r.focus()
+			return
+		}
+	}
+	r := newReader(u, true)
+	title := strings.TrimSpace(m.Subject)
+	if title == "" {
+		title = "(no subject)"
+	}
+	if len([]rune(title)) > 24 {
+		title = string([]rune(title)[:23]) + "…"
+	}
+	u.opened = append(u.opened, r)
+	u.tabs.AddTab(title, r.root)
+	u.tabs.Select(len(u.opened))
+	r.open(m)
+	r.focus()
+}
+
+// closeTab closes tab i (Ctrl+W, its ×); Mail stays.
+func (u *UI) closeTab(i int) {
+	if i <= 0 || i-1 >= len(u.opened) {
+		return
+	}
+	u.opened = append(u.opened[:i-1], u.opened[i:]...)
+	u.tabs.RemoveTab(i)
+	if u.tabs.Selected() == 0 {
+		u.listFocus()
+	}
+}
+
+// closeActiveTab is Ctrl+W.
+func (u *UI) closeActiveTab() {
+	if i := u.tabs.Selected(); i > 0 {
+		u.closeTab(i)
+	}
 }
 
 // ------------------------------------------------------------- actions
 
-// remove has comms-maild move (dest) or delete (dest "") the message acted
-// on, after the undo window: it leaves every list at once.
-func (u *UI) remove(m mailcore.Message, dest mailcore.FolderID, what, done string) {
-	reading := u.screen == u.reader.root
-	if _, err := u.cli.Remove([]mailcore.MessageID{m.ID}, dest, what, done, 0); err != nil {
+// removeLater has comms-maild move (dest) or delete (dest "") the
+// messages acted on, after the undo window: they leave every list at once.
+func (u *UI) removeLater(ids []mailcore.MessageID, dest mailcore.FolderID, what, done string) {
+	if len(ids) == 0 {
+		return
+	}
+	u.tagUndo = nil
+	tab := u.activeTab()
+	if _, err := u.cli.Remove(ids, dest, what, done, 0); err != nil {
 		u.fail(what, err)
 		return
 	}
-	if reading {
-		// on to the next message, as mutt's pager does
-		u.reloadMessages()
-		if next, ok := u.selected(); ok {
-			u.reader.open(next)
-		} else {
-			u.showIndex()
-		}
-		return
+	if tab != nil {
+		u.closeActiveTab()
 	}
+	u.picked = nil
 	u.reloadMessages()
+	if m, ok := u.selected(); ok {
+		u.picked = []mailcore.MessageID{m.ID}
+	}
 }
 
-func (u *UI) deleteSelected() {
-	m, ok := u.current()
-	if !ok {
-		return
-	}
-	u.remove(m, "", "Delete", "Deleted")
+func (u *UI) deleteSel() {
+	u.removeLater(u.ids(), "", "Delete", "Deleted")
 }
 
-// moveToKind moves the message acted on to its account's folder of kind.
-func (u *UI) moveToKind(kind mailcore.FolderKind, what, done string) {
-	m, ok := u.current()
-	if !ok {
-		return
+// accountID is the account acted on: the current message's, else the
+// open folder's, else the first.
+func (u *UI) accountID() string {
+	if m, ok := u.current(); ok && m.AccountID != "" {
+		return m.AccountID
 	}
-	dest, ok := mailcore.SpecialFolderClient(u.cli, m.AccountID, kind)
-	if !ok {
-		u.say(m.AccountID + " has no " + kind.String() + " folder")
-		u.app.Bell()
-		return
+	if u.folder.AccountID != "" && u.folder.AccountID != mailcore.AccountTags && !u.folder.Virtual {
+		return u.folder.AccountID
 	}
-	u.remove(m, dest.ID, what, done)
+	if len(u.accounts) > 0 {
+		return u.accounts[0].ID
+	}
+	return ""
 }
 
-// moveSelected asks which folder, then moves.
-func (u *UI) moveSelected() {
-	m, ok := u.current()
+func (u *UI) junk() {
+	ids := u.ids()
+	if len(ids) == 0 {
+		return
+	}
+	junk, ok := mailcore.SpecialFolderClient(u.cli, u.accountID(), mailcore.FolderJunk)
 	if !ok {
+		u.say("No Junk folder")
 		return
 	}
-	folders, err := u.cli.ListFolders(m.AccountID)
-	if err != nil {
-		u.fail("Move", err)
+	u.removeLater(ids, junk.ID, "Junk", "Moved to Junk")
+}
+
+func (u *UI) archive() {
+	ids := u.ids()
+	if len(ids) == 0 {
 		return
 	}
-	rows := orderFolders(folders)
-	var items []widgets.MenuItem
-	for _, r := range rows {
-		r := r
-		if r.folder.ID == m.Folder || r.folder.NoSelect {
-			continue
-		}
-		items = append(items, widgets.MenuItem{Title: strings.Repeat("  ", r.depth) + r.folder.Name, Run: func() {
-			u.remove(m, r.folder.ID, "Move", "Moved to "+r.folder.Name)
-		}})
+	arch, ok := mailcore.SpecialFolderClient(u.cli, u.accountID(), mailcore.FolderArchive)
+	if !ok {
+		u.say("No Archives folder")
+		return
 	}
-	widgets.ShowMenu(u.app, items, ui.Centered())
+	u.removeLater(ids, arch.ID, "Archive", "Archived")
+}
+
+// moveTo moves the messages acted on to dest.
+func (u *UI) moveTo(dest mailcore.Folder) {
+	u.removeLater(u.ids(), dest.ID, "Move", "Moved to "+dest.Name)
 }
 
 func (u *UI) undo() {
+	if t := u.tagUndo; t != nil && len(u.pending) == 0 {
+		u.tagUndo = nil
+		for id, tags := range t.before {
+			tags := tags
+			_ = u.cli.SetFlags(id, mailcore.FlagPatch{Tags: &tags})
+		}
+		u.showPending(nil)
+		u.say("Undone: " + t.label)
+		u.reloadMessages()
+		return
+	}
 	if len(u.pending) == 0 {
 		u.say("Nothing to undo")
 		return
@@ -713,14 +1181,21 @@ func (u *UI) undo() {
 	u.showPending(nil)
 	u.reloadMessages()
 	if i := slices.IndexFunc(u.rows, func(m mailcore.Message) bool { return slices.Contains(p.IDs, m.ID) }); i >= 0 {
-		u.messages.SetSelected(i)
+		u.setCursor(i)
+		u.cursorMoved(i)
 	}
 }
 
-// showPending shows the removal comms-maild holds, the newest, with its Undo.
+// showPending shows the removal comms-maild holds, the newest, with its
+// Undo; or the last tag change.
 func (u *UI) showPending(waiting []mailcore.Pending) {
 	u.pending = waiting
 	if len(waiting) == 0 {
+		if u.tagUndo != nil {
+			u.undoText.SetText(" " + u.tagUndo.label + " ")
+			u.undoBar.SetHidden(false)
+			return
+		}
 		u.undoBar.SetHidden(true)
 		return
 	}
@@ -729,80 +1204,134 @@ func (u *UI) showPending(waiting []mailcore.Pending) {
 	if len(p.IDs) > 1 {
 		text = fmt.Sprintf("%s · %d messages", p.Done, len(p.IDs))
 	}
-	u.undoBar.SetText(" " + text + " · u to undo")
+	u.undoText.SetText(" " + text + " ")
 	u.undoBar.SetHidden(false)
 }
 
-func (u *UI) toggleRead() {
-	m, ok := u.current()
-	if !ok {
-		return
-	}
-	read := !m.Read
-	if err := u.cli.SetFlags(m.ID, mailcore.FlagPatch{Read: &read}); err != nil {
-		u.fail("Read", err)
-		return
+// setRead marks the messages acted on read (or unread).
+func (u *UI) setRead(read bool) {
+	for _, id := range u.ids() {
+		r := read
+		if err := u.cli.SetFlags(id, mailcore.FlagPatch{Read: &r}); err != nil {
+			u.fail("Read", err)
+			return
+		}
 	}
 	u.reloadMessages()
 }
 
+// toggleStar stars or unstars the messages acted on, as the primary is.
 func (u *UI) toggleStar() {
 	m, ok := u.current()
 	if !ok {
 		return
 	}
 	starred := !m.Starred
-	if err := u.cli.SetFlags(m.ID, mailcore.FlagPatch{Starred: &starred}); err != nil {
-		u.fail("Star", err)
-		return
+	for _, id := range u.ids() {
+		if err := u.cli.SetFlags(id, mailcore.FlagPatch{Starred: &starred}); err != nil {
+			u.fail("Star", err)
+			return
+		}
+	}
+	for _, r := range append([]*reader{u.preview}, u.opened...) {
+		if slices.Contains(u.ids(), r.msg.ID) {
+			r.msg.Starred = starred
+			r.drawHeaders()
+		}
 	}
 	u.reloadMessages()
-	if u.screen == u.reader.root {
-		u.reader.msg.Starred = starred
-		u.reader.drawHeaders()
-	}
 }
 
-func (u *UI) askSearch(everywhere bool) {
-	title := "Search " + u.folder.Name
-	if everywhere {
-		title = "Search every folder"
-	}
-	u.prompt(title, u.query, func(query string) {
-		u.query, u.everywhere = query, everywhere
-		u.messages.SetSelected(0)
-		u.reloadMessages()
-		u.messages.Focus()
-	})
+// tagUndo is the last tag change, to take back: every message's tags as
+// they were.
+type tagUndo struct {
+	before map[mailcore.MessageID][]string
+	label  string
 }
 
-func (u *UI) clearSearch() {
-	if u.query == "" {
+// tagNames are the tags a message can carry (the system ones aside).
+func (u *UI) tagNames() []string {
+	var out []string
+	for _, t := range u.tags {
+		if t.System || mailcore.IsSystemTag(t.Name) {
+			continue
+		}
+		out = append(out, t.Name)
+	}
+	return out
+}
+
+// toggleTag puts tag on the messages acted on, or takes it off, with the
+// window's words and its undo.
+func (u *UI) toggleTag(tag string) {
+	ids := u.ids()
+	if len(ids) == 0 {
+		u.say("No selection")
 		return
 	}
-	u.query, u.everywhere = "", false
+	before := map[mailcore.MessageID][]string{}
+	added := false
+	for _, id := range ids {
+		m, ok := u.messageByID(id)
+		if !ok {
+			continue
+		}
+		before[id] = append([]string(nil), m.Tags...)
+		next := mailcore.ToggleTag(m.Tags, tag)
+		added = added || mailcore.HasTag(next, tag)
+		if err := u.cli.SetFlags(id, mailcore.FlagPatch{Tags: &next}); err != nil {
+			u.fail("Tag", err)
+			return
+		}
+		for _, r := range append([]*reader{u.preview}, u.opened...) {
+			if r.msg.ID == id {
+				r.msg.Tags = next
+				r.drawHeaders()
+			}
+		}
+	}
+	label := "Tagged " + tag
+	if !added {
+		label = "Took off " + tag
+	}
+	if len(before) > 1 {
+		label = fmt.Sprintf("%s · %d messages", label, len(before))
+	}
+	u.tagUndo = &tagUndo{before: before, label: label}
+	u.showPending(u.pending)
+	u.say(label)
 	u.reloadMessages()
 }
 
-// fetch gets new mail for every account, in the background.
+// fetch is Fetch: the account's new mail, as the window's.
 func (u *UI) fetch() {
-	u.say("Getting messages…")
-	u.async(func() (any, error) { return u.cli.Sync("") }, func(v any, err error) {
+	acct := u.accountID()
+	u.say("Fetching " + acct + "…")
+	u.async(func() (any, error) { return u.cli.Sync(acct) }, func(v any, err error) {
 		if err != nil {
-			u.fail("Get messages", err)
+			u.fail("Fetch", err)
+			u.reloadAll()
 			return
 		}
 		res := v.(mailcore.SyncResult)
-		switch {
-		case res.Error != "":
-			u.say("Get messages: " + res.Error)
-		case res.New == 0:
-			u.say("No new messages")
-		default:
-			u.say(count(res.New, "new message"))
-		}
 		u.reloadAll()
+		switch {
+		case strings.Contains(res.Error, mailcore.ErrLocked.Error()):
+			u.unlockSecrets(nil)
+		case res.Error != "":
+			u.say("Sync: " + res.Error)
+		case res.New == 0:
+			u.say("No new messages on " + acct)
+		default:
+			u.say(fmt.Sprintf("Downloaded %d message(s)", res.New))
+		}
 	})
+}
+
+// write is Write (C, the title bar's Write).
+func (u *UI) write() {
+	u.writer.open(mailcore.Message{}, "", "")
+	u.say("Write")
 }
 
 // prepare starts a reply, a reply to all or a forward of the message acted
@@ -842,18 +1371,21 @@ func (u *UI) prompt(title, value string, done func(string)) {
 	field.SetWidth(ui.Cells(50))
 	field.SetText(value)
 	var dialog *widgets.Dialog
-	field.OnSubmit(func(string) {
+	submit := func() {
 		typed := strings.TrimSpace(field.Text())
 		dialog.Close()
 		if typed != "" {
 			done(typed)
 		}
-	})
-	dialog = widgets.ShowDialog(u.app, title+" — Escape cancels", field)
+	}
+	ok := widgets.NewButton("OK", submit)
+	field.OnSubmit(func(string) { submit() })
+	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
+	dialog = widgets.ShowDialog(u.app, title, field, ok, cancel)
 	field.Focus()
 }
 
-// showText shows text in a dialog, scrolled, closed with Escape or Enter.
+// showText shows text in a dialog, scrolled, closed with Close.
 func (u *UI) showText(title, text string) {
 	label := widgets.NewLabel(text)
 	label.SetWrap(true)

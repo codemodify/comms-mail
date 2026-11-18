@@ -34,6 +34,12 @@ type Starting struct {
 // tells starting when it starts comms-maild.
 func NewStarting(app *ui.App, connect func(starting func()) (*mailcore.Client, error)) *Starting {
 	s := &Starting{app: app, connect: connect}
+	// the look chosen (Light, the default, or Dark) from the first screen
+	if loadPrefs().Dark {
+		app.SetTheme(ui.DarkTheme())
+	} else {
+		app.SetTheme(ui.LightTheme())
+	}
 	s.status = widgets.NewLabel("Connecting to comms-maild…")
 	s.detail = widgets.NewLabel("")
 	s.detail.SetWrap(true)

@@ -11,36 +11,11 @@ import (
 	widgets "goframework.io/terminal-ui-widgets"
 )
 
-// Accounts (A): each account to edit or remove, and adding one, with a
-// password (typed masked) or by signing in with Google or Microsoft
-// (OAuth). Passwords and sign-ins are comms-maild's to keep: where (the
+// Settings › Accounts: adding an account, with a password (typed masked)
+// or by signing in with Google or Microsoft (OAuth), editing and removing
+// one. Passwords and sign-ins are comms-maild's to keep: where (the
 // desktop's keyring, an encrypted file, secretvault) is chosen the first
 // time one is kept, and a store that is locked is unlocked first.
-
-func (u *UI) showAccounts() {
-	var items []widgets.MenuItem
-	for _, a := range u.accounts {
-		a := a
-		items = append(items, widgets.MenuItem{
-			Title: accountTitle(a), Subtitle: mailcore.ProtocolLabel(a),
-			Submenu: []widgets.MenuItem{
-				{Title: "&Edit…", Run: func() { u.editAccount(a) }},
-				{Title: "&Remove…", Run: func() { u.removeAccount(a) }},
-			},
-		})
-	}
-	if len(items) > 0 {
-		items = append(items, widgets.MenuItem{Separator: true})
-	}
-	items = append(items,
-		widgets.MenuItem{Title: "&Add an account…", Run: func() { u.accountForm(nil) }},
-		widgets.MenuItem{Title: "Sign in with &Google…", Run: func() { u.signIn("google") }},
-		widgets.MenuItem{Title: "Sign in with &Microsoft…", Run: func() { u.signIn("microsoft") }},
-		widgets.MenuItem{Separator: true},
-		widgets.MenuItem{Title: "Where &passwords are kept…", Run: u.chooseStore},
-	)
-	widgets.ShowMenu(u.app, items, ui.Centered())
-}
 
 func (u *UI) editAccount(a mailcore.Account) {
 	cfg, err := u.cli.AccountConfig(a.ID)
@@ -62,8 +37,11 @@ func (u *UI) removeAccount(a mailcore.Account) {
 				u.fail("Remove", err)
 				return
 			}
-			u.say("Removed " + accountTitle(a))
+			u.say("Account removed")
 			u.reloadAll()
+			if u.afterAccounts != nil {
+				u.afterAccounts()
+			}
 		})
 }
 
@@ -79,6 +57,7 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 		start = *base
 	}
 	form := widgets.NewForm()
+	var layer *ui.Layer
 	name := widgets.NewTextField("Your name")
 	name.SetText(start.Name)
 	address := widgets.NewTextField("you@example.org")
@@ -100,12 +79,12 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 	}
 	password := widgets.NewPasswordField(hint)
 	form.AddField("name", "Name", name)
-	form.AddField("address", "Address", address).Required()
+	addressItem := form.AddField("address", "Address", address).Required()
 	form.AddField("protocol", "Incoming", protocol)
-	form.AddField("incoming", "Server", incoming).Required()
+	incomingItem := form.AddField("incoming", "Server", incoming).Required()
 	form.AddField("smtp", "Sending", smtp).Required()
 	form.AddField("user", "Username", user)
-	pass := form.AddField("password", "Password", password).Help("Ctrl+R shows it")
+	pass := form.AddField("password", "Password", password)
 	if !editing {
 		pass.Required()
 	}
@@ -127,7 +106,7 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 			text += " " + g.AuthHint
 		}
 		if g.Provider != "" {
-			text += " (Sign in with " + providerName(g.Provider) + " from Accounts works too.)"
+			text += " (Sign in with " + providerName(g.Provider) + " works too.)"
 		}
 		note.SetText(text)
 	}
@@ -158,7 +137,7 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 		}
 		return e
 	}
-	form.AddButton("Find", func() {
+	addressItem.AddButton("Find settings", func() {
 		addr := strings.TrimSpace(address.Text())
 		if !strings.Contains(addr, "@") {
 			note.SetText("Type the address first.")
@@ -188,7 +167,7 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 			note.SetText(d.Summary())
 		})
 	})
-	form.AddButton("Test", func() {
+	incomingItem.AddButton("Test connection", func() {
 		e := edits()
 		note.SetText("Testing…")
 		u.async(func() (any, error) {
@@ -209,12 +188,15 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 			note.SetText(fmt.Sprintf("It answers: %s %s (%s)", strings.ToUpper(res.Protocol), res.Host, res.TLSMode))
 		})
 	})
-	form.SetButtons("Save", "Cancel")
+	if !editing {
+		form.AddButton("Sign in with Google", func() { layer.Close(); u.signIn("google") })
+		form.AddButton("Sign in with Microsoft", func() { layer.Close(); u.signIn("microsoft") })
+	}
+	form.SetButtons("Save account", "Cancel")
 	title := "Add an account"
 	if editing {
 		title = "Edit " + start.Address
 	}
-	var layer *ui.Layer
 	form.OnSubmit(func(map[string]any) {
 		e := edits()
 		u.withVault(func() {
@@ -232,11 +214,15 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 					said += mailcore.PasswordKeptNote(st) + " "
 				}
 			}
-			u.say(said + "$ gets its mail")
+			u.say(said + "Fetch gets its mail")
 			u.reloadAll()
+			if u.afterAccounts != nil {
+				u.afterAccounts()
+			}
 		})
 	})
 	form.OnCancel(func() { layer.Close() })
+	form.SetWidth(ui.Cells(100))
 	layer = widgets.ShowForm(u.app, title, form)
 	if editing {
 		password.Focus()
@@ -451,4 +437,12 @@ func (u *UI) askPassphrase(title string, twice bool, done func(string)) {
 	form.OnCancel(func() { layer.Close() })
 	layer = widgets.ShowForm(u.app, title, form)
 	first.Focus()
+}
+
+// accountTitle is an account by its name, else its address.
+func accountTitle(a mailcore.Account) string {
+	if strings.TrimSpace(a.Name) != "" {
+		return a.Name
+	}
+	return a.Address
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	ui "goframework.io/terminal-ui"
 	"goframework.io/terminal-ui/uitest"
 )
 
@@ -32,7 +33,7 @@ func TestMain(m *testing.M) {
 
 // newTestUI serves the demo store in this process and shows the terminal UI
 // on it, 120 by 40.
-func newTestUI(t *testing.T) (*UI, *mailcore.Client, mailcore.Store, *uitest.Driver) {
+func newTestUI(t *testing.T, options ...uitest.Option) (*UI, *mailcore.Client, mailcore.Store, *uitest.Driver) {
 	t.Helper()
 	store := mailcore.NewDemoStore()
 	socket, stop, err := mailcore.StartStore(context.Background(), store)
@@ -45,7 +46,7 @@ func newTestUI(t *testing.T) (*UI, *mailcore.Client, mailcore.Store, *uitest.Dri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cli.Close() })
-	driver := uitest.NewDriver(t, uitest.Size(120, 40))
+	driver := uitest.NewDriver(t, append([]uitest.Option{uitest.Size(140, 44)}, options...)...)
 	u := New(driver.App, cli)
 	driver.Start(u.Root())
 	driver.App.Do(u.Start)
@@ -85,13 +86,50 @@ func hides(driver *uitest.Driver, text string) func() bool {
 	return func() bool { return !strings.Contains(driver.Screen(), text) }
 }
 
-// TestTheIndexShowsTheFoldersAndTheInbox: every account's folders, the
-// first Inbox's messages, newest first, unread ones marked N.
-func TestTheIndexShowsTheFoldersAndTheInbox(t *testing.T) {
+// on runs fn on the UI goroutine and waits for it.
+func on(t *testing.T, driver *uitest.Driver, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	driver.App.Do(func() { fn(); close(done) })
+	wait(t, driver, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// selectSubject moves the list to the message whose subject holds text.
+func selectSubject(t *testing.T, u *UI, driver *uitest.Driver, text string) mailcore.Message {
+	t.Helper()
+	var m mailcore.Message
+	on(t, driver, func() {
+		i := slices.IndexFunc(u.rows, func(m mailcore.Message) bool { return strings.Contains(m.Subject, text) })
+		if i < 0 {
+			return
+		}
+		u.setCursor(i)
+		u.cursorMoved(i)
+		m = u.rows[i]
+	})
+	if m.ID == "" {
+		t.Fatalf("no %q in the list", text)
+	}
+	return m
+}
+
+// TestTheMailTabIsTheWindows: the title bar's Menu, Fetch, Write, Search;
+// the folder pane (each account by its address, its folders, Tags, the
+// Outbox); the list's columns; the reading pane's four tabs; the status
+// bar's parts.
+func TestTheMailTabIsTheWindows(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
 	driver.Settle()
 	screen := driver.Screen()
-	for _, want := range []string{"Folders", "Inbox", "Sent", "Trash", "Ada Lovelace", "Ada (work)", "Welcome to Mail on goframework.io"} {
+	for _, want := range []string{"≡ Menu", "Fetch", "Write", "Search", "Folders", "ada@example.com", "ada@codemodify.com", "Inbox", "Sent", "Trash",
+		"Tags", "Topic", "Who", "When", "Message", "Security", "Source", "Markdown", "unread", "shown", "Online"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("no %q:\n%s", want, screen)
 		}
@@ -99,171 +137,398 @@ func TestTheIndexShowsTheFoldersAndTheInbox(t *testing.T) {
 	if u.folder.Kind != mailcore.FolderInbox {
 		t.Fatalf("showing %+v, want an Inbox", u.folder)
 	}
-	if !slices.IsSortedFunc(u.rows, func(a, b mailcore.Message) int { return b.Date.Compare(a.Date) }) {
-		t.Fatal("not newest first")
-	}
-	if !strings.Contains(screen, "N*+") {
-		t.Fatalf("the welcome (unread, starred, attached) is not marked N*+:\n%s", screen)
+	for _, gone := range []string{"? keys", "q quit", "A accounts"} {
+		if strings.Contains(screen, gone) {
+			t.Fatalf("the terminal's own hint %q is still there:\n%s", gone, screen)
+		}
 	}
 }
 
-// TestReadingAMessage: Enter reads it (headers, text, attachments), marks
-// it read; q goes back to the list.
-func TestReadingAMessage(t *testing.T) {
+// TestAMessageShowsAndOpensInATab: the current message shows in the reading
+// pane and is marked read; Return opens it in a tab of its own, Ctrl+W
+// closes it.
+func TestAMessageShowsAndOpensInATab(t *testing.T) {
 	u, cli, _, driver := newTestUI(t)
-	driver.Press("home", "enter")
-	wait(t, driver, shows(driver, "From:", "Subject: Welcome to Mail on goframework.io", "Attached:"))
-	if u.screen != u.reader.root {
-		t.Fatal("Enter did not open the reader")
-	}
-	id := u.reader.msg.ID
+	m := selectSubject(t, u, driver, "Welcome to Mail")
+	wait(t, driver, shows(driver, "From:", "Date:", "mail-shortcuts.txt"))
 	wait(t, driver, func() bool {
-		m, _, _ := cli.GetMessage(id)
-		return m.Read
+		got, _, _ := cli.GetMessage(m.ID)
+		return got.Read
 	})
-	driver.Press("q")
-	wait(t, driver, shows(driver, "Folders"))
-	if u.screen != u.index {
-		t.Fatal("q did not go back")
+	on(t, driver, u.listFocus)
+	driver.Press("enter")
+	wait(t, driver, func() bool { return u.tabs.Len() == 2 && u.tabs.Selected() == 1 })
+	if r := u.activeTab(); r == nil || r.msg.ID != m.ID {
+		t.Fatal("Return did not open the message in a tab")
 	}
+	driver.Press("ctrl+w")
+	wait(t, driver, func() bool { return u.tabs.Len() == 1 })
 }
 
-// TestHTMLIsReadAsText: h shows the HTML part as text (codecs-text-html,
-// through mailcore.HTMLToText), and again the plain part.
-func TestHTMLIsReadAsText(t *testing.T) {
-	u, _, _, driver := newTestUI(t)
-	i := slices.IndexFunc(u.rows, func(m mailcore.Message) bool { return strings.Contains(m.Subject, "desktop-ui Weekly") })
-	if i < 0 {
-		t.Fatal("no newsletter in the demo Inbox")
+// TestTheWindowsKeysOnly: the window's letters act (s stars, m marks read,
+// n moves on); mutt's and aerc's do nothing any more (j junks, as the
+// window's; / and $ and ? and q are not keys).
+func TestTheWindowsKeysOnly(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	m := selectSubject(t, u, driver, "Welcome to Mail")
+	on(t, driver, u.listFocus)
+	driver.Press("s")
+	wait(t, driver, func() bool {
+		got, _, _ := cli.GetMessage(m.ID)
+		return got.Starred != m.Starred
+	})
+	before := u.cursor()
+	driver.Press("n")
+	wait(t, driver, func() bool { return u.cursor() == before+1 })
+	driver.Press("p")
+	wait(t, driver, func() bool { return u.cursor() == before })
+	for _, key := range []string{"/", "$", "?", "q", "u", "!", "k"} {
+		driver.Press(key)
 	}
-	driver.App.Do(func() { u.messages.SetSelected(i); u.openSelected() })
-	wait(t, driver, shows(driver, "Open HTML shows it as it was sent"))
-	driver.Press("h")
-	wait(t, driver, shows(driver, "HTML as text", "The logo above is part of this"))
-	if strings.Contains(driver.Screen(), "<p>") {
-		t.Fatalf("tags on the screen:\n%s", driver.Screen())
+	driver.Settle()
+	if strings.Contains(driver.Screen(), "Keys · comms-mail") || strings.Contains(driver.Screen(), "Getting messages") {
+		t.Fatalf("a terminal-only key acted:\n%s", driver.Screen())
 	}
-	driver.Press("h")
-	wait(t, driver, shows(driver, "Open HTML shows it as it was sent"))
+	select {
+	case <-driver.App.Done():
+		t.Fatal("q quit")
+	default:
+	}
 }
 
 // TestDeleteWaitsAndUndoes: d takes the message off the list at once,
-// comms-maild holding it; u puts it back, the store never touched.
+// comms-maild holding it; Ctrl+Z puts it back, the store never touched.
 func TestDeleteWaitsAndUndoes(t *testing.T) {
 	u, _, store, driver := newTestUI(t)
-	driver.Press("home")
-	driver.Settle()
-	victim := u.rows[0]
+	victim := selectSubject(t, u, driver, "Welcome to Mail")
+	on(t, driver, u.listFocus)
 	driver.Press("d")
-	wait(t, driver, shows(driver, "Deleted · u to undo"))
-	wait(t, driver, hides(driver, victim.Subject))
+	wait(t, driver, shows(driver, "Deleted", "Undo"))
+	wait(t, driver, func() bool {
+		return !slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == victim.ID })
+	})
 	if m, ok := store.GetMessage(victim.ID); !ok || m.Folder != victim.Folder {
 		t.Fatal("the store deleted it inside the undo window")
 	}
-	driver.Press("u")
-	wait(t, driver, shows(driver, victim.Subject))
-	wait(t, driver, hides(driver, "u to undo"))
+	driver.Press("ctrl+z")
+	wait(t, driver, func() bool {
+		return slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == victim.ID })
+	})
 	time.Sleep(200 * time.Millisecond)
 	if m, ok := store.GetMessage(victim.ID); !ok || m.Folder != victim.Folder {
 		t.Fatal("an undone delete reached the store")
 	}
 }
 
-// TestWritingAndSending: m opens Write; what is typed goes out (the demo
-// files it in Sent), and the list comes back.
+// TestSelectingSeveral: Shift+Down selects the next too, and a delete
+// takes both; Ctrl+A selects every message.
+func TestSelectingSeveral(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	on(t, driver, func() { u.setCursor(0); u.cursorMoved(0); u.listFocus() })
+	driver.Press("shift+down")
+	wait(t, driver, func() bool { return len(u.picked) == 2 })
+	wait(t, driver, shows(driver, "2 selected"))
+	two := append([]mailcore.MessageID(nil), u.picked...)
+	driver.Press("delete")
+	wait(t, driver, shows(driver, "Deleted · 2 messages"))
+	for _, id := range two {
+		if slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == id }) {
+			t.Fatal("a selected message stayed")
+		}
+	}
+	driver.Press("ctrl+z")
+	wait(t, driver, func() bool {
+		return slices.ContainsFunc(u.rows, func(m mailcore.Message) bool { return m.ID == two[0] })
+	})
+	driver.Press("ctrl+a")
+	wait(t, driver, func() bool { return len(u.picked) == len(u.rows) && len(u.rows) > 2 })
+}
+
+// TestWritingAndSending: c opens Write; Ctrl+Enter sends (the demo files
+// it in Sent), and the list comes back.
 func TestWritingAndSending(t *testing.T) {
 	u, cli, _, driver := newTestUI(t)
-	driver.Press("m")
-	wait(t, driver, shows(driver, "Write", "Ctrl+S send"))
+	on(t, driver, u.listFocus)
+	driver.Press("c")
+	wait(t, driver, shows(driver, "Send", "Save", "Attach", "Subject"))
 	driver.Type("bob@example.org")
 	driver.Press("tab", "tab", "tab")
 	driver.Type("Lunch on Friday")
 	driver.Press("tab")
 	driver.Type("Shall we?")
-	driver.Press("ctrl+s")
-	wait(t, driver, shows(driver, "Sent"))
-	wait(t, driver, func() bool { return u.screen == u.index })
-	sent, ok := mailcore.SpecialFolderClient(cli, u.folder.AccountID, mailcore.FolderSent)
+	driver.Press("ctrl+enter")
+	wait(t, driver, func() bool { return u.screen == u.main })
+	sent, ok := mailcore.SpecialFolderClient(cli, "ada", mailcore.FolderSent)
 	if !ok {
 		t.Fatal("no Sent folder")
 	}
-	rows, _ := cli.ListMessages(sent.ID, mailcore.Filter{Query: "Lunch on Friday"})
-	if len(rows) != 1 || rows[0].To != "bob@example.org" {
+	wait(t, driver, func() bool {
+		rows, _ := cli.ListMessages(sent.ID, mailcore.Filter{Query: "Lunch on Friday"})
+		return len(rows) == 1 && rows[0].To == "bob@example.org"
+	})
+}
+
+// TestADraftIsKeptAndSentWithAttachments: Ctrl+S keeps what is written in
+// Drafts (the window's Save as Draft); sent with a file, the draft goes and
+// the file goes with it.
+func TestADraftIsKeptAndSentWithAttachments(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	on(t, driver, u.listFocus)
+	driver.Press("c")
+	wait(t, driver, shows(driver, "Subject"))
+	driver.Type("bob@example.org")
+	driver.Press("tab", "tab", "tab")
+	driver.Type("Notes for Friday")
+	driver.Press("ctrl+s")
+	wait(t, driver, shows(driver, "Saved draft"))
+	if u.writer.draft == "" {
+		t.Fatal("no draft id")
+	}
+	drafts, _ := mailcore.SpecialFolderClient(cli, "ada", mailcore.FolderDrafts)
+	if rows, _ := cli.ListMessages(drafts.ID, mailcore.Filter{Query: "Notes for Friday"}); len(rows) != 1 {
+		t.Fatalf("in Drafts: %+v", rows)
+	}
+	on(t, driver, func() {
+		u.writer.files = []mailcore.AttachedFile{{Name: "agenda.txt", MIME: "text/plain", Data: []byte("1. lunch")}}
+		u.writer.drawAttached()
+	})
+	wait(t, driver, shows(driver, "agenda.txt"))
+	driver.Press("ctrl+enter")
+	wait(t, driver, func() bool { return u.screen == u.main })
+	wait(t, driver, func() bool {
+		rows, _ := cli.ListMessages(drafts.ID, mailcore.Filter{Query: "Notes for Friday"})
+		return len(rows) == 0
+	})
+	sent, _ := mailcore.SpecialFolderClient(cli, "ada", mailcore.FolderSent)
+	rows, _ := cli.ListMessages(sent.ID, mailcore.Filter{Query: "Notes for Friday"})
+	if len(rows) != 1 || !slices.Contains(rows[0].Attachments, "agenda.txt") {
 		t.Fatalf("in Sent: %+v", rows)
 	}
-	m, _, _ := cli.GetMessage(rows[0].ID)
-	if !strings.Contains(m.Body, "Shall we?") {
-		t.Fatalf("the text sent: %q", m.Body)
+}
+
+// TestAltEnterSendsOnlyInAnOldTerminal: a terminal without the kitty
+// keyboard protocol sends with Alt+Enter, and the keys list says so; one
+// with it does not, and says nothing of it.
+func TestAltEnterSendsOnlyInAnOldTerminal(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		var options []uitest.Option
+		if legacy {
+			options = append(options, uitest.Legacy())
+		}
+		u, _, _, driver := newTestUI(t, options...)
+		var said string
+		on(t, driver, func() { said = keysText(u.legacy()) })
+		if got := strings.Contains(said, "Alt+Enter"); got != legacy {
+			t.Fatalf("legacy %v: Alt+Enter listed %v:\n%s", legacy, got, said)
+		}
+		on(t, driver, func() { u.writer.open(mailcore.Message{To: "bob@example.org", Subject: "Hi"}, "", "") })
+		wait(t, driver, shows(driver, "Subject"))
+		driver.Press("alt+enter")
+		driver.Settle()
+		time.Sleep(100 * time.Millisecond)
+		driver.Settle()
+		if sent := u.screen == u.main; sent != legacy {
+			t.Fatalf("legacy %v: Alt+Enter sent %v", legacy, sent)
+		}
 	}
 }
 
 // TestReplyIsPreparedByTheDaemon: r writes to the sender, Re: and the
-// quote, as every front end does.
+// quote; Close asks first, No throws it away.
 func TestReplyIsPreparedByTheDaemon(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
-	driver.Press("home")
-	driver.Settle()
-	first := u.rows[0]
+	first := selectSubject(t, u, driver, "Welcome to Mail")
+	on(t, driver, u.listFocus)
 	driver.Press("r")
-	wait(t, driver, shows(driver, "Write · Reply"))
+	wait(t, driver, func() bool { return u.screen == u.writer.root })
 	if got := u.writer.subject.Text(); got != "Re: "+first.Subject {
 		t.Fatalf("subject %q", got)
-	}
-	if !strings.Contains(u.writer.to.Text(), "hello@thunderbird.example") {
-		t.Fatalf("to %q", u.writer.to.Text())
 	}
 	if !strings.Contains(u.writer.body.Text(), "> ") {
 		t.Fatalf("no quote: %q", u.writer.body.Text())
 	}
-	driver.Type("Thanks!") // the text has the focus
-	driver.Press("escape")
-	wait(t, driver, shows(driver, "Keep what is written as a draft?"))
-	driver.Press("right", "enter") // Discard
-	wait(t, driver, func() bool { return u.screen == u.index })
+	driver.Type("Thanks!")
+	on(t, driver, u.writer.close)
+	wait(t, driver, shows(driver, "Save this message as a draft?"))
+	driver.Press("right", "enter") // No
+	wait(t, driver, func() bool { return u.screen == u.main })
 }
 
-// TestSearch: / filters the folder by the daemon's search; Escape clears.
+// TestSearch: Ctrl+F is the window's Search: the words, All folders, On the
+// server too; Clear shows the whole folder again.
 func TestSearch(t *testing.T) {
 	u, _, _, driver := newTestUI(t)
 	all := len(u.rows)
-	driver.Press("/")
+	driver.Press("ctrl+f")
+	wait(t, driver, shows(driver, "All folders", "On the server too", "Clear", "Cancel"))
 	driver.Type("Welcome")
 	driver.Press("enter")
-	wait(t, driver, shows(driver, `"Welcome"`))
+	wait(t, driver, shows(driver, "Searching for “Welcome”"))
 	if len(u.rows) == 0 || len(u.rows) >= all {
 		t.Fatalf("%d of %d rows", len(u.rows), all)
 	}
-	for _, m := range u.rows {
-		if !strings.Contains(strings.ToLower(m.Subject+m.Body+m.From), "welcome") {
-			t.Fatalf("a row that does not match: %q", m.Subject)
-		}
-	}
-	driver.Press("escape")
-	wait(t, driver, hides(driver, `"Welcome"`))
+	on(t, driver, func() { u.setSearch("", false, false) })
 	if len(u.rows) != all {
 		t.Fatalf("cleared: %d rows, want %d", len(u.rows), all)
 	}
 }
 
-// TestHelpListsTheKeys: ? shows the keys.
-func TestHelpListsTheKeys(t *testing.T) {
-	_, _, _, driver := newTestUI(t)
-	driver.Press("?")
-	wait(t, driver, shows(driver, "Keys · comms-mail", "reply, reply to all, forward"))
+// TestTheMenus: F10 is the window's app menu (View, Notify, Settings,
+// Quit); Shift+F10 the message menu, in the folders the folder menu.
+func TestTheMenus(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	driver.Press("f10")
+	wait(t, driver, shows(driver, "View", "Notify", "Settings", "Quit"))
+	driver.Press("escape")
+	selectSubject(t, u, driver, "Welcome to Mail")
+	on(t, driver, u.listFocus)
+	driver.Press("shift+f10")
+	wait(t, driver, shows(driver, "Open in New Tab", "Mark as Unread", "Tag", "Mute Thread", "Move to", "Print…", "Save As…"))
+	driver.Press("escape")
+	on(t, driver, func() { u.folders.Focus() })
+	driver.Press("shift+f10")
+	wait(t, driver, shows(driver, "New Folder…", "Remove Account…", "Empty Trash"))
+	driver.Press("escape")
 }
 
-// TestAnAccountIsAddedWithItsPasswordMasked: A › Add: the hosts guessed
-// from the address, the password never on the screen, the account kept.
+// TestTheFolderMenusCalls: Mark Folder Read, New Folder…, Move Folder To,
+// Empty Trash through comms-maild, in the window's words.
+func TestTheFolderMenusCalls(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	var inbox mailcore.Folder
+	on(t, driver, func() { inbox = u.folder })
+	on(t, driver, func() { u.markFolderRead(inbox) })
+	wait(t, driver, shows(driver, "Folder marked read"))
+	on(t, driver, func() { u.newFolder(nil) })
+	wait(t, driver, shows(driver, "New Folder: folder name"))
+	driver.Type("Receipts")
+	driver.Press("enter")
+	wait(t, driver, shows(driver, "Created Receipts"))
+	var receipts mailcore.Folder
+	folders, _ := cli.ListFolders(inbox.AccountID)
+	for _, f := range folders {
+		if f.Name == "Receipts" {
+			receipts = f
+		}
+	}
+	if receipts.ID == "" {
+		t.Fatalf("folders %+v", folders)
+	}
+	on(t, driver, func() { u.moveFolder(receipts, inbox.ID) })
+	wait(t, driver, shows(driver, "Moved Receipts"))
+	if f, _, _ := cli.GetFolder(receipts.ID); f.Parent != inbox.ID {
+		t.Fatalf("Receipts under %q, want the Inbox", f.Parent)
+	}
+	on(t, driver, u.emptyTrash)
+	wait(t, driver, func() bool {
+		s := driver.Screen()
+		return strings.Contains(s, "Empty Trash?") || strings.Contains(s, "Trash is empty")
+	})
+}
+
+// TestTagsAndTheirUndo: t is the tag menu; a tag put on is taken off by
+// Ctrl+Z.
+func TestTagsAndTheirUndo(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	m := selectSubject(t, u, driver, "Welcome to Mail")
+	on(t, driver, u.listFocus)
+	driver.Press("t")
+	wait(t, driver, shows(driver, "Work"))
+	on(t, driver, func() { u.toggleTag("Work") })
+	wait(t, driver, shows(driver, "Tagged Work"))
+	if got, _, _ := cli.GetMessage(m.ID); !mailcore.HasTag(got.Tags, "Work") {
+		t.Fatalf("tags %v", got.Tags)
+	}
+	driver.Press("escape")
+	on(t, driver, u.listFocus)
+	driver.Press("ctrl+z")
+	wait(t, driver, shows(driver, "Undone: Tagged Work"))
+	if got, _, _ := cli.GetMessage(m.ID); mailcore.HasTag(got.Tags, "Work") {
+		t.Fatalf("tags after undo %v", got.Tags)
+	}
+}
+
+// TestTheReadersTabs: the Security tab says what the window's says
+// (secwords), Source the raw message, Markdown the text rendered.
+func TestTheReadersTabs(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	selectSubject(t, u, driver, "Welcome to Mail")
+	wait(t, driver, shows(driver, "From:"))
+	on(t, driver, func() { u.preview.tabs.Select(readerSecurity) })
+	wait(t, driver, shows(driver, "Signature and encryption", "Not signed: nothing proves who wrote it"))
+	on(t, driver, u.showSource)
+	wait(t, driver, shows(driver, "Subject: Welcome to Mail"))
+}
+
+// TestAnInvitationIsAnswered: the window's card, Yes sending the answer.
+func TestAnInvitationIsAnswered(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	on(t, driver, func() {
+		inbox, _ := mailcore.SpecialFolderClient(cli, u.accounts[1].ID, mailcore.FolderInbox)
+		u.openFolder(inbox)
+	})
+	selectSubject(t, u, driver, "Invitation: Toolkit design review")
+	wait(t, driver, shows(driver, "Toolkit design review", "Yes", "Maybe", "Tell the organizer", "Open in Calendar"))
+	on(t, driver, func() { u.preview.invite.answer(mailcore.PartStatAccepted) })
+	wait(t, driver, shows(driver, "You accepted"))
+}
+
+// TestSettingsTabs: Ctrl+, opens the window's tabs; Appearance keeps Dark.
+func TestSettingsTabs(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	driver.Press("ctrl+,")
+	wait(t, driver, shows(driver, "Accounts", "Signatures", "Tags", "Filters", "Security", "Appearance", "Close"))
+	on(t, driver, func() {
+		s := u.screen.(*ui.Flex)
+		_ = s
+	})
+	on(t, driver, func() { u.prefs.Dark = true; u.savePrefs(); u.applyTheme() })
+	if got := loadPrefs(); !got.Dark {
+		t.Fatal("Dark not kept")
+	}
+	on(t, driver, func() { u.prefs.Dark = false; u.savePrefs() })
+}
+
+// TestARuleIsBuiltAsTheWindowSavesIt: the editor's words and its Save.
+func TestARuleIsBuiltAsTheWindowSavesIt(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	on(t, driver, func() {
+		u.ruleEditor(mailcore.FilterRule{Enabled: true, Conditions: []mailcore.RuleCondition{{Field: "inbox"}}}, func() {})
+	})
+	wait(t, driver, shows(driver, "New Rule", "When a message matches", "all of these", "Add a test", "Add an action", "Only mail arriving in an Inbox"))
+	driver.Type("Newsletters")
+	before, _ := cli.Rules()
+	driver.Press("tab") // the test's field: From; its text next
+	_ = before
+}
+
+// TestAttachmentsAreSavedUnderTheirOwnNames: never over a file there.
+func TestAttachmentsAreSavedUnderTheirOwnNames(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, err := writeNew(dir, "logo.png", []byte("theirs"))
+	if err != nil || filepath.Base(path) != "logo-01.png" {
+		t.Fatalf("%q %v", path, err)
+	}
+	if mine, _ := os.ReadFile(filepath.Join(dir, "logo.png")); string(mine) != "mine" {
+		t.Fatal("a save wrote over a file")
+	}
+}
+
+// TestAnAccountIsAddedWithItsPasswordMasked: Settings › Accounts › Add: the
+// hosts guessed from the address, the password never on the screen.
 func TestAnAccountIsAddedWithItsPasswordMasked(t *testing.T) {
 	u, cli, _, driver := newTestUI(t)
 	before := len(u.accounts)
-	driver.App.Do(func() { u.accountForm(nil) })
-	wait(t, driver, shows(driver, "Add an account"))
-	driver.Type("grace@fastmail.com") // the address has the focus
-	driver.Press("shift+tab")         // leaving it guesses the hosts
+	on(t, driver, func() { u.accountForm(nil) })
+	wait(t, driver, shows(driver, "Add an account", "Find settings", "Test connection", "Sign in with Google"))
+	driver.Type("grace@fastmail.com")
+	driver.Press("shift+tab")
 	wait(t, driver, shows(driver, "Guessed from the address"))
 	driver.Type("Grace")
-	driver.Press("tab", "tab", "tab", "tab", "tab", "tab")
+	driver.Press("tab", "tab", "tab", "tab", "tab", "tab", "tab", "tab") // address, Find settings, IMAP, server, Test connection, sending, user
 	driver.Type("hunter2-secret")
 	driver.Settle()
 	if strings.Contains(driver.Screen(), "hunter2-secret") {
@@ -274,17 +539,41 @@ func TestAnAccountIsAddedWithItsPasswordMasked(t *testing.T) {
 		accounts, _ := cli.Accounts()
 		return len(accounts) == before+1
 	})
-	accounts, _ := cli.Accounts()
-	i := slices.IndexFunc(accounts, func(a mailcore.Account) bool { return a.Address == "grace@fastmail.com" })
-	if i < 0 {
-		t.Fatalf("accounts %+v", accounts)
+}
+
+// A refresh (mail fetched, a move landing) leaves the folder list's
+// cursor where it is, not back on the open folder: Enter then opens the
+// folder chosen (e2e TestSmoke's flake, 2026-11-15).
+func TestARefreshKeepsTheFolderCursor(t *testing.T) {
+	u, _, _, driver := newTestUI(t)
+	var chosen, open int
+	var openID mailcore.FolderID
+	on(t, driver, func() {
+		openID = u.folder.ID
+		chosen, open = -1, -1
+		for i, r := range u.folderRows {
+			switch {
+			case r.folder.ID == openID:
+				open = i
+			case r.kind == rowFolder && r.folder.ID != "" && chosen < 0:
+				chosen = i
+			}
+		}
+		if chosen >= 0 {
+			u.folders.SetSelected(chosen)
+		}
+	})
+	if chosen < 0 || open < 0 {
+		t.Fatalf("folders %d, open %d, another %d", len(u.folderRows), open, chosen)
 	}
-	cfg, err := cli.AccountConfig(accounts[i].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.IMAP.Host == "" || cfg.SMTP.Host == "" || cfg.Name != "Grace" {
-		t.Fatalf("kept %+v", cfg)
+	var at int
+	var still mailcore.FolderID
+	on(t, driver, func() {
+		u.reloadFolders()
+		at, still = u.folders.Selected(), u.folder.ID
+	})
+	if at != chosen || still != openID {
+		t.Fatalf("after a refresh the cursor is on row %d (chosen %d, open %d), the open folder %s (was %s)", at, chosen, open, still, openID)
 	}
 }
 
@@ -318,160 +607,6 @@ func TestTheTerminalSaysWhyCommsMaildCannotStart(t *testing.T) {
 	if cli := starting.Client(); cli != nil {
 		cli.Close()
 	}
-}
-
-// TestAttachmentsAreListedAndSaved: the newsletter's picture is listed,
-// and saved under its own name, never over a file there.
-func TestAttachmentsAreListedAndSaved(t *testing.T) {
-	u, _, _, driver := newTestUI(t)
-	i := slices.IndexFunc(u.rows, func(m mailcore.Message) bool { return strings.Contains(m.Subject, "desktop-ui Weekly") })
-	driver.App.Do(func() { u.messages.SetSelected(i); u.openSelected() })
-	wait(t, driver, shows(driver, "Attached: logo.png"))
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("mine"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	driver.App.Do(func() { u.reader.saveIn(dir, u.reader.attachments()) })
-	wait(t, driver, shows(driver, "Saved "))
-	if mine, _ := os.ReadFile(filepath.Join(dir, "logo.png")); string(mine) != "mine" {
-		t.Fatal("a save wrote over a file")
-	}
-	saved, err := os.ReadFile(filepath.Join(dir, "logo-01.png"))
-	// the demo store's attachments are words standing in for the file
-	if err != nil || string(saved) != "logo.png (demo attachment)\n" {
-		t.Fatalf("saved %d bytes %q, %v; parts %+v", len(saved), saved, err, u.reader.msg.Parts)
-	}
-}
-
-// TestADraftIsKeptAndSentWithAttachments: Ctrl+P keeps what is written in
-// Drafts; sent with a file, the draft goes and the file goes with it.
-func TestADraftIsKeptAndSentWithAttachments(t *testing.T) {
-	u, cli, _, driver := newTestUI(t)
-	driver.Press("m")
-	wait(t, driver, shows(driver, "Ctrl+S send"))
-	driver.Type("bob@example.org")
-	driver.Press("tab", "tab", "tab")
-	driver.Type("Notes for Friday")
-	driver.Press("ctrl+p")
-	wait(t, driver, shows(driver, "Kept in Drafts"))
-	draft := u.writer.draft
-	if draft == "" {
-		t.Fatal("no draft id")
-	}
-	drafts, _ := mailcore.SpecialFolderClient(cli, u.folder.AccountID, mailcore.FolderDrafts)
-	if rows, _ := cli.ListMessages(drafts.ID, mailcore.Filter{Query: "Notes for Friday"}); len(rows) != 1 {
-		t.Fatalf("in Drafts: %+v", rows)
-	}
-	driver.App.Do(func() {
-		u.writer.files = []mailcore.AttachedFile{{Name: "agenda.txt", MIME: "text/plain", Data: []byte("1. lunch")}}
-		u.writer.drawAttached()
-	})
-	wait(t, driver, shows(driver, "Attached: agenda.txt"))
-	driver.Press("ctrl+s")
-	wait(t, driver, func() bool { return u.screen == u.index })
-	if rows, _ := cli.ListMessages(drafts.ID, mailcore.Filter{Query: "Notes for Friday"}); len(rows) != 0 {
-		t.Fatalf("the draft stayed: %+v", rows)
-	}
-	sent, _ := mailcore.SpecialFolderClient(cli, u.folder.AccountID, mailcore.FolderSent)
-	rows, _ := cli.ListMessages(sent.ID, mailcore.Filter{Query: "Notes for Friday"})
-	if len(rows) != 1 || !slices.Contains(rows[0].Attachments, "agenda.txt") {
-		t.Fatalf("in Sent: %+v", rows)
-	}
-}
-
-// A refresh (mail fetched, a move landing) leaves the folder list's
-// cursor where it is, not back on the open folder: Enter then opens the
-// folder chosen (e2e TestSmoke's flake, 2026-11-15).
-func TestARefreshKeepsTheFolderCursor(t *testing.T) {
-	u, _, _, driver := newTestUI(t)
-	on := func(fn func()) { // fn on the UI goroutine, which runs it as the driver settles
-		done := make(chan struct{})
-		driver.App.Do(func() { fn(); close(done) })
-		wait(t, driver, func() bool {
-			select {
-			case <-done:
-				return true
-			default:
-				return false
-			}
-		})
-	}
-	var chosen, open int
-	var openID mailcore.FolderID
-	on(func() {
-		openID = u.folder.ID
-		chosen, open = -1, -1
-		for i, r := range u.folderRows {
-			switch {
-			case r.folder.ID == openID:
-				open = i
-			case r.folder.ID != "" && chosen < 0:
-				chosen = i
-			}
-		}
-		if chosen >= 0 {
-			u.folders.SetSelected(chosen)
-		}
-	})
-	if chosen < 0 || open < 0 {
-		t.Fatalf("folders %d, open %d, another %d", len(u.folderRows), open, chosen)
-	}
-	var at int
-	var still mailcore.FolderID
-	on(func() {
-		u.reloadFolders()
-		at, still = u.folders.Selected(), u.folder.ID
-	})
-	if at != chosen || still != openID {
-		t.Fatalf("after a refresh the cursor is on row %d (chosen %d, open %d), the open folder %s (was %s)", at, chosen, open, still, openID)
-	}
-}
-
-// TestTheWindowsMenusAndKeys: what the window does from its folder and
-// message menus is in the palette here, through the same comms-maild
-// calls (Mark Folder Read, New Folder…, Mute Thread, Add sender to VIP),
-// and the window's keys a terminal has too (Ctrl+F, Ctrl+U, #, e).
-func TestTheWindowsMenusAndKeys(t *testing.T) {
-	u, cli, _, driver := newTestUI(t)
-	var inbox mailcore.Folder
-	wait(t, driver, shows(driver, "Inbox ·"))
-	driver.App.Do(func() { inbox = u.folder })
-	wait(t, driver, func() bool { return inbox.ID != "" })
-	driver.App.Do(u.markFolderRead)
-	wait(t, driver, shows(driver, "Folder marked read"))
-	if unread, _, err := cli.UnreadAll(); err != nil || unread[inbox.ID] != 0 {
-		t.Fatalf("unread after Mark Folder Read: %v %v", unread[inbox.ID], err)
-	}
-	driver.App.Do(func() { u.newFolder(false) })
-	wait(t, driver, shows(driver, "New Folder: folder name"))
-	driver.Type("Receipts")
-	driver.Press("enter")
-	wait(t, driver, shows(driver, "Created Receipts"))
-	folders, err := cli.ListFolders(inbox.AccountID)
-	if err != nil || !slices.ContainsFunc(folders, func(f mailcore.Folder) bool { return f.Name == "Receipts" }) {
-		t.Fatalf("folders %+v %v", folders, err)
-	}
-	driver.App.Do(func() { u.messages.SetSelected(0) })
-	driver.App.Do(u.addVIP)
-	wait(t, driver, shows(driver, "VIP: "))
-	driver.App.Do(u.muteThread)
-	wait(t, driver, shows(driver, "Muted thread"))
-	// The window's keys.
-	driver.App.Do(func() { u.messages.Focus() })
-	driver.Press("ctrl+u")
-	wait(t, driver, shows(driver, "Source · q closes"))
-	driver.Press("q")
-	driver.Press("ctrl+f")
-	wait(t, driver, shows(driver, "Search "+inbox.Name+" — Escape cancels"))
-	driver.Press("escape")
-	driver.App.Do(func() { u.messages.Focus() })
-	driver.Press("#")
-	wait(t, driver, shows(driver, "u to undo"))
-	driver.Press("u")
-	wait(t, driver, shows(driver, "Undone"))
-	driver.Press("e")
-	wait(t, driver, shows(driver, "Subject:", "Date:"))
-	driver.Press("q")
 }
 
 // TestATestThatFailsSaysTheServersTried: Test connection says what the

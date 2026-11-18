@@ -107,6 +107,9 @@ const (
 	keyTab       = "\t"
 	keyBackTab   = "\x1b[Z"
 	keyBackspace = "\x7f"
+	keyCtrlComma = "\x1b[44;5u" // the kitty keyboard protocol's Ctrl+,
+	keyCtrlEnter = "\x1b[13;5u" // and Ctrl+Enter
+	keyShiftF10  = "\x1b[21;2~"
 )
 
 // ctrl is Ctrl and a letter.
