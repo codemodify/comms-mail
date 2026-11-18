@@ -426,3 +426,61 @@ func TestARefreshKeepsTheFolderCursor(t *testing.T) {
 		t.Fatalf("after a refresh the cursor is on row %d (chosen %d, open %d), the open folder %s (was %s)", at, chosen, open, still, openID)
 	}
 }
+
+// TestTheWindowsMenusAndKeys: what the window does from its folder and
+// message menus is in the palette here, through the same comms-maild
+// calls (Mark Folder Read, New Folder…, Mute Thread, Add sender to VIP),
+// and the window's keys a terminal has too (Ctrl+F, Ctrl+U, #, e).
+func TestTheWindowsMenusAndKeys(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	var inbox mailcore.Folder
+	wait(t, driver, shows(driver, "Inbox ·"))
+	driver.App.Do(func() { inbox = u.folder })
+	wait(t, driver, func() bool { return inbox.ID != "" })
+	driver.App.Do(u.markFolderRead)
+	wait(t, driver, shows(driver, "Folder marked read"))
+	if unread, _, err := cli.UnreadAll(); err != nil || unread[inbox.ID] != 0 {
+		t.Fatalf("unread after Mark Folder Read: %v %v", unread[inbox.ID], err)
+	}
+	driver.App.Do(func() { u.newFolder(false) })
+	wait(t, driver, shows(driver, "New Folder: folder name"))
+	driver.Type("Receipts")
+	driver.Press("enter")
+	wait(t, driver, shows(driver, "Created Receipts"))
+	folders, err := cli.ListFolders(inbox.AccountID)
+	if err != nil || !slices.ContainsFunc(folders, func(f mailcore.Folder) bool { return f.Name == "Receipts" }) {
+		t.Fatalf("folders %+v %v", folders, err)
+	}
+	driver.App.Do(func() { u.messages.SetSelected(0) })
+	driver.App.Do(u.addVIP)
+	wait(t, driver, shows(driver, "VIP: "))
+	driver.App.Do(u.muteThread)
+	wait(t, driver, shows(driver, "Muted thread"))
+	// The window's keys.
+	driver.App.Do(func() { u.messages.Focus() })
+	driver.Press("ctrl+u")
+	wait(t, driver, shows(driver, "Source · q closes"))
+	driver.Press("q")
+	driver.Press("ctrl+f")
+	wait(t, driver, shows(driver, "Search "+inbox.Name+" — Escape cancels"))
+	driver.Press("escape")
+	driver.App.Do(func() { u.messages.Focus() })
+	driver.Press("#")
+	wait(t, driver, shows(driver, "u to undo"))
+	driver.Press("u")
+	wait(t, driver, shows(driver, "Undone"))
+	driver.Press("e")
+	wait(t, driver, shows(driver, "Subject:", "Date:"))
+	driver.Press("q")
+}
+
+// TestATestThatFailsSaysTheServersTried: Test connection says what the
+// window says: "Test failed:" and, with more than one tried, each.
+func TestATestThatFailsSaysTheServersTried(t *testing.T) {
+	got := mailcore.ProbeFailure(mailcore.ProbeResult{Error: "no answer", Tried: []mailcore.ProbeAttempt{
+		{Protocol: "imap", Host: "imap.example.org:993", TLSMode: "tls", Error: "refused"},
+		{Protocol: "imap", Host: "mail.example.org:993", TLSMode: "tls", Error: "timed out"}}})
+	if !strings.HasPrefix(got, "Test failed: no answer\nTried 2 servers, none answered:\n· ") {
+		t.Fatalf("%q", got)
+	}
+}

@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-15: the pre-try gate PASSES (run 12); see the last section at the end)
+# Handover: comms-mail (as of 2026-11-17: the TUI and web UI parity round; see the last section at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -1171,3 +1171,12 @@ The same smoke tests are the app's regression tests. **After every change: `go t
 - Tests: TestNoWindowMenuWhileConnecting, TestADialogOnItsOwnHasNoWindowMenu (headless, desktop-ui's frame forced, a layout asking for the button; both fail without the change); TestNoWindowMenuButton and TestNoWindowMenuOutlastsLookJSON still pass. e2e/smoke/vm.py checks no "Window Menu" on the accessibility tree (main window, account form); under sway the desktop draws the frames, so in the VM it passes trivially (the notes say so).
 - The pre-try gate: tests and build ok; the VM's first run failed at "Write a new message; Send sends it" (Send clicked while the To field's suggestion list was still open; the Write window stayed, and the later GUI steps waited on it), the second run passed 40/40. A flake to watch: the step could close the suggestions (Escape) before Send.
 
+
+## The TUI and the web UI in step with the signed-off window, 2026-11-17 (parity round)
+The owner signed the window off; the terminal and the web page now do more of what it does, each in its own medium. The three-way table and the owner's questions: the coordinator's scratchpad, `parity/comms-mail.md`.
+- **Shared, the window identical:** `mailcore/wording.go`: `PasswordKeptNote` and `ProbeFailure` (moved from mailui/account.go, which now calls them; same words).
+- **TUI:** Test connection fails in the window's words, each server tried on its line; adding an account says where its password went; the window's folder and message menus as palette commands (Ctrl+K; no new keys): Mark Folder Read, New Folder…, New Subfolder…, Rename Folder…, Delete Folder…, Compact Folder, Mute Thread, Add sender to VIP (mailtui/folders.go); the window's keys a terminal has too: Ctrl+F search, Ctrl+U the source (list and reader), # delete (the list; the reader's viewer keeps # for line numbers), e read; help text.
+- **Web UI:** Folder… beside the folders (the same folder actions), the reader's Mute thread, Add sender to VIP and Source (Mail.Source, a dialog), Accounts › Where passwords are kept…, Test and Account saved in the window's words, keys Ctrl+F, Ctrl+U, Ctrl+Z, #, e; help text. Bundle rebuilt with build.sh (the committed one first rebuilt byte for byte).
+- **Tests:** mailtui TestTheWindowsMenusAndKeys, TestATestThatFailsSaysTheServersTried; mailwui TestThePageHasTheWindowsMenus. The gate's vm.py: a TUI step (Ctrl+U source, the palette's Mark Folder Read) and a web step (Folder… makes Receipts on the server, Source shows the message, Mute thread).
+- **Not done, for the owner** (questions in the parity file): the TUI/WUI letter keys (mutt's and aerc's) against the window's (C, M, S, J, N/P, T); send/draft keys (TUI Ctrl+S sends where the window's Ctrl+S keeps a draft; Ctrl+Enter is Enter to a terminal; Ctrl+P is the window's Print); the scope of the window's settings, view options, tags, server search, invitations, print and save-as, Empty Trash, move folder, the Security tab; the window's own help listing keys it does not handle (F5, Ctrl+N, Ctrl+L, F7/F8: a GUI change, not made).
+- **Checks:** vet ./... on linux, windows, darwin, freebsd; mailtui, mailwui tests; the pre-try gate **PASS** (tests ok, build ok, VM 42 of 42 steps); the new TUI and web screenshots looked at (the palette's Mark Folder Read, the Source views, the Folder… menu).

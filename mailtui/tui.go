@@ -156,8 +156,18 @@ func (u *UI) build() {
 		{Name: "mail.fetch", Title: "Get messages", Keys: []string{"$", "f5"}, Run: u.fetch},
 		{Name: "mail.accounts", Title: "Accounts", Keys: []string{"A"}, Run: u.showAccounts},
 		{Name: "mail.palette", Title: "Command palette", Keys: []string{"ctrl+k"}, Hidden: true, Run: func() { widgets.OpenCommandPalette(u.app) }},
+		// the window's keys a terminal has too (the owner signed the
+		// window off, 2026-11-17): Ctrl+F searches, Ctrl+U the source,
+		// # deletes, E reads
+		{Name: "mail.searchWindow", Title: "Search this folder", Keys: []string{"ctrl+f"}, Hidden: true, Run: func() { u.askSearch(false) }},
+		{Name: "mail.source", Title: "Message Source", Keys: []string{"ctrl+u"}, Run: u.showSource},
+		{Name: "mail.deleteHash", Title: "Delete", Keys: []string{"#"}, Hidden: true, Run: u.deleteSelected},
+		{Name: "mail.open", Title: "Read it", Keys: []string{"e"}, Hidden: true, Run: u.openSelected},
 	} {
 		u.index.AddCommand(command)
+	}
+	for _, c := range u.folderCommands() {
+		u.index.AddCommand(ui.Command{Name: c.name, Title: c.title, Run: c.run})
 	}
 }
 

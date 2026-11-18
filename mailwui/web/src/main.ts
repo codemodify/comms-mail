@@ -819,22 +819,27 @@ function cancelSignIn(): void {
 
 const helpText = `The list
   j  k  ↓  ↑         the next and the previous message
-  Enter  o            read it
-  /                   search this folder (Escape clears)
+  Enter  o  e         read it
+  /  Ctrl+F           search this folder (Escape clears)
   \\                   search every folder
   $                   get messages
   m                   write a message
   r  R  f             reply, reply to all, forward
-  d  Delete           delete
+  d  Delete  #        delete
   a                   archive
   !                   junk
   s                   move to a folder
-  u                   undo the last delete or move (for a few seconds;
+  u  Ctrl+Z           undo the last delete or move (for a few seconds;
                       the window and the terminal offer the same Undo)
   N                   read or unread
   F                   star
   A                   accounts
+  Ctrl+U              the message's source
   ?                   this list
+
+Folder…, beside the folders: Mark Folder Read, New Folder…, New Subfolder…,
+Rename Folder…, Delete Folder…, Compact Folder. The message's Mute thread,
+Add sender to VIP and Source are in its tool bar.
 
 Write
   Ctrl+Enter          send
@@ -844,6 +849,140 @@ Write
 A message's HTML shows in a frame of its own: it runs nothing and loads
 nothing from the network. Its remote images come only when you ask, fetched
 by comms-maild, never by this browser.`;
+
+// --- the window's menus (the owner signed the window off, 2026-11-17) ---------------
+// What the window does from its folder menu and message menu, in its words,
+// through the same comms-maild calls: Folder… beside the folders, and the
+// reader's Mute thread, Add sender to VIP and Source.
+
+function askName(title: string, label: string, value: string, ok: string, then: (name: string) => Promise<boolean>): void {
+	$("name-title").textContent = title;
+	$("name-label").textContent = label;
+	$("name-ok").textContent = ok;
+	const input = $<HTMLInputElement>("name-input");
+	input.value = value;
+	$<HTMLFormElement>("name-form").onsubmit = async (e) => {
+		e.preventDefault();
+		const name = input.value.trim();
+		if (!name) return;
+		if (await then(name)) $<HTMLDialogElement>("dlg-name").close();
+	};
+	$<HTMLDialogElement>("dlg-name").showModal();
+	input.select();
+}
+
+function newFolder(parent?: Folder): void {
+	const accountId = parent?.accountId ?? folder?.accountId ?? accounts[0]?.id;
+	if (!accountId) {
+		note("No account yet: Accounts › Add an account.");
+		return;
+	}
+	askName(parent ? `New Folder in “${parent.name}”` : "New Folder", "Folder name", "", "Create", async (name) => {
+		const made = await run("New Folder", (m) => m.CreateFolder({ accountId, name, parent: parent?.id }));
+		if (!made) return false;
+		note("Created " + name);
+		await reloadAll();
+		return true;
+	});
+}
+
+function folderActions(): void {
+	const f = folder;
+	const list = $("folder-actions");
+	const items: [string, () => void][] = [["New Folder…", () => newFolder()]];
+	if (f && !f.virtual) {
+		if (!f.noSelect) {
+			items.push(["Mark Folder Read", async () => {
+				note("Marking read…");
+				if ((await run("Mark Folder Read", (m) => m.MarkFolderRead(f.id))) === undefined && !up) return;
+				note("Folder marked read");
+				await reloadAll();
+			}]);
+		}
+		items.push(["New Subfolder…", () => newFolder(f)]);
+		if (f.kind === Kind.Custom) {
+			items.push(["Rename Folder…", () => askName("Rename Folder", `New name for “${f.name}”`, f.name, "Rename", async (name) => {
+				if (name !== f.name && !(await run("Rename Folder", (m) => m.RenameFolder({ folderId: f.id, name })))) return false;
+				note(`Renamed ${f.name} to ${name}`);
+				await reloadAll();
+				return true;
+			})]);
+			items.push(["Delete Folder…", async () => {
+				const choice = await confirmChoice("Delete folder?", `Delete “${f.name}” and its messages from the server? This cannot be undone.`, ["Delete", "Keep it"]);
+				if (choice !== 0) return;
+				await run("Delete Folder", (m) => m.DeleteFolder(f.id));
+				note("Deleted " + f.name);
+				folder = undefined;
+				await reloadAll();
+			}]);
+		}
+		if (!f.noSelect) {
+			items.push(["Compact Folder", async () => {
+				note(`Compacting ${f.name}…`);
+				await run("Compact Folder", (m) => m.CompactFolder(f.id));
+				note("Compacted " + f.name);
+				await reloadAll();
+			}]);
+		}
+	}
+	$("folder-title").textContent = f ? "Folder: " + f.name : "Folder";
+	list.replaceChildren(...items.map(([label, act]) => {
+		const li = el("li", { tabIndex: 0, textContent: label });
+		const go = () => {
+			$<HTMLDialogElement>("dlg-folder").close();
+			act();
+		};
+		li.addEventListener("click", go);
+		li.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" || e.key === " ") {
+				e.preventDefault();
+				go();
+			}
+		});
+		return li;
+	}));
+	$<HTMLDialogElement>("dlg-folder").showModal();
+	(list.querySelector("li") as HTMLElement | null)?.focus();
+}
+
+async function muteThread(): Promise<void> {
+	const m = current();
+	if (!m) return note("No message");
+	if (!m.threadId) return note("No thread");
+	if ((await run("Mute Thread", (api) => api.MuteThread({ threadId: m.threadId as string, muted: true }))) === undefined && !up) return;
+	note("Muted thread");
+	await reloadList();
+}
+
+async function addVIP(): Promise<void> {
+	const m = current();
+	if (!m) return note("No message");
+	const v = await run("Add sender to VIP", (api) => api.PutVIP({ address: firstAddress(m.From), name: displayName(m.From) }));
+	if (v) note("VIP: " + v.address);
+}
+
+async function showSource(): Promise<void> {
+	const m = current();
+	if (!m) return;
+	const raw = await run("Source", (api) => api.Source(m.ID));
+	if (!raw) return;
+	$("source-text").textContent = new TextDecoder().decode(raw);
+	$<HTMLDialogElement>("dlg-source").showModal();
+	$("source-text").focus();
+}
+
+// passwordKeptNote says where an account's password was just kept, in the
+// window's words (mailcore.PasswordKeptNote, its copy here).
+function passwordKeptNote(st: SecretsStatus): string {
+	switch (st.store) {
+	case "encrypted": return "Its password is in the encrypted file, locked with your passphrase.";
+	case "keyring": return `Its password is in ${st.keyringName || "the desktop keyring"}.`;
+	case "secretvault": return "Its password is in secretvault.";
+	case "plain": return "Its password is in a plain file, not encrypted: anyone who can read your files can read it.";
+	}
+	if (!st.supported) return "Its password is kept for this run only.";
+	return "Its password is in mail.json, readable: no place for passwords is chosen yet.";
+}
 
 function typing(target: EventTarget | null): boolean {
 	const element = target as HTMLElement | null;
@@ -866,6 +1005,27 @@ document.addEventListener("keydown", (e) => {
 		}
 		return;
 	}
+	// the window's keys a browser leaves to a page: Ctrl+F searches, Ctrl+U
+	// the source, Ctrl+Z undoes
+	if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !document.querySelector("dialog[open]")) {
+		const key = e.key.toLowerCase();
+		if (key === "f") {
+			e.preventDefault();
+			($("search-all") as HTMLInputElement).checked = false;
+			$("search").focus();
+			return;
+		}
+		if (key === "u" && current()) {
+			e.preventDefault();
+			void showSource();
+			return;
+		}
+		if (key === "z" && !typing(e.target) && pending.length) {
+			e.preventDefault();
+			void undo();
+			return;
+		}
+	}
 	if (document.querySelector("dialog[open]") || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) {
 		if (e.key === "Escape" && e.target === $("search")) {
 			($("search") as HTMLInputElement).value = "";
@@ -882,6 +1042,7 @@ document.addEventListener("keydown", (e) => {
 		ArrowUp: () => select(selected - 1, !!shown),
 		Enter: () => select(selected, true),
 		o: () => select(selected, true),
+		e: () => select(selected, true),
 		"/": () => {
 			($("search-all") as HTMLInputElement).checked = false;
 			$("search").focus();
@@ -897,6 +1058,7 @@ document.addEventListener("keydown", (e) => {
 		f: () => void prepare("forward"),
 		d: () => void remove("", "Delete", "Deleted"),
 		Delete: () => void remove("", "Delete", "Deleted"),
+		"#": () => void remove("", "Delete", "Deleted"),
 		a: () => void moveToKind(Kind.Archive, "Archive", "Archived"),
 		"!": () => void moveToKind(Kind.Junk, "Junk", "Moved to Junk"),
 		s: chooseMove,
@@ -947,6 +1109,16 @@ $("search-form").addEventListener("submit", (e) => {
 	void reloadList().then(() => $("list").focus());
 });
 $("undo-button").addEventListener("click", () => void undo());
+$("act-folder").addEventListener("click", folderActions);
+$("r-mute").addEventListener("click", () => void muteThread());
+$("r-vip").addEventListener("click", () => void addVIP());
+$("r-source").addEventListener("click", () => void showSource());
+$("acc-store").addEventListener("click", async () => {
+	const st = await run("Passwords", (m) => m.SecretsStatus());
+	if (!st) return;
+	if (!st.supported) return note("This comms-maild keeps no passwords (the demo)");
+	askSecrets(st, "choose", async () => note("Passwords: " + passwordKeptNote(st).replace("Its password is", "kept")));
+});
 $("r-reply").addEventListener("click", () => void prepare("reply"));
 $("r-replyall").addEventListener("click", () => void prepare("replyAll"));
 $("r-forward").addEventListener("click", () => void prepare("forward"));
@@ -1004,9 +1176,10 @@ $("a-test").addEventListener("click", async () => {
 		$("a-note").textContent = `It answers: ${(res.protocol ?? "").toUpperCase()} ${res.host ?? ""} (${res.tlsMode ?? ""})`;
 		return;
 	}
+	// as the window says it (mailcore.ProbeFailure): the servers tried, each in order
 	const tried = res.tried ?? [];
-	$("a-note").textContent = "It does not answer: " + (res.error ?? "") +
-		(tried.length > 1 ? ` Tried ${tried.length} servers: ` + tried.map((t) => `${t.protocol.toUpperCase()} ${t.host} (${t.tlsMode}): ${t.error ?? "answered"}`).join("; ") : "");
+	$("a-note").textContent = "Test failed: " + (res.error ?? "") +
+		(tried.length > 1 ? `\nTried ${tried.length} servers, none answered:` + tried.map((t) => `\n· ${t.protocol.toUpperCase()} ${t.host} (${t.tlsMode}): ${t.error ?? "answered"}`).join("") : "");
 });
 $("account-form").addEventListener("submit", (e) => {
 	e.preventDefault();
@@ -1016,7 +1189,13 @@ $("account-form").addEventListener("submit", (e) => {
 		($("a-password") as HTMLInputElement).value = "";
 		if (!acct) return;
 		$<HTMLDialogElement>("dlg-account").close();
-		note(`Saved ${acct.name || acct.address}: Get messages fetches its mail`);
+		let kept = "";
+		if (!editing && edit.password) {
+			// where the password went, as the window's Account saved says
+			const st = await run("Passwords", (m) => m.SecretsStatus());
+			if (st) kept = passwordKeptNote(st) + " ";
+		}
+		note(`Saved ${acct.name || acct.address}: ${kept}Get messages fetches its mail`);
 		await reloadAll();
 		drawAccounts();
 	});

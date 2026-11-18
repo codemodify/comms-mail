@@ -202,7 +202,8 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 			}
 			res := v.(mailcore.ProbeResult)
 			if !res.OK {
-				note.SetText("It does not answer: " + res.Error)
+				// as the window says it: the servers tried, each in order
+				note.SetText(mailcore.ProbeFailure(res))
 				return
 			}
 			note.SetText(fmt.Sprintf("It answers: %s %s (%s)", strings.ToUpper(res.Protocol), res.Host, res.TLSMode))
@@ -224,7 +225,14 @@ func (u *UI) accountForm(base *mailcore.AccountConfig) {
 				return
 			}
 			layer.Close()
-			u.say("Saved " + accountTitle(acct) + ": $ gets its mail")
+			said := "Saved " + accountTitle(acct) + ": "
+			if !editing && e.Password != "" {
+				// where the password went, as the window's Account saved says
+				if st, err := u.cli.SecretsStatus(); err == nil {
+					said += mailcore.PasswordKeptNote(st) + " "
+				}
+			}
+			u.say(said + "$ gets its mail")
 			u.reloadAll()
 		})
 	})

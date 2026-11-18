@@ -52,7 +52,7 @@ func newReader(u *UI) *reader {
 		{Name: "reader.html", Title: "HTML or plain text", Keys: []string{"h"}, Run: r.toggleHTML},
 		{Name: "reader.attachments", Title: "Attachments", Keys: []string{"v"}, Run: r.showAttachments},
 		{Name: "reader.decrypt", Title: "Check and open (signed, encrypted)", Keys: []string{"E"}, Run: r.decrypt},
-		{Name: "reader.source", Title: "Source", Keys: []string{"S"}, Run: r.showSource},
+		{Name: "reader.source", Title: "Source", Keys: []string{"S", "ctrl+u"}, Run: r.showSource},
 		{Name: "mail.help", Title: "Keys and commands", Keys: []string{"f1"}, Run: u.showHelp},
 		{Name: "mail.reply", Title: "Reply", Keys: []string{"r"}, Run: func() { u.prepare(mailcore.PrepareReply) }},
 		{Name: "mail.replyAll", Title: "Reply to all", Keys: []string{"R"}, Run: func() { u.prepare(mailcore.PrepareReplyAll) }},
@@ -64,6 +64,8 @@ func newReader(u *UI) *reader {
 		{Name: "mail.star", Title: "Star", Keys: []string{"F"}, Run: u.toggleStar},
 		{Name: "mail.undo", Title: "Undo", Keys: []string{"u", "ctrl+z"}, Run: u.undo},
 		{Name: "mail.palette", Title: "Command palette", Keys: []string{"ctrl+k"}, Hidden: true, Run: func() { widgets.OpenCommandPalette(u.app) }},
+		{Name: "mail.muteThread", Title: "Mute Thread", Run: u.muteThread},
+		{Name: "mail.addVIP", Title: "Add sender to VIP", Run: u.addVIP},
 	} {
 		r.root.AddCommand(command)
 	}
@@ -464,8 +466,18 @@ func (r *reader) openPart(p mailcore.Part) {
 }
 
 // showSource shows the message's source.
-func (r *reader) showSource() {
-	u, m := r.u, r.msg
+func (r *reader) showSource() { r.u.sourceOf(r.msg) }
+
+// showSource shows the source of the message acted on (the window's
+// Ctrl+U), from the list as from the reader.
+func (u *UI) showSource() {
+	if m, ok := u.current(); ok {
+		u.sourceOf(m)
+	}
+}
+
+// sourceOf shows m's source.
+func (u *UI) sourceOf(m mailcore.Message) {
 	u.async(func() (any, error) { return u.cli.GetSource(m.ID) }, func(v any, err error) {
 		if err != nil {
 			u.fail("Source", err)

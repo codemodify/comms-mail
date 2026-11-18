@@ -28,6 +28,7 @@
   <main>
     <nav class="side" aria-label="Folders">
       <ul id="folders" role="tree" aria-label="Folders" tabindex="0"></ul>
+      <button type="button" class="quiet" id="act-folder" aria-haspopup="dialog" title="The folder: mark it read, a new folder, rename, delete, compact">Folder…</button>
     </nav>
 
     <section class="list" aria-labelledby="list-title">
@@ -53,6 +54,9 @@
           <button type="button" id="r-delete" title="Delete (d)">Delete</button>
           <button type="button" id="r-star" title="Star (F)" aria-pressed="false">Star</button>
           <button type="button" id="r-unread" title="Mark unread (N)">Unread</button>
+          <button type="button" id="r-mute" title="Mute the thread">Mute thread</button>
+          <button type="button" id="r-vip" title="Add the sender to VIP">Add sender to VIP</button>
+          <button type="button" id="r-source" title="Message Source (Ctrl+U)" aria-haspopup="dialog">Source</button>
         </div>
         <h2 id="r-subject"></h2>
         <dl class="headers" id="r-headers"></dl>
@@ -107,6 +111,7 @@
         <button type="button" id="acc-add">Add an account…</button>
         <button type="button" id="acc-google">Sign in with Google…</button>
         <button type="button" id="acc-microsoft">Sign in with Microsoft…</button>
+        <button type="button" id="acc-store">Where passwords are kept…</button>
       </div>
       <div class="buttons"><button type="button" data-close>Close</button></div>
     </div>
@@ -175,6 +180,33 @@
       <p class="lead" id="confirm-text"></p>
       <div class="buttons" id="confirm-buttons"></div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-folder" aria-labelledby="folder-title">
+    <div class="content">
+      <h2 id="folder-title">Folder</h2>
+      <ul id="folder-actions" class="plain picks"></ul>
+      <div class="buttons"><button type="button" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-name" aria-labelledby="name-title">
+    <form method="dialog" id="name-form" class="content">
+      <h2 id="name-title"></h2>
+      <label><span id="name-label">Folder name</span> <input type="text" id="name-input" required spellcheck="false" autocomplete="off"></label>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="name-ok">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-source" aria-labelledby="source-title" class="wide">
+    <div class="content">
+      <h2 id="source-title">Message Source</h2>
+      <pre id="source-text" tabindex="0"></pre>
+      <div class="buttons"><button type="button" data-close>Close</button></div>
+    </div>
   </dialog>
 
   <dialog id="dlg-help" aria-labelledby="help-title" class="wide">

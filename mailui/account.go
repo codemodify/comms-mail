@@ -468,40 +468,12 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 // passwordKeptNote says where the account's password was just kept: the
 // store chosen, as it is (the pre-try gate, 2026-11-15: it said "locked
 // with your passphrase" whatever the choice).
-func passwordKeptNote(st mailcore.SecretsStatus) string {
-	switch st.Store {
-	case mailcore.StoreEncrypted:
-		return "Its password is in the encrypted file, locked with your passphrase."
-	case mailcore.StoreKeyring:
-		name := st.KeyringName
-		if name == "" {
-			name = "the desktop keyring"
-		}
-		return "Its password is in " + name + "."
-	case mailcore.StoreSecretVault:
-		return "Its password is in secretvault."
-	case mailcore.StorePlain:
-		return "Its password is in a plain file, not encrypted: anyone who can read your files can read it."
-	}
-	if !st.Supported {
-		return "Its password is kept for this run only."
-	}
-	return "Its password is in mail.json, readable: no place for passwords is chosen yet."
-}
+func passwordKeptNote(st mailcore.SecretsStatus) string { return mailcore.PasswordKeptNote(st) }
 
 // probeFailure is a failed Test connection as the form says it: the
 // form's server (or, with none, the one that got furthest) and why it
 // failed, and with more than one tried, each in order.
-func probeFailure(res mailcore.ProbeResult) string {
-	msg := "Test failed: " + res.Error
-	if len(res.Tried) > 1 {
-		msg += fmt.Sprintf("\nTried %d servers, none answered:", len(res.Tried))
-		for _, t := range res.Tried {
-			msg += "\n· " + t.Line()
-		}
-	}
-	return msg
-}
+func probeFailure(res mailcore.ProbeResult) string { return mailcore.ProbeFailure(res) }
 
 func labeled(title string, field widget.Component) widget.Component {
 	return widgets.NewColumn(widgets.NewLabel(title), field).WithGap(2)

@@ -7,14 +7,14 @@ import "github.com/codemodify/comms-mail/mailcore"
 const helpText = `The list
   j k  Up Down       the next and the previous message
   g G  Home End      the first and the last
-  Enter              read it
+  Enter  e           read it
   Tab                the folders, or the messages
   c                  the folders (Enter opens one)
-  /                  search this folder; \ every folder; Escape clears
+  /  Ctrl+F          search this folder; \ every folder; Escape clears
   $  F5              get messages
   m  C               write a message
   r  R  f            reply, reply to all, forward
-  d  Delete          delete
+  d  Delete  #       delete
   a                  archive
   !                  junk
   s                  move to a folder
@@ -24,7 +24,11 @@ const helpText = `The list
   F                  star
   A                  accounts: add, edit, remove, sign in with Google
                      or Microsoft, where passwords are kept
-  Ctrl+K             every command, by name
+  Ctrl+U             the source
+  Ctrl+K             every command, by name; the window's menus too:
+                     Mark Folder Read, New Folder…, New Subfolder…,
+                     Rename Folder…, Delete Folder…, Compact Folder,
+                     Mute Thread, Add sender to VIP
   q                  quit
 
 Reading
@@ -36,7 +40,7 @@ Reading
   h                  the HTML part as text, or the plain part
   v                  the attachments: save one or all, or open one
   E                  check a signed message, open an encrypted one
-  S                  the source
+  S  Ctrl+U          the source
   r  R  f  d  a  !  s  F  u   as in the list
   q  Escape          back to the list
 
