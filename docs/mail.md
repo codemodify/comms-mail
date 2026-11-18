@@ -1195,7 +1195,9 @@ Documented in desktop-ui-widgets' readme and doc comments. When the thread list 
 | **m** | Mark as read |
 | **s** | Star / unstar |
 | **j** | Junk (move to Junk; Ctrl+Z takes it back) |
-| **F5** | Fetch / sync |
+| **Ctrl+F** | Search |
+| **Ctrl+U** | Message Source |
+| **Ctrl+P** | Print |
 | **Ctrl+,** | Settings |
 | **F10** | The app menu |
 | **Ctrl+Q** | Quit |

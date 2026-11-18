@@ -8,18 +8,8 @@ import (
 	"goframework.io/graphics-paint2d"
 )
 
-// Thunderbird-like shortcuts (when focus is not a text field):
-//
-//	n / p     next / previous message
-//	#         delete (Shift+3 or KeyHash)
-//	r         reply
-//	f         forward
-//	c         compose
-//	m         mark read
-//	s         star / unstar
-//	j         junk
-//
-// Ctrl+N / Ctrl+R / Del / F5 / F7 / F8 stay as toolbar / key bindings.
+// The window's keys (when focus is not a text field): handleKey in ui.go,
+// listed for people in ShortcutHelp below.
 
 type shortcutRoot struct {
 	widget.Base
@@ -86,26 +76,30 @@ func isHashDelete(e widget.KeyEvent) bool {
 	return e.Key == platform.Key3 && e.Mods.Shift() && !e.Mods.Ctrl()
 }
 
-// ShortcutHelp is documented in docs/mail.md.
+// ShortcutHelp is documented in docs/mail.md. The owner, 2026-11-18: F5,
+// Ctrl+N, Ctrl+L and F7/F8 out (no code handles them), and the keys
+// handleKey has that it did not list in.
 const ShortcutHelp = `Thunderbird-like (thread list focused, not a text field)
   n / p     next / previous message
-  #         delete (also Del)
+  e         open the message in a tab of its own
+  #         delete (also d, Del)
   r         reply
+  Shift+R   reply all (also Ctrl+Shift+R)
   f         forward
   c         compose (Write)
   m         mark as read
   s         star / unstar
+  t         tag the message (the tag menu)
+  a         archive (move to Archive)
   j         junk (move to Junk)
+  Ctrl+Z    undo the last move or delete
 
 Menus
-  F5        Fetch
-  Ctrl+N    Write
   Ctrl+R    Reply
-  Ctrl+L    Forward
   Ctrl+F    Search
+  Ctrl+P    Print the message
   Ctrl+,    Settings
   F10       the app menu
   Ctrl+Q    Quit
   Ctrl+U    Message Source (raw RFC822)
-  F7 / F8   previous / next
   Esc       closes a tooltip, popup or overlay`
