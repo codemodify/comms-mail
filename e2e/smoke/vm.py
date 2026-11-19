@@ -465,9 +465,9 @@ def smoke(s):
         click_in(s, gui, "Settings", "Appearance", "page tab")
         s.wait("the themes", lambda: nodes_in(gui, "Settings", "NeXTSTEP Night,", exact=False), timeout=10)
         click_in(s, gui, "Settings", "NeXTSTEP Night,", exact=False)
-        prefs = ada.folder / ".config" / "comms-mail" / "mailui.json"
-        s.wait("the theme in mailui.json", lambda: prefs.exists() and '"theme": "next-night"' in prefs.read_text(), timeout=10,
-               seen=lambda: prefs.read_text()[:300] if prefs.exists() else "no mailui.json")
+        own = ada.folder / ".config" / "comms-mail" / "comms-mail-gui-theme.json"
+        s.wait("the theme in comms-mail-gui-theme.json", lambda: own.exists() and '"theme": "next-night"' in own.read_text(), timeout=10,
+               seen=lambda: own.read_text()[:300] if own.exists() else "no comms-mail-gui-theme.json")
         shoot(s, gui, "appearance", known=("Settings",), window="all")
         click_in(s, gui, "Settings", "Close", "button")
         s.wait("Settings closed", lambda: not window(gui, "Settings"), timeout=10)

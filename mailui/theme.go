@@ -1,8 +1,11 @@
 package mailui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/codemodify/comms-mail/mailcore"
 	"goframework.io/desktop-ui"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
@@ -11,65 +14,42 @@ import (
 // The look. comms-mail follows the theme set for every desktop-ui app —
 // ~/.config/goframework-desktop-ui/look.json (style.AppearancePath), what
 // desktop-ui's settings application writes — unless a theme of its own is
-// chosen in Settings › Appearance. That choice is kept in mailui.json
-// ("theme") and overrides look.json's theme for comms-mail alone; corners,
-// icons and fonts still come from look.json, and no other application is
-// touched. A theme needs its engine in the build (desktop-ui's engines are
-// chosen by import): comms-mail imports every one (desktop.go).
+// chosen in Settings › Appearance (goframework R218's
+// desktop-ui-widgets/owntheme). That choice is desktop-ui's application
+// level of the theme cascade (ui.Options.Theme, Application.SetTheme),
+// kept in comms-mail-gui-theme.json beside mailui.json; corners, icons and
+// fonts the pick leaves out still come from look.json, and follow it when
+// it changes; no other application is touched. A theme needs its engine in
+// the build (desktop-ui's engines are chosen by import): comms-mail
+// imports every one (desktop.go).
 
-// PreferredLook is the look comms-mail starts with.
-func PreferredLook() style.LookAndFeel { return effectiveAppearance().Look() }
+// themeFileName is the window's own theme, in ConfigDir.
+const themeFileName = "comms-mail-gui-theme.json"
 
-// ownTheme is the theme chosen for comms-mail alone; "" follows look.json.
-func ownTheme() string { return strings.TrimSpace(loadChromePrefs().Theme) }
+// ThemeFile is where the window keeps its own theme:
+// ~/.config/comms-mail/comms-mail-gui-theme.json on Linux.
+func ThemeFile() string { return filepath.Join(mailcore.ConfigDir(), themeFileName) }
 
-// OwnTheme is comms-mail's own theme (Settings › Appearance); "" when it
-// follows the theme every desktop-ui app shares.
-func OwnTheme() string { return ownTheme() }
-
-// effectiveAppearance is look.json's appearance, with comms-mail's own
-// theme in place of its theme when one is chosen and in this build.
-func effectiveAppearance() style.Appearance {
-	ap := style.LoadAppearance()
-	if name := ownTheme(); name != "" {
-		if pack, ok := style.LoadTheme(name); ok {
-			ap.Name, ap.Theme, ap.FollowDesktop = pack.Name, pack.Palette, false
-		}
+// StartTheme is the theme the window starts with: the one ThemeFile keeps,
+// else the zero one, which follows look.json. A pick kept by an older
+// comms-mail in mailui.json ("theme") moves to ThemeFile the first time.
+func StartTheme() style.ThemeOverride {
+	path := ThemeFile()
+	if _, err := os.Stat(path); err == nil {
+		t, _ := style.LoadThemeOverride(path)
+		return t
 	}
-	return ap
-}
-
-// applyEffectiveLook puts the look comms-mail should have on every
-// window of a, at the density the window was set to.
-func applyEffectiveLook(a *ui.Application) {
-	if a == nil {
-		return
-	}
-	a.SetLook(style.WithDensity(effectiveAppearance().Look(), style.ParseDensity(loadChromePrefs().Density)))
-}
-
-// setOwnTheme keeps name as comms-mail's own theme ("" follows look.json
-// again) and applies it.
-func setOwnTheme(a *ui.Application, name string) {
 	p := loadChromePrefs()
-	p.Theme = strings.TrimSpace(name)
-	saveChromePrefs(p)
-	applyEffectiveLook(a)
-}
-
-// keepOwnTheme puts comms-mail's own theme back after the app has applied
-// look.json (it watches the file and applies it as it is, when desktop-ui's
-// settings application changes it).
-func keepOwnTheme(a *ui.Application) {
-	if a == nil {
-		return
+	name := strings.TrimSpace(p.Theme)
+	if name == "" {
+		return style.ThemeOverride{}
 	}
-	a.OnLookChange(func() {
-		want := effectiveAppearance().Name
-		if ownTheme() != "" && style.LookAppearance(a.Look()).Name != want {
-			applyEffectiveLook(a)
-		}
-	})
+	t := style.ThemeOverride{Pack: name}
+	if style.SaveThemeOverride(path, t) == nil {
+		p.Theme = ""
+		saveChromePrefs(p)
+	}
+	return t
 }
 
 // noWindowMenu leaves the window-menu button out of the caption of every

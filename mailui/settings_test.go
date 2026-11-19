@@ -91,7 +91,8 @@ func TestSettingsLayout(t *testing.T) {
 		page := selectTab(a, tv, title)
 		widget.Walk(page, func(c widget.Component) {
 			// A heading is a Label too (NewTitle).
-			if v, ok := c.(*widgets.Label); ok && strings.TrimSpace(v.Text) != "" {
+			// Appearance's "Icons" is owntheme's own, before its picker.
+			if v, ok := c.(*widgets.Label); ok && strings.TrimSpace(v.Text) != "" && !(title == "Appearance" && v.Text == "Icons") {
 				t.Errorf("%s: text %q", title, v.Text)
 			}
 		})
@@ -103,7 +104,9 @@ func TestSettingsLayout(t *testing.T) {
 	widget.Walk(page, func(c widget.Component) {
 		switch v := c.(type) {
 		case *widgets.ComboBox:
-			shades = v
+			if shades == nil { // the first; the second is owntheme's icons
+				shades = v
+			}
 		case *widgets.Button:
 			if strings.HasPrefix(v.Text, "Use the shared theme") {
 				follow = v

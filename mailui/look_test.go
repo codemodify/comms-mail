@@ -92,8 +92,11 @@ func TestMailViewLightKeepsItsOwnTheme(t *testing.T) {
 	if got := style.LoadAppearance(); got != before {
 		t.Fatalf("look.json changed: %+v, was %+v", got, before)
 	}
-	if ownTheme() != "light" {
-		t.Fatalf("own theme %q", ownTheme())
+	if a.Theme().Pack != "light" {
+		t.Fatalf("own theme %q", a.Theme().Pack)
+	}
+	if kept, err := style.LoadThemeOverride(ThemeFile()); err != nil || kept.Pack != "light" {
+		t.Fatalf("kept %+v, %v", kept, err)
 	}
 	live := style.LookAppearance(a.Look())
 	if live.Name != "light" || live.Theme != style.ThemeLight || live.Corners != style.CornersSquare || live.Icons != style.IconSetSharp {

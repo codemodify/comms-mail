@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/codemodify/comms-mail/mailcore"
+	"goframework.io/desktop-ui/platform/platformtest"
 )
 
 // TestMain keeps every test away from the user's own files: config (the
@@ -14,6 +15,13 @@ import (
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "comms-mailui-test-")
 	if err != nil {
+		panic(err)
+	}
+	// desktop-ui's own isolation first (every GOFRAMEWORK_DESKTOP_UI_*
+	// switch unset, links opening nothing, the XDG and Windows folders in
+	// dir), then the mail-only part over it (the same folders, the mail
+	// variables, no session bus, no resolver, no secretvault).
+	if err := platformtest.Isolate(dir); err != nil {
 		panic(err)
 	}
 	if err := mailcore.IsolateTestEnv(dir); err != nil {

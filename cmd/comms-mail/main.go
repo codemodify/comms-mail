@@ -39,17 +39,22 @@ func main() {
 		return
 	}
 
-	// The theme every desktop-ui app shares (look.json), or comms-mail's own
-	// from Settings › Appearance. desktop-ui only draws the themes whose
-	// engines are imported: mailui imports all of them.
-	for _, name := range []string{style.LoadAppearance().Name, mailui.OwnTheme()} {
+	// The theme every desktop-ui app shares (look.json), and comms-mail's
+	// own over it, from Settings › Appearance (mailui.StartTheme: the
+	// application's level of desktop-ui's theme cascade). desktop-ui only
+	// draws the themes whose engines are imported: mailui imports all of
+	// them.
+	own := mailui.StartTheme()
+	for _, name := range []string{style.LoadAppearance().Name, own.Pack} {
 		if note := style.MissingThemeNote(name); note != "" {
 			log.Printf("comms-mail: %s", note)
 		}
 	}
-	look := mailui.PreferredLook()
+	// No look given: the application loads look.json itself and keeps
+	// following it; -light starts from look.json made light.
+	var look style.LookAndFeel
 	if *light {
-		look = style.WithTheme(look, style.ThemeLight)
+		look = style.WithTheme(style.PreferredLook(), style.ThemeLight)
 	}
 	layout := mailui.LayoutVertical
 	if *classic {
@@ -58,7 +63,7 @@ func main() {
 
 	// AppID is what the desktop files the windows under (Wayland's app_id,
 	// X11's WM_CLASS), whatever the binary is called.
-	a := ui.New(ui.Options{Look: look, Headless: *headless, WatchLook: true, AppID: "comms-mail"})
+	a := ui.New(ui.Options{Look: look, Theme: own, Headless: *headless, WatchLook: true, AppID: "comms-mail"})
 	// The window icon the desktop shows in its title bar, task bar and
 	// switcher: comms-mail's logo (logo-normal.png).
 	a.SetIcon(mailui.AppIcons()...)
@@ -75,7 +80,7 @@ func main() {
 	starting := mailui.Start(a, win, func(started func()) (*mailcore.Client, error) {
 		return mailcore.EnsureDaemon(*sock, started)
 	}, mailui.AppOptions{
-		Light: style.LookAppearance(look).Theme == style.ThemeLight, Layout: layout,
+		Light: a.Appearance().Effective().Theme == style.ThemeLight, Layout: layout,
 	})
 	defer func() {
 		if cli := starting.Client(); cli != nil {

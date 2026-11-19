@@ -80,9 +80,6 @@ func Open(a *ui.Application, win *ui.Window, cli *mailcore.Client, opts AppOptio
 	s.restoreTabs()
 	s.attachTray()
 	s.checkVault()
-	if a.WatchingLook() {
-		keepOwnTheme(a)
-	}
 	return root
 }
 
@@ -243,16 +240,17 @@ func (s *session) persistChrome() {
 	}
 	s.chromePrefs.Light = s.opts.Light
 	s.chromePrefs.InviteLess = s.inviteCompact
-	// The theme is Settings › Appearance's, which writes the file itself:
-	// the session's copy may be older.
-	s.chromePrefs.Theme = ownTheme()
+	// The theme is Settings › Appearance's, in a file of its own
+	// (ThemeFile); an older pick not moved there yet stays as it is.
+	s.chromePrefs.Theme = loadChromePrefs().Theme
 	saveChromePrefs(s.chromePrefs)
 	// Density / layout live in mailui.json only. look.json is Settings’
 	// file; persist must not SaveAppearance or rewrite theme packs.
 }
 
 func (s *session) applyLook() {
-	ap := effectiveAppearance()
+	// look.json, with comms-mail's own level of the cascade over it.
+	ap := s.app.Theme().On(style.LoadAppearance())
 	if s.app != nil && !s.app.WatchingLook() && s.app.Look() != nil {
 		// Screenshot / DarkLook fixtures stay static. WatchLook Mail
 		// follows look.json (PreferredLook), never opts.Light.
@@ -269,10 +267,10 @@ func (s *session) setPalette(light bool) {
 	if light {
 		theme = style.ThemeLight
 	}
-	p := loadChromePrefs()
-	p.Theme = style.StarterName(theme)
-	saveChromePrefs(p)
-	s.chromePrefs.Theme = p.Theme
+	t := s.app.Theme()
+	t.Pack = style.StarterName(theme)
+	s.app.SetTheme(t)
+	_ = style.SaveThemeOverride(ThemeFile(), t)
 	s.opts.Light = light
 	s.rebuild()
 }
