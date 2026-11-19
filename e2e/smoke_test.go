@@ -288,6 +288,29 @@ func TestSmoke(t *testing.T) {
 		tui.send(t, ctrl('w'))
 		tui.waitFor(t, "the list", smokeWait, "Folders", "Quarterly report")
 	})
+	step(t, "terminal UI: Save All is the window's: a folder asked for, every attachment written there under its own name, over a file of that name", func(t *testing.T) {
+		downloads := filepath.Join(places.Home, "Downloads") // where the picker starts; no folders in it
+		if err := os.MkdirAll(downloads, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(downloads, "notes.txt")
+		if err := os.WriteFile(old, []byte("an older notes.txt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tui.click(t, "Release notes")
+		tui.button(t, "Save All", "Save All")
+		tui.waitFor(t, "the folder picker", smokeWait, "Save all attachments in")
+		tui.save("save-all")
+		tui.send(t, ctrl('d')) // the folder shown
+		tui.waitFor(t, "saved", smokeWait, "Saved 1 attachment(s) to "+downloads)
+		data, err := os.ReadFile(old)
+		if err != nil || string(data) == "an older notes.txt" {
+			t.Fatalf("notes.txt: %q %v\n%s", data, err, tui.text())
+		}
+		if _, err := os.Stat(filepath.Join(downloads, "notes-01.txt")); err == nil {
+			t.Fatal("Save All numbered notes.txt, where the window writes over it")
+		}
+	})
 	step(t, "terminal UI: r replies; Ctrl+Enter sends it through the SMTP server", func(t *testing.T) {
 		tui.click(t, "Lunch on Friday?")
 		tui.send(t, "r")

@@ -553,7 +553,11 @@ func (r *reader) saveAttachment(i int) {
 	})
 }
 
-// saveAll is Save All: every attachment in one folder.
+// saveAll is Save All, as the window's: every attachment collected, then
+// one folder asked for (the folder picker), every one written there under
+// its own name (0600), over a file of that name there as the window does;
+// two of one name in the message get the suite's numbered names
+// (uniqueAttachName).
 func (r *reader) saveAll() {
 	u, m := r.u, r.msg
 	if m.ID == "" || len(r.names) == 0 {
@@ -564,27 +568,54 @@ func (r *reader) saveAll() {
 	for i := range names {
 		pids[i] = r.partID(i)
 	}
-	u.chooseFolder("Save all attachments in", func(dir string) {
-		u.say("Collecting attachments…")
-		u.async(func() (any, error) {
-			for i, n := range names {
-				data, err := u.partBytes(m.ID, pids[i])
-				if err != nil {
-					return nil, err
-				}
-				if _, err := writeNew(dir, mailcore.AttachFileName(n), data); err != nil {
-					return nil, err
-				}
-			}
-			return nil, nil
-		}, func(_ any, err error) {
+	u.say("Collecting attachments…")
+	u.async(func() (any, error) {
+		items := make([][]byte, len(names))
+		for i := range names {
+			data, err := u.partBytes(m.ID, pids[i])
 			if err != nil {
-				u.say("Save All: " + err.Error())
-				return
+				return nil, err
 			}
-			u.say(fmt.Sprintf("Saved %d attachment(s) to %s", len(names), dir))
+			items[i] = data
+		}
+		return items, nil
+	}, func(v any, err error) {
+		if err != nil {
+			u.say("Save All: " + err.Error())
+			return
+		}
+		items := v.([][]byte)
+		u.chooseFolder("Save all attachments in", func(dir string) {
+			u.async(func() (any, error) {
+				used := map[string]bool{}
+				for i, data := range items {
+					if err := mailcore.WriteFileAtomic(filepath.Join(dir, uniqueAttachName(names[i], used)), data, 0o600); err != nil {
+						return nil, err
+					}
+				}
+				return nil, nil
+			}, func(_ any, err error) {
+				if err != nil {
+					u.say("Save All: " + err.Error())
+					return
+				}
+				u.say(fmt.Sprintf("Saved %d attachment(s) to %s", len(items), dir))
+			})
 		})
 	})
+}
+
+// uniqueAttachName is an attachment's file name, numbered the suite's way
+// (goframework vfs.AutoName: a-01.txt) when another of the message's has
+// taken it, as the window's Save All.
+func uniqueAttachName(name string, used map[string]bool) string {
+	name = mailcore.AttachFileName(name)
+	candidate := name
+	for i := 1; used[candidate]; i++ {
+		candidate = vfs.AutoName(name, false, i)
+	}
+	used[candidate] = true
+	return candidate
 }
 
 // openHTML opens the message's HTML in the browser, as it was sent
@@ -642,13 +673,17 @@ func (u *UI) chooseFolder(title string, done func(dir string)) {
 // chooseSave asks where to save a file named name, in terminal-ui-widgets'
 // file picker in its save mode (goframework R313): the Downloads folder
 // (or the home folder) first, the name under the list, chosen up to its
-// extension; a name typed as a full path (/…, ~/…) is that path; before
-// a file there is replaced it asks. done gets the path to write.
+// extension; a name typed as a full path (/…, ~/…) is that path (the
+// picker's own, on os.DirFS); before a file there is replaced it asks.
+// done gets the path to write.
 func (u *UI) chooseSave(title, name string, done func(path string)) {
-	start := downloads()
+	u.chooseSaveIn(title, downloads(), name, done)
+}
+
+// chooseSaveIn is chooseSave from the folder start.
+func (u *UI) chooseSaveIn(title, start, name string, done func(path string)) {
 	picker := widgets.NewFilePicker(os.DirFS("/"), strings.TrimPrefix(filepath.ToSlash(start), "/"), widgets.ChooseSave)
-	picker.SetName(name)
-	picker.SetSystemRoot("/")
+	picker.SetFileName(name)
 	widgets.ShowFilePicker(u.app, title, picker, func(paths []string) {
 		if len(paths) == 1 {
 			done("/" + strings.TrimPrefix(paths[0], "/"))
@@ -671,37 +706,6 @@ func downloads() string {
 func isDir(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.IsDir()
-}
-
-// writeNew writes data in dir as name, or its numbered name when that is
-// taken (goframework vfs.AutoName, the suite's: name-01.ext, name-02.ext…):
-// a save never writes over a file.
-func writeNew(dir, name string, data []byte) (string, error) {
-	for i := 0; i <= vfs.MaxAutoNumber; i++ {
-		candidate := name
-		if i > 0 {
-			candidate = vfs.AutoName(name, false, i)
-		}
-		path := filepath.Join(dir, candidate)
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if os.IsExist(err) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if _, err := f.Write(data); err != nil {
-			f.Close()
-			os.Remove(path)
-			return "", err
-		}
-		if err := f.Close(); err != nil {
-			os.Remove(path)
-			return "", err
-		}
-		return path, nil
-	}
-	return "", fmt.Errorf("%s: a thousand files of that name already", name)
 }
 
 func size(n int) string {

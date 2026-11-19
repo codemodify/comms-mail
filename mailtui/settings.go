@@ -1109,7 +1109,7 @@ func (u *UI) unlockKeys(format, store string, done func()) {
 }
 
 // keyBackup saves your key, private half and all, locked with a
-// passphrase chosen now, in a folder chosen.
+// passphrase chosen now, where the save dialog says (saveBackup).
 func (u *UI) keyBackup(format, id string) {
 	u.askPassphrase("Save a backup", true, func(p string) {
 		pass := []byte(p)
@@ -1123,17 +1123,30 @@ func (u *UI) keyBackup(format, id string) {
 				return
 			}
 			r := v.([2]any)
-			data, name := r[0].([]byte), r[1].(string)
-			u.chooseFolder("Save the backup in", func(dir string) {
-				defer clear(data)
-				path, err := writeNew(dir, name, data)
-				if err != nil {
-					u.warn("Save a backup", err.Error())
-					return
-				}
-				u.say("Saved " + path)
-			})
+			u.saveBackup(r[0].([]byte), r[1].(string))
 		})
+	})
+}
+
+// saveBackup asks where to save the backup data named name, as the
+// window's: the save dialog, the home folder first, the name under the
+// list (a question before a file there is replaced, the picker's own);
+// written there (0600), data cleared after, or when cancelled.
+func (u *UI) saveBackup(data []byte, name string) {
+	home, _ := os.UserHomeDir()
+	picker := widgets.NewFilePicker(os.DirFS("/"), strings.TrimPrefix(filepath.ToSlash(home), "/"), widgets.ChooseSave)
+	picker.SetFileName(name)
+	widgets.ShowFilePicker(u.app, "Save the backup", picker, func(paths []string) {
+		defer clear(data)
+		if len(paths) != 1 {
+			return
+		}
+		path := "/" + strings.TrimPrefix(paths[0], "/")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			u.warn("Save a backup", err.Error())
+			return
+		}
+		u.say("Saved " + path)
 	})
 }
 

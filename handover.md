@@ -1222,3 +1222,32 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   its note hidden, the words as before ("The look of comms-mail-tui:",
   Light, Dark), kept in comms-mail-tui.json's dark as before; the start
   and applyTheme use owntheme.Theme.
+
+## Save All and the key's backup as the window's, 2026-11-18 (the owner)
+- The owner: the TUI's Save All and the settings backup do exactly what
+  the GUI does. Read from mailui: Save All (mailui/reader.go
+  saveAllAttachments) collects the attachments, then asks for a folder
+  (FileOpenFolder) and writes each there under its own name with
+  WriteFileAtomic, over a file of that name (no question, no numbered
+  name), two of one name in the message numbered (uniqueFileName). The
+  backup (mailui/ownkeys.go backupButton) is a save dialog (FileSave) in
+  the home folder with the backup's name, written with os.WriteFile 0600,
+  the data cleared after or on cancel.
+- The TUI now does the same: mailtui/reader.go saveAll (collect first,
+  then chooseFolder, WriteFileAtomic, uniqueAttachName with vfs.AutoName);
+  mailtui/settings.go saveBackup (terminal-ui-widgets' save dialog from
+  the home folder, the backup's name under the list; its question before
+  a file there is replaced is the picker's own, which the GUI's dialog
+  does not ask: see the questions). writeNew is gone.
+- The WUI does not apply: the page hands both to the browser's downloads.
+- goframework terminal-ui-widgets bcb35f6 (a full path and ~ work by
+  default on an os.DirFS: chooseSave's SetSystemRoot("/") dropped) and
+  45537e3 (the save name is SetFileName: chooseSave and saveBackup).
+- Checks: TestSaveAllAndTheBackupAreTheWindows (over a file there, two of
+  one name numbered, the backup in home 0600, replaced after the
+  question, the data cleared); e2e TestSmoke's new TUI step (Save All in
+  Downloads over an older notes.txt); vet on four systems; -race ./...;
+  the pre-try gate.
+- Questions for the owner: the GUI's Save All and Save As start in
+  os.TempDir() (the TUI starts in Downloads, else home); the GUI's save
+  dialog never asks before replacing a file, the TUI's always does.

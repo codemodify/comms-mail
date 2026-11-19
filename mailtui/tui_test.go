@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -566,19 +567,70 @@ func TestARuleIsBuiltAsTheWindowSavesIt(t *testing.T) {
 	_ = before
 }
 
-// TestAttachmentsAreSavedUnderTheirOwnNames: never over a file there.
-func TestAttachmentsAreSavedUnderTheirOwnNames(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("mine"), 0o600); err != nil {
+// TestSaveAllAndTheBackupAreTheWindows (the owner, 2026-11-18): Save All
+// is the window's, a folder asked for and every attachment written there
+// under its own name, over a file of that name as the window does, two of
+// one name numbered; the key's backup is the window's save dialog, the
+// home folder first, the backup's name under the list, a question before
+// a file there is replaced, the data cleared after.
+func TestSaveAllAndTheBackupAreTheWindows(t *testing.T) {
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path, err := writeNew(dir, "logo.png", []byte("theirs"))
-	if err != nil || filepath.Base(path) != "logo-01.png" {
-		t.Fatalf("%q %v", path, err)
+	t.Setenv("HOME", home)
+	mine := filepath.Join(downloads, "mail-shortcuts.txt")
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if mine, _ := os.ReadFile(filepath.Join(dir, "logo.png")); string(mine) != "mine" {
-		t.Fatal("a save wrote over a file")
+	u, _, _, driver := newTestUI(t)
+	selectSubject(t, u, driver, "Welcome to Mail")
+	wait(t, driver, shows(driver, "Save All"))
+	on(t, driver, u.preview.saveAll)
+	wait(t, driver, shows(driver, "Save all attachments in", "Downloads"))
+	driver.Press("ctrl+d") // the folder shown
+	wait(t, driver, shows(driver, "Saved 2 attachment(s) to "+downloads))
+	if data, err := os.ReadFile(mine); err != nil || string(data) == "mine" {
+		t.Errorf("Save All kept the file there (%q, %v), the window's writes over it", data, err)
 	}
+	for _, name := range []string{"desktop-ui-v004.png"} {
+		if _, err := os.Stat(filepath.Join(downloads, name)); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(downloads, "mail-shortcuts-01.txt")); err == nil {
+		t.Error("Save All numbered a name the message has once")
+	}
+	used := map[string]bool{}
+	if got := []string{uniqueAttachName("a.txt", used), uniqueAttachName("a.txt", used), uniqueAttachName("b.txt", used)}; strings.Join(got, " ") != "a.txt a-01.txt b.txt" {
+		t.Errorf("two of one name: %q", got)
+	}
+	// The backup: the save dialog in the home folder, the name under it.
+	backup := func(data []byte) {
+		t.Helper()
+		on(t, driver, func() { u.saveBackup(data, "key-backup.asc") })
+		wait(t, driver, shows(driver, "Save the backup", "File name", "key-backup", "Downloads"))
+		driver.Press("enter")
+	}
+	data := []byte("locked key")
+	backup(data)
+	path := filepath.Join(home, "key-backup.asc")
+	wait(t, driver, shows(driver, "Saved "+path))
+	if got, err := os.ReadFile(path); err != nil || string(got) != "locked key" {
+		t.Fatalf("the backup: %q %v", got, err)
+	}
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the backup is %v, want 0600", info.Mode().Perm())
+	}
+	if string(data) != string(make([]byte, len(data))) {
+		t.Error("the backup's data kept after it was written")
+	}
+	// There already: asked, then replaced.
+	backup([]byte("newer key"))
+	wait(t, driver, shows(driver, "key-backup.asc is there already. Replace it?"))
+	driver.Press("enter")
+	wait(t, driver, func() bool { got, _ := os.ReadFile(path); return string(got) == "newer key" })
 }
 
 // TestAnAccountIsAddedWithItsPasswordMasked: Settings › Accounts › Add: the
