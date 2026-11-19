@@ -382,9 +382,8 @@ func (k *keysPage) backupButton(id string) *widgets.Button {
 				}
 				r := v.([2]any)
 				data, name := r[0].([]byte), r[1].(string)
-				home, _ := os.UserHomeDir()
 				widgets.ShowFileDialog(k.from, widgets.FileDialogOptions{
-					Title: "Save the backup", Mode: widgets.FileSave, Path: home, Name: name,
+					Title: "Save the backup", Mode: widgets.FileSave, Path: widgets.SaveFolder(), Name: name,
 					OnPick: func(path string) {
 						defer clear(data)
 						if err := os.WriteFile(path, data, 0o600); err != nil {

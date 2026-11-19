@@ -1170,6 +1170,11 @@ func TestMailAttachmentSelectOpenSaveAs(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "mail-shortcuts.txt")
 	saves[0].OnClick()
 	a.PumpOnce()
+	// Save As starts in the Downloads folder, or home (the owner,
+	// 2026-11-18), as the TUI's does; it used to be the system's temp folder.
+	if got := dialogPath(w); got != filepath.Join(widgets.SaveFolder(), "mail-shortcuts.txt") {
+		t.Errorf("Save As starts at %q, want %q", got, filepath.Join(widgets.SaveFolder(), "mail-shortcuts.txt"))
+	}
 	if err := confirmFileDialog(t, w, dest); err != nil {
 		t.Fatal(err)
 	}
@@ -1181,9 +1186,42 @@ func TestMailAttachmentSelectOpenSaveAs(t *testing.T) {
 		t.Fatalf("saved bytes %q", raw)
 	}
 
+	// Saving over it asks first: No keeps the file and the dialog, Yes
+	// replaces it.
+	if err := os.WriteFile(dest, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saves[0].OnClick()
+	a.PumpOnce()
+	if err := confirmFileDialog(t, w, dest); err != nil {
+		t.Fatal(err)
+	}
+	a.PumpOnce()
+	if !answerReplace(w, "No") {
+		t.Fatal("Save As over a file there did not ask")
+	}
+	a.PumpOnce()
+	if b, _ := os.ReadFile(dest); string(b) != "kept" {
+		t.Fatalf("No replaced the file: %q", b)
+	}
+	if err := confirmFileDialog(t, w, dest); err != nil {
+		t.Fatalf("No closed the dialog: %v", err)
+	}
+	a.PumpOnce()
+	if !answerReplace(w, "Yes") {
+		t.Fatal("the second Save did not ask")
+	}
+	a.PumpOnce()
+	if b, _ := os.ReadFile(dest); !strings.Contains(string(b), "mail-shortcuts.txt") {
+		t.Fatalf("Yes did not replace the file: %q", b)
+	}
+
 	dir := t.TempDir()
 	saveAll.OnClick()
 	a.PumpOnce()
+	if got := dialogPath(w); got != widgets.SaveFolder() {
+		t.Errorf("Save All starts at %q, want %q", got, widgets.SaveFolder())
+	}
 	if err := confirmFileDialog(t, w, dir); err != nil {
 		t.Fatal(err)
 	}
@@ -1282,6 +1320,45 @@ func confirmFileDialog(t *testing.T, w *ui.Window, path string) error {
 	pathField.SetText(path)
 	confirm.OnClick()
 	return nil
+}
+
+// dialogPath is what the file dialog's path field says.
+func dialogPath(w *ui.Window) string {
+	text := ""
+	if w.Overlay() == nil {
+		return text
+	}
+	widget.Walk(w.Overlay(), func(c widget.Component) {
+		if v, ok := c.(*widgets.TextField); ok && text == "" {
+			text = v.Text
+		}
+	})
+	return text
+}
+
+// answerReplace presses the replace question's button named answer, and
+// reports whether the question was up.
+func answerReplace(w *ui.Window, answer string) bool {
+	if w.Overlay() == nil {
+		return false
+	}
+	asked := false
+	var button *widgets.Button
+	widget.Walk(w.Overlay(), func(c widget.Component) {
+		switch v := c.(type) {
+		case *widgets.Label:
+			asked = asked || strings.Contains(v.Text, "is there already. Replace it?")
+		case *widgets.Button:
+			if v.Text == answer {
+				button = v
+			}
+		}
+	})
+	if !asked || button == nil || button.OnClick == nil {
+		return false
+	}
+	button.OnClick()
+	return true
 }
 
 func globMailOpenDirs() []string {

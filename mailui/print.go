@@ -47,11 +47,10 @@ func (s *session) saveMessageAs() {
 		s.mark("No message")
 		return
 	}
-	home, _ := os.UserHomeDir()
 	widgets.ShowFileDialog(s.win.Content(), widgets.FileDialogOptions{
 		Title:      "Save message as",
 		Mode:       widgets.FileSave,
-		Path:       home,
+		Path:       widgets.SaveFolder(),
 		Name:       mailprint.EMLFileName(m),
 		OnNavigate: mailDirEntries,
 		OnPick: func(path string) {

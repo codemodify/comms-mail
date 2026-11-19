@@ -487,7 +487,7 @@ func (r *reader) saveAttachment(i int) {
 		widgets.ShowFileDialog(s.win.Content(), widgets.FileDialogOptions{
 			Title:      "Save As",
 			Mode:       widgets.FileSave,
-			Path:       os.TempDir(),
+			Path:       widgets.SaveFolder(),
 			Name:       name,
 			OnNavigate: mailDirEntries,
 			OnPick: func(path string) {
@@ -540,7 +540,7 @@ func (r *reader) saveAllAttachments() {
 		widgets.ShowFileDialog(s.win.Content(), widgets.FileDialogOptions{
 			Title:      "Save all attachments in",
 			Mode:       widgets.FileOpenFolder,
-			Path:       os.TempDir(),
+			Path:       widgets.SaveFolder(),
 			OnNavigate: mailDirEntries,
 			OnPick: func(path string) {
 				dir, err := saveAllDir(path)
