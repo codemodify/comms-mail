@@ -1251,3 +1251,19 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
 - Questions for the owner: the GUI's Save All and Save As start in
   os.TempDir() (the TUI starts in Downloads, else home); the GUI's save
   dialog never asks before replacing a file, the TUI's always does.
+
+## GUI saves start in Downloads and ask before replacing, 2026-11-18 (the owner; goframework R329)
+- Answers the two questions above. f3a56cf: Save As of an attachment and
+  Save All (a folder pick) started in os.TempDir(), Save message as and
+  the key backup in home; all four start in `widgets.SaveFolder()`
+  (Downloads, else home), as the TUI's do (mailui/reader.go, print.go,
+  ownkeys.go).
+- The toolkit's save dialog now asks "<name> is there already. Replace
+  it?" before taking a file that is there (desktop-ui-widgets d8e6b9c, the
+  framework's default for every app); the desktop's own dialogs ask by
+  themselves. Save As given a folder still writes the attachment's name in
+  it without asking (OnPick's join), as before.
+- Checks: TestMailAttachmentSelectOpenSaveAs (both dialogs start in
+  SaveFolder; Save As over a file there: No keeps the file and the dialog,
+  Yes replaces it); vet on four systems; `go test -race ./...` passes
+  whole; the pre-try gate PASS (2026-11-18).
