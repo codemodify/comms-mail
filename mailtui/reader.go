@@ -15,6 +15,7 @@ import (
 	"goframework.io/terminal-ui-widgets/markdown"
 	"goframework.io/terminal-ui-widgets/viewer"
 	"goframework.io/vfs"
+	"goframework.io/xtend-user/userdirs"
 )
 
 // reader is the window's reader: one message in four tabs — Message (its
@@ -691,22 +692,11 @@ func (u *UI) chooseSaveIn(title, start, name string, done func(path string)) {
 	})
 }
 
-// downloads is the user's Downloads folder, else their home folder.
-func downloads() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "/"
-	}
-	if d := filepath.Join(home, "Downloads"); isDir(d) {
-		return d
-	}
-	return home
-}
-
-func isDir(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.IsDir()
-}
+// downloads is the user's Downloads folder, as the system names it (in the
+// user's language), else their home folder: xtend-user/userdirs'
+// SaveFolder, the rule the window's save dialogs share (the owner,
+// 2026-11-18).
+func downloads() string { return userdirs.SaveFolder() }
 
 func size(n int) string {
 	switch {

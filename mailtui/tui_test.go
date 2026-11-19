@@ -798,3 +798,30 @@ func TestSaveAsAndPrintAreTheSaveDialog(t *testing.T) {
 	typeName("printed.pdf")
 	saved(filepath.Join(downloads, "printed.pdf"), "%PDF")
 }
+
+// The pickers start in the Downloads folder the desktop names, in the
+// user's language (xdg-user-dirs), as the window's save dialogs do; home
+// where it is not there (the owner, 2026-11-18).
+func TestThePickersStartInTheNamedDownloads(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if got := downloads(); got != home {
+		t.Errorf("no Downloads: %q, want home", got)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "user-dirs.dirs"), []byte("XDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	french := filepath.Join(home, "Téléchargements")
+	if err := os.Mkdir(french, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		if got := downloads(); got != french {
+			t.Errorf("a translated Downloads: %q, want %q", got, french)
+		}
+	}
+}

@@ -1267,3 +1267,9 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   SaveFolder; Save As over a file there: No keeps the file and the dialog,
   Yes replaces it); vet on four systems; `go test -race ./...` passes
   whole; the pre-try gate PASS (2026-11-18).
+- Follow-up (the coordinator, 2026-11-18): the TUI's pickers start where
+  the window's save dialogs do, by one rule in the framework:
+  mailtui `downloads()` is `userdirs.SaveFolder()` (goframework
+  xtend-user/userdirs: the Downloads folder the desktop names, in the
+  user's language, else home); isDir gone. TestThePickersStartInTheNamedDownloads.
+  Gate PASS (2026-11-19).
