@@ -1273,3 +1273,24 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   xtend-user/userdirs: the Downloads folder the desktop names, in the
   user's language, else home); isDir gone. TestThePickersStartInTheNamedDownloads.
   Gate PASS (2026-11-19).
+
+## Print without desktop-ui in the terminal and web UIs (goframework R334, 2026-11-19)
+- internal/mailprint lays a message out in any `Face` (Advance, Wrap,
+  Height, Draw). WritePDF (the TUI's Save as PDF, the WUI's /print) draws
+  it in `PDFFonts`: graphics-paint2d-glyphs' `Face` over GoFramework UI
+  Regular and Bold (graphics-fonts' WOFF2, decoded once), written with
+  graphics-pdf's Writer directly. Layout, DrawPage, Page, A4, Title are
+  shared; the window's job (printJob, printFonts, printPage) moved to
+  mailui/print.go, on desktop-ui's faces and desktop-ui-print as before.
+- Neither comms-mail-tui nor -wui links a desktop-ui package now: TUI
+  14.91 to 14.36 MB, WUI 14.37 to 14.06 MB, the GUI 39.97 to 40.02 MB
+  (both faces' code). mailprint itself was 2.19 MB of the TUI (12.72 MB
+  without any print); the rest is the PDF writer (R335: its reader's image
+  decoders) and the two faces.
+- Checked: five sample mails written by WritePDF before and after: the
+  same pages and lines (pdftotext -layout identical); the raw text
+  differs only by 81 spaces the old PDFs lost (graphics-pdf took kerning
+  under a unit as snapping: "AVTo"; fixed for exact runs, graphics-pdf
+  740c69b); pages rendered alike but for missing characters, the face's
+  .notdef in place of the toolkit's box. vet on four systems; the gate
+  PASS (2026-11-19).

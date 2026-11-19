@@ -34,7 +34,7 @@ func TestPrintLayout(t *testing.T) {
 	if err := style.LoadEmbeddedFonts(); err != nil {
 		t.Skip(err)
 	}
-	fonts := mailprint.BakeFonts()
+	fonts := printFonts()
 	setup := printing.A4
 	width := float32(setup.Width - setup.Left - setup.Right)
 	height := float32(setup.Height - setup.Top - setup.Bottom)
@@ -98,11 +98,11 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 		t.Skip(err)
 	}
 	m := printTestMessage(80)
-	job := mailprint.Job(m, printing.A4)
+	job := printJob(m, printing.A4)
 	if job.Pages < 2 || job.Title != m.Subject || job.Paginate == nil {
 		t.Fatalf("job of %d pages, title %q", job.Pages, job.Title)
 	}
-	fonts := mailprint.BakeFonts()
+	fonts := printFonts()
 	turned := printing.A4
 	turned.Width, turned.Height, turned.Landscape = turned.Height, turned.Width, true
 	counts := map[string]int{}
@@ -111,7 +111,7 @@ func TestPrintJobWritesTheMessage(t *testing.T) {
 		setup platform.PageSetup
 	}{{"A4", printing.A4}, {"Letter", printing.Letter}, {"A4 turned", turned}} {
 		setup := paper.setup
-		want := len(mailprint.Paginate(mailprint.Lines(m, fonts, float32(setup.Width-setup.Left-setup.Right)), float32(setup.Height-setup.Top-setup.Bottom)))
+		want := len(mailprint.Layout(m, fonts, printPage(setup)))
 		if got := job.Paginate(setup); got != want {
 			t.Fatalf("%s: paginated to %d pages, laid out %d", paper.name, got, want)
 		}

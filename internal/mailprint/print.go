@@ -2,9 +2,12 @@
 // it: its subject, its headers, a rule, then its text (an HTML message as
 // text), kept as text in the PDF a printer gets, so a page printed to a
 // file can be searched. Nothing is loaded: no remote image, no style, no
-// browser. The window hands Job to the system's print dialog; the terminal
-// UI, which has no printer, and the web UI, whose browser prints a PDF,
-// write it as a PDF (WritePDF). EMLFileName names a message saved as .eml.
+// browser. The layout is drawn in any Face: the window's print (mailui,
+// through the system's print dialog) draws it in desktop-ui's faces; the
+// terminal UI, which has no printer, and the web UI, whose browser prints
+// a PDF, write it as a PDF in graphics-paint2d-glyphs' faces (WritePDF),
+// so neither links desktop-ui (goframework R334). EMLFileName names a
+// message saved as .eml.
 package mailprint
 
 import (
@@ -14,10 +17,12 @@ import (
 	"sync"
 
 	"github.com/codemodify/comms-mail/mailcore"
-	printing "goframework.io/desktop-ui-print"
-	"goframework.io/desktop-ui/platform"
-	"goframework.io/desktop-ui/style"
+	pdf "goframework.io/codecs-document-pdf"
+	"goframework.io/codecs-font-opentype/woff"
+	"goframework.io/graphics-fonts/goframeworkui"
 	paint2d "goframework.io/graphics-paint2d"
+	glyphs "goframework.io/graphics-paint2d-glyphs"
+	pdfdraw "goframework.io/graphics-pdf"
 )
 
 // The sizes of the printed message, in points.
@@ -31,7 +36,7 @@ const (
 // Line is one line of a printed message.
 type Line struct {
 	Text string
-	Font *style.Font
+	Font Face
 	Tint paint2d.Color
 	Rule bool    // a rule across the column, in place of text
 	Gap  float32 // room above the line
@@ -45,22 +50,52 @@ func (l Line) Height() float32 {
 	return l.Gap + l.Font.Height()
 }
 
-// Fonts are the faces a printed message is drawn in.
-type Fonts struct{ Title, Head, Body *style.Font }
-
-func BakeFonts() Fonts {
-	return Fonts{
-		Title: style.BakeTitleFont(TitleSize, paint2d.Black),
-		Head:  style.BakeFont(HeadSize, paint2d.Black),
-		Body:  style.BakeFont(BodySize, paint2d.Black),
-	}
+// Face is a face at a size a printed message is drawn in: desktop-ui's
+// (*style.Font) or graphics-paint2d-glyphs' (*glyphs.Face), which measure,
+// wrap and draw alike; Draw's origin is the line's top left.
+type Face interface {
+	Advance(text string) float32
+	Wrap(text string, width float32) []string
+	Height() float32
+	Draw(ctx *paint2d.Context, text string, origin paint2d.Point, tint paint2d.Color)
 }
+
+// Fonts are the faces a printed message is drawn in.
+type Fonts struct{ Title, Head, Body Face }
+
+// PDFFonts are WritePDF's faces: GoFramework UI Bold for the title,
+// Regular for the headers and the text, at their sizes, without
+// desktop-ui (the same faces desktop-ui draws the window's print in).
+var PDFFonts = sync.OnceValues(func() (Fonts, error) {
+	regular, err := woff.Decode(goframeworkui.RegularWOFF2())
+	if err != nil {
+		return Fonts{}, err
+	}
+	bold, err := woff.Decode(goframeworkui.BoldWOFF2())
+	if err != nil {
+		return Fonts{}, err
+	}
+	// One program a weight, so the PDF embeds one subset of each.
+	title, err := glyphs.NewFace(bold, 0, TitleSize)
+	if err != nil {
+		return Fonts{}, err
+	}
+	head, err := glyphs.NewFace(regular, 0, HeadSize)
+	if err != nil {
+		return Fonts{}, err
+	}
+	body, err := glyphs.NewFace(regular, 0, BodySize)
+	if err != nil {
+		return Fonts{}, err
+	}
+	return Fonts{Title: title, Head: head, Body: body}, nil
+})
 
 // Lines are m's lines wrapped to width: the subject, the headers, a
 // rule, then the text.
 func Lines(m mailcore.Message, fonts Fonts, width float32) []Line {
 	var out []Line
-	wrap := func(text string, font *style.Font, tint paint2d.Color, gap float32) {
+	wrap := func(text string, font Face, tint paint2d.Color, gap float32) {
 		for i, line := range font.Wrap(text, width) {
 			l := Line{Text: line, Font: font, Tint: tint}
 			if i == 0 {
@@ -106,7 +141,7 @@ func Lines(m mailcore.Message, fonts Fonts, width float32) []Line {
 	return out
 }
 
-// paginate splits lines into pages of height; a line taller than a page
+// Paginate splits lines into pages of height; a line taller than a page
 // gets a page of its own.
 func Paginate(lines []Line, height float32) [][]Line {
 	var pages [][]Line
@@ -128,67 +163,72 @@ func Paginate(lines []Line, height float32) [][]Line {
 	return pages
 }
 
-// Job is the job Print hands desktop-ui-print: m laid out
-// for the page setup the dialog chose (Paginate), the dialog told how
-// many pages it has on start (the setup it starts from) as an estimate.
-func Job(m mailcore.Message, start platform.PageSetup) printing.Job {
-	fonts := BakeFonts()
-	layout := func(setup platform.PageSetup) [][]Line {
-		width := float32(setup.Width - setup.Left - setup.Right)
-		height := float32(setup.Height - setup.Top - setup.Bottom)
-		return Paginate(Lines(m, fonts, width), height)
-	}
-	title := strings.TrimSpace(m.Subject)
-	if title == "" {
-		title = "Message"
-	}
-	// The pages as laid out for the setup Paginate was given last; Draw
-	// lays them out again for another (a job written twice at once).
-	var mu sync.Mutex
-	var laidFor platform.PageSetup
-	var laid [][]Line
-	pagesFor := func(setup platform.PageSetup) [][]Line {
-		mu.Lock()
-		defer mu.Unlock()
-		if laid == nil || laidFor != setup {
-			laidFor, laid = setup, layout(setup)
+// Page is a page's size and the margins left round its column, in
+// points; a landscape page is wider than high.
+type Page struct{ Width, Height, Top, Bottom, Left, Right float64 }
+
+// A4 is the page WritePDF writes: upright, margins of a quarter of an
+// inch.
+var A4 = Page{Width: 595.28, Height: 841.89, Top: 18, Bottom: 18, Left: 18, Right: 18}
+
+// Column is the width and height of page's column, inside its margins.
+func (thisRef Page) Column() (width, height float32) {
+	return float32(thisRef.Width - thisRef.Left - thisRef.Right), float32(thisRef.Height - thisRef.Top - thisRef.Bottom)
+}
+
+// Layout is m laid out in fonts for page: each page's lines (Lines, then
+// Paginate).
+func Layout(m mailcore.Message, fonts Fonts, page Page) [][]Line {
+	width, height := page.Column()
+	return Paginate(Lines(m, fonts, width), height)
+}
+
+// DrawPage draws a page's lines into ctx, its device space the page's
+// from its top left, in points.
+func DrawPage(ctx *paint2d.Context, lines []Line, page Page) {
+	width, _ := page.Column()
+	ctx.Save()
+	defer ctx.Restore()
+	ctx.Translate(float32(page.Left), float32(page.Top))
+	y := float32(0)
+	for _, l := range lines {
+		y += l.Gap
+		if l.Rule {
+			ctx.DrawLine(paint2d.Pt(0, y+0.5), paint2d.Pt(width, y+0.5), paint2d.StrokePaint(l.Tint, 0.75))
+			y++
+			continue
 		}
-		return laid
-	}
-	return printing.Job{
-		Title:    title,
-		Setup:    start,
-		Pages:    len(layout(start)),
-		Paginate: func(setup platform.PageSetup) int { return len(pagesFor(setup)) },
-		Draw: func(page int, ctx *paint2d.Context, setup platform.PageSetup) error {
-			pages := pagesFor(setup)
-			if page < 0 || page >= len(pages) {
-				return nil
-			}
-			width := float32(setup.Width - setup.Left - setup.Right)
-			ctx.Save()
-			defer ctx.Restore()
-			ctx.Translate(float32(setup.Left), float32(setup.Top))
-			y := float32(0)
-			for _, l := range pages[page] {
-				y += l.Gap
-				if l.Rule {
-					ctx.DrawLine(paint2d.Pt(0, y+0.5), paint2d.Pt(width, y+0.5), paint2d.StrokePaint(l.Tint, 0.75))
-					y++
-					continue
-				}
-				l.Font.Draw(ctx, l.Text, paint2d.Pt(0, y), l.Tint)
-				y += l.Font.Height()
-			}
-			return nil
-		},
+		l.Font.Draw(ctx, l.Text, paint2d.Pt(0, y), l.Tint)
+		y += l.Font.Height()
 	}
 }
 
+// Title is the printed message's title: its subject, else "Message".
+func Title(m mailcore.Message) string {
+	if title := strings.TrimSpace(m.Subject); title != "" {
+		return title
+	}
+	return "Message"
+}
+
 // WritePDF writes m laid out on A4 pages as a PDF, for a PDF viewer to
-// print: the window's Print, where there is no print dialog.
+// print: the terminal's and the web page's Print, where there is no print
+// dialog. Its text is kept as text, in subsets of PDFFonts' faces.
 func WritePDF(w io.Writer, m mailcore.Message) error {
-	return printing.WritePDF(w, Job(m, printing.A4), printing.A4)
+	fonts, err := PDFFonts()
+	if err != nil {
+		return err
+	}
+	writer := pdfdraw.NewWriter(w, pdf.WriterOptions{Info: pdf.DocumentInfo{Title: Title(m)}})
+	for _, lines := range Layout(m, fonts, A4) {
+		device := pdfdraw.NewWriterDevice(writer, A4.Width, A4.Height, pdfdraw.PageOptions{})
+		DrawPage(paint2d.NewContextDevice(device), lines, A4)
+		if err := device.Close(); err != nil {
+			writer.Close()
+			return err
+		}
+	}
+	return writer.Close()
 }
 
 var unsafeFileChars = regexp.MustCompile(`[/\\:*?"<>|\x00-\x1f]+`)
