@@ -20,6 +20,7 @@ import (
 )
 
 func main() {
+	style.UseToolIcons() // its bars, menus and buttons draw the toolkit's tool icons
 	headless := flag.Bool("headless", false, "paint offscreen and write mail.png")
 	shot := flag.String("screenshot", "", "write mail-*.png into this directory and exit")
 	light := flag.Bool("light", false, "start with the light look")
