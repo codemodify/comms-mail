@@ -527,29 +527,28 @@ func (u *UI) partBytes(id mailcore.MessageID, pid string) ([]byte, error) {
 	return p.Data, nil
 }
 
-// saveAttachment is Save: a folder, then the name, then written there,
-// never over a file.
+// saveAttachment is Save: where, in the framework's save dialog (the
+// folder browsed, the name under it, a question before a file there is
+// replaced), then written there, as the window's Save As.
 func (r *reader) saveAttachment(i int) {
 	u, m := r.u, r.msg
 	if m.ID == "" || i < 0 || i >= len(r.names) {
 		return
 	}
 	name, pid := mailcore.AttachFileName(r.names[i]), r.partID(i)
-	u.chooseFolder("Save As", func(dir string) {
-		u.prompt("Save As: the file's name", name, func(typed string) {
-			u.async(func() (any, error) {
-				data, err := u.partBytes(m.ID, pid)
-				if err != nil {
-					return nil, err
-				}
-				return writeNew(dir, typed, data)
-			}, func(v any, err error) {
-				if err != nil {
-					u.say("Save As: " + err.Error())
-					return
-				}
-				u.say("Saved " + v.(string))
-			})
+	u.chooseSave("Save As", name, func(path string) {
+		u.async(func() (any, error) {
+			data, err := u.partBytes(m.ID, pid)
+			if err != nil {
+				return nil, err
+			}
+			return path, mailcore.WriteFileAtomic(path, data, 0o600)
+		}, func(v any, err error) {
+			if err != nil {
+				u.say("Save As: " + err.Error())
+				return
+			}
+			u.say("Saved " + v.(string))
 		})
 	})
 }
@@ -633,6 +632,23 @@ func (r *reader) openHTML() {
 func (u *UI) chooseFolder(title string, done func(dir string)) {
 	start := downloads()
 	picker := widgets.NewFilePicker(os.DirFS("/"), strings.TrimPrefix(filepath.ToSlash(start), "/"), widgets.ChooseFolder)
+	widgets.ShowFilePicker(u.app, title, picker, func(paths []string) {
+		if len(paths) == 1 {
+			done("/" + strings.TrimPrefix(paths[0], "/"))
+		}
+	})
+}
+
+// chooseSave asks where to save a file named name, in terminal-ui-widgets'
+// file picker in its save mode (goframework R313): the Downloads folder
+// (or the home folder) first, the name under the list, chosen up to its
+// extension; a name typed as a full path (/…, ~/…) is that path; before
+// a file there is replaced it asks. done gets the path to write.
+func (u *UI) chooseSave(title, name string, done func(path string)) {
+	start := downloads()
+	picker := widgets.NewFilePicker(os.DirFS("/"), strings.TrimPrefix(filepath.ToSlash(start), "/"), widgets.ChooseSave)
+	picker.SetName(name)
+	picker.SetSystemRoot("/")
 	widgets.ShowFilePicker(u.app, title, picker, func(paths []string) {
 		if len(paths) == 1 {
 			done("/" + strings.TrimPrefix(paths[0], "/"))

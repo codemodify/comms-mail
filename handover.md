@@ -1207,3 +1207,18 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
 - **The TUI's extended selection is the list's own:** the message table and the cards are `widgets.SelectExtended` (a move or a click selects one row, Shift+Up/Down/Page/Home/End and Shift+click extend from the anchor, Ctrl+Up/Down/Home/End move without selecting, Ctrl+Space and Ctrl+click select or unselect one, Ctrl+A every row; Ctrl+Page Up/Down stay the tabs' switch). mailtui/tui.go `selectionChanged` keeps `picked` (the primary last) from `OnSelectionChange` and the other view (table or cards) in step; `showPicked` gives the widgets the selection back after a listing; `markReadAlone` marks a message read where it is selected alone (a click, a plain move, the program's setCursor), not as a selection grows over it. Gone: `extend`, `selectAll`, `anchor`, `extending`, the keys mail.selectAll/extendDown/extendUp, rowStyle's Reverse mark (the list draws the rows selected).
 - **Checks:** TestSelectingSeveral (Shift+Down and a delete of both, Ctrl+click, Ctrl+Space, Shift+click from the anchor, the cards in step, a plain move one alone, Ctrl+A); vet on linux, windows, darwin, freebsd; `go test -race ./...`; vm.py's new TUI step (Shift+Down "2 selected", Home one alone, Ctrl+A all shown) in a real terminal: the pre-try gate PASS (screenshot tui-selected: both rows drawn selected).
 - **Next:** the TUI's Save As and Print could take terminal-ui-widgets' FilePicker save mode (R313, `ChooseSave`, 1e8b8c1) in place of folder-then-name.
+
+## Save As and Print in the save dialog; owntheme, 2026-11-18
+- Save As… (the message, .eml), an attachment's Save, and Print's Save
+  as PDF… ask where in terminal-ui-widgets' file picker in its save mode
+  (goframework R313; mailtui/reader.go chooseSave): the Downloads folder
+  (else home) browsed, the name under the list chosen up to its
+  extension, a question before a file there is replaced, a full path
+  typed (/…, ~/…) taken as typed; written with WriteFileAtomic where the
+  dialog says, as the window's Save As (no more numbered names for
+  these; Save All and the settings backup keep chooseFolder and
+  writeNew). TestSaveAsAndPrintAreTheSaveDialog.
+- Settings › Appearance is terminal-ui-widgets/owntheme's page (R301),
+  its note hidden, the words as before ("The look of comms-mail-tui:",
+  Light, Dark), kept in comms-mail-tui.json's dark as before; the start
+  and applyTheme use owntheme.Theme.

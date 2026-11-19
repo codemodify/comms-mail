@@ -2,7 +2,6 @@ package mailtui
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -47,14 +46,14 @@ func (u *UI) printMessage() {
 		var dialog *widgets.Dialog
 		save := widgets.NewButton("Save as PDF…", func() {
 			dialog.Close()
-			u.chooseFolder("Print: save the PDF in", func(dir string) {
-				name := strings.TrimSuffix(mailprint.EMLFileName(m), ".eml") + ".pdf"
+			name := strings.TrimSuffix(mailprint.EMLFileName(m), ".eml") + ".pdf"
+			u.chooseSave("Print: save the PDF as", name, func(path string) {
 				u.async(func() (any, error) {
 					var b bytes.Buffer
 					if err := mailprint.WritePDF(&b, m); err != nil {
 						return nil, err
 					}
-					return writeNew(dir, name, b.Bytes())
+					return path, mailcore.WriteFileAtomic(path, b.Bytes(), 0o600)
 				}, func(v any, err error) {
 					if err != nil {
 						u.warn("Print", err.Error())
@@ -72,34 +71,31 @@ func (u *UI) printMessage() {
 }
 
 // saveMessageAs writes the message acted on, exactly as stored, to a
-// .eml: a folder, then the name.
+// .eml, where the save dialog says (a name without an extension gets
+// .eml), as the window's Save As.
 func (u *UI) saveMessageAs() {
 	m, ok := u.current()
 	if !ok {
 		u.say("No message")
 		return
 	}
-	home, _ := os.UserHomeDir()
-	_ = home
-	u.chooseFolder("Save message as", func(dir string) {
-		u.prompt("Save message as: the file's name", mailprint.EMLFileName(m), func(name string) {
-			if filepath.Ext(name) == "" {
-				name += ".eml"
+	u.chooseSave("Save message as", mailprint.EMLFileName(m), func(path string) {
+		if filepath.Ext(path) == "" {
+			path += ".eml"
+		}
+		id := m.ID
+		u.async(func() (any, error) {
+			raw, err := u.cli.Raw(id)
+			if err != nil {
+				return nil, err
 			}
-			id := m.ID
-			u.async(func() (any, error) {
-				raw, err := u.cli.Raw(id)
-				if err != nil {
-					return nil, err
-				}
-				return writeNew(dir, name, raw)
-			}, func(v any, err error) {
-				if err != nil {
-					u.warn("Save As", err.Error())
-					return
-				}
-				u.say("Saved " + v.(string))
-			})
+			return path, mailcore.WriteFileAtomic(path, raw, 0o600)
+		}, func(v any, err error) {
+			if err != nil {
+				u.warn("Save As", err.Error())
+				return
+			}
+			u.say("Saved " + v.(string))
 		})
 	})
 }

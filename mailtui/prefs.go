@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/codemodify/comms-mail/mailcore"
-	ui "goframework.io/terminal-ui"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // tuiPrefs are the terminal's own choices, as the window keeps its own in
@@ -56,11 +56,13 @@ func (u *UI) savePrefs() {
 	}
 }
 
-// applyTheme is Light or Dark.
-func (u *UI) applyTheme() {
-	if u.prefs.Dark {
-		u.app.SetTheme(ui.DarkTheme())
-	} else {
-		u.app.SetTheme(ui.LightTheme())
+// themeName is the look kept, as terminal-ui-widgets/owntheme names it.
+func (p tuiPrefs) themeName() string {
+	if p.Dark {
+		return owntheme.Dark
 	}
+	return owntheme.Light
 }
+
+// applyTheme is Light or Dark (owntheme's, goframework R301).
+func (u *UI) applyTheme() { u.app.SetTheme(owntheme.Theme(u.prefs.themeName())) }

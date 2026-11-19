@@ -12,6 +12,7 @@ import (
 
 	"github.com/codemodify/comms-mail/mailcore"
 	ui "goframework.io/terminal-ui"
+	widgets "goframework.io/terminal-ui-widgets"
 	"goframework.io/terminal-ui/uitest"
 	"goframework.io/terminal/input"
 )
@@ -681,4 +682,67 @@ func TestATestThatFailsSaysTheServersTried(t *testing.T) {
 	if !strings.HasPrefix(got, "Test failed: no answer\nTried 2 servers, none answered:\n· ") {
 		t.Fatalf("%q", got)
 	}
+}
+
+// TestSaveAsAndPrintAreTheSaveDialog: Save As… and Print's Save as PDF…
+// ask where in terminal-ui-widgets' save dialog (goframework R313): the
+// Downloads folder browsed, the name under it, Enter saves there; a name
+// there already is replaced after a question; a full path typed is that
+// path, as the window's Save As writes where its dialog says.
+func TestSaveAsAndPrintAreTheSaveDialog(t *testing.T) {
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	u, _, _, driver := newTestUI(t)
+	m := selectSubject(t, u, driver, "Welcome to Mail")
+	typeName := func(name string) {
+		t.Helper()
+		on(t, driver, func() {
+			field := driver.App.Focused().(*widgets.Input)
+			field.Select(0, len(field.Text()))
+		})
+		driver.Type(name)
+		driver.Press("enter")
+	}
+	saved := func(path, holding string) {
+		t.Helper()
+		wait(t, driver, func() bool {
+			data, err := os.ReadFile(path)
+			return err == nil && strings.Contains(string(data), holding)
+		})
+	}
+	on(t, driver, u.saveMessageAs)
+	wait(t, driver, shows(driver, "Save message as", "File name", ".eml", " Save "))
+	typeName("kept")
+	saved(filepath.Join(downloads, "kept.eml"), m.Subject)
+	wait(t, driver, shows(driver, "Saved "+filepath.Join(downloads, "kept.eml")))
+	// there already: asked, then replaced
+	if err := os.WriteFile(filepath.Join(downloads, "kept.eml"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	on(t, driver, u.saveMessageAs)
+	wait(t, driver, shows(driver, "Save message as"))
+	typeName("kept.eml")
+	wait(t, driver, shows(driver, "kept.eml is there already. Replace it?"))
+	driver.Press("enter")
+	saved(filepath.Join(downloads, "kept.eml"), m.Subject)
+	// a full path typed
+	elsewhere := filepath.Join(home, "elsewhere")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	on(t, driver, u.saveMessageAs)
+	wait(t, driver, shows(driver, "Save message as"))
+	typeName(filepath.Join(elsewhere, "full.eml"))
+	saved(filepath.Join(elsewhere, "full.eml"), m.Subject)
+	// Print: Save as PDF…, then where
+	on(t, driver, u.printMessage)
+	wait(t, driver, shows(driver, "A terminal has no printer", "Save as PDF…"))
+	driver.Press("enter")
+	wait(t, driver, shows(driver, "Print: save the PDF as", "File name", ".pdf"))
+	typeName("printed.pdf")
+	saved(filepath.Join(downloads, "printed.pdf"), "%PDF")
 }

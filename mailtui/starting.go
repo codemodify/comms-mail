@@ -6,6 +6,7 @@ import (
 	"github.com/codemodify/comms-mail/mailcore"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // Starting is the terminal's first state, while comms-maild is started when
@@ -36,11 +37,7 @@ func NewStarting(app *ui.App, connect func(starting func()) (*mailcore.Client, e
 	s := &Starting{app: app, connect: connect}
 	terminalKeys(app)
 	// the look chosen (Light, the default, or Dark) from the first screen
-	if loadPrefs().Dark {
-		app.SetTheme(ui.DarkTheme())
-	} else {
-		app.SetTheme(ui.LightTheme())
-	}
+	app.SetTheme(owntheme.Theme(loadPrefs().themeName()))
 	s.status = widgets.NewLabel("Connecting to comms-maild…")
 	s.detail = widgets.NewLabel("")
 	s.detail.SetWrap(true)

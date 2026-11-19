@@ -13,6 +13,7 @@ import (
 	ui "goframework.io/terminal-ui"
 	text "goframework.io/terminal-ui-text"
 	widgets "goframework.io/terminal-ui-widgets"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // Settings (Ctrl+,, the Menu's Settings): the window's tabs — Accounts,
@@ -1253,17 +1254,17 @@ func (u *UI) remoteImagesPage() ui.Widget {
 // (the owner, 2026-11-18): the window's theme list is the window's.
 func (s *settings) appearanceTab() ui.Widget {
 	u := s.u
-	sel := 0
-	if u.prefs.Dark {
-		sel = 1
-	}
-	looks := widgets.NewRadioGroup([]string{"Light", "Dark"}, sel, func(i int) {
-		u.prefs.Dark = i == 1
+	// terminal-ui-widgets/owntheme's page (goframework R301), the pick kept
+	// with the rest in comms-mail-tui.json, the words as before
+	page := owntheme.New(u.app, "", "comms-mail-tui")
+	page.Note().SetHidden(true)
+	page.Use(u.prefs.themeName())
+	page.OnChange(func(name string) {
+		u.prefs.Dark = name == owntheme.Dark
 		u.savePrefs()
-		u.applyTheme()
 	})
-	looks.SetName("looks")
-	return ui.Column(widgets.NewLabel("The look of comms-mail-tui:"), looks)
+	page.Themes().SetName("looks")
+	return ui.Column(widgets.NewLabel("The look of comms-mail-tui:"), page)
 }
 
 // presses are the buttons' presses set after the button is made (a
