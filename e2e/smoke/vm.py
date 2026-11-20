@@ -281,11 +281,15 @@ def smoke(s):
     with s.step("GUI: the first window fits the screen"):
         # as it opened and settled (sway may move it afterwards): it asks
         # for 1200x700 (cmd/comms-mail), within the 1366x768 screen with
-        # its frame; what is checked is the window once settled, and that
-        # size is its first from here on
+        # its frame; what is checked is the size it asked and the window
+        # once settled, and that size is its first from here on
         seen = []
         s.wait("settled", lambda: seen.append(gui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
-        s.note(f"gui: opened at {gui.first[0]}x{gui.first[1]}, settled at {gui.size()[0]}x{gui.size()[1]}")
+        s.note(f"gui: opened at {gui.first[0]}x{gui.first[1]}, settled at {gui.size()[0]}x{gui.size()[1]}, asked {gui.asked[0]}x{gui.asked[1]}")
+        # what the program asked for (gui.asked, sway's geometry; goframework
+        # R255), not the size sway had cut it to when the first was taken
+        sw, sh = s.screen
+        s.check(0 < gui.asked[0] <= sw and 0 < gui.asked[1] <= sh, f"the window asks for no more than the {sw}x{sh} screen", gui.asked)
         gui.first = gui.size()
         gui.fits("the first window")
     with s.step("GUI: no window-menu button in its caption"):
@@ -304,9 +308,16 @@ def smoke(s):
         fill(s, gui, "Add account", "imap.host:993 or pop.host:995", IMAP)
         fill(s, gui, "Add account", "smtp.host:587", SMTP)
         fill(s, gui, "Add account", "Username (defaults to address)", "ada")
-        # the password field sits under the scroll pane's edge at the first
-        # size (its box, as told, is under Sign in with Microsoft): Tab to it
-        key_in(s, gui, "Add account", "Tab")
+        # the password field may sit under the scroll pane's edge at the
+        # first size: its box is told cut to the part that shows, or it is
+        # told offscreen, not showing (goframework R254): its part showing
+        # is clicked, else Tab goes to it
+        password = nodes_in(gui, "Add account", "Password or app password", "password text")
+        s.note(f"gui: the password field's box {password[0]['box'] if password else None}, states {password[0]['states'] if password else None}")
+        if password and "showing" in password[0]["states"] and password[0]["box"][2] > 0 and password[0]["box"][3] > 0:
+            click_in(s, gui, "Add account", "Password or app password", "password text")
+        else:
+            key_in(s, gui, "Add account", "Tab")
         s.wait("the password field focused", lambda: "focused" in nodes_in(gui, "Add account", "Password or app password", "password text")[0]["states"],
                timeout=5, seen=lambda: nodes_in(gui, "Add account", "Password or app password", "password text"))
         type_in(s, gui, "Add account", "secret")
