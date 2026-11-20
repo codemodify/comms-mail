@@ -30,9 +30,15 @@ const themeFileName = "comms-mail-gui-theme.json"
 // ~/.config/comms-mail/comms-mail-gui-theme.json on Linux.
 func ThemeFile() string { return filepath.Join(mailcore.ConfigDir(), themeFileName) }
 
-// StartTheme is the theme the window starts with: the one ThemeFile keeps,
-// else the zero one, which follows look.json. A pick kept by an older
-// comms-mail in mailui.json ("theme") moves to ThemeFile the first time.
+// DefaultThemePack is the window's theme while none is picked: Breeze
+// light (the owner, 2026-11-20; every suite app's default). mailui links
+// every theme (desktop-ui-themes-all), so it is always there.
+const DefaultThemePack = "breeze6"
+
+// StartTheme is the theme the window starts with: the one ThemeFile keeps
+// (a kept "Use the shared theme", {}, follows look.json), else
+// DefaultThemePack. A pick kept by an older comms-mail in mailui.json
+// ("theme") moves to ThemeFile the first time.
 func StartTheme() style.ThemeOverride {
 	path := ThemeFile()
 	if _, err := os.Stat(path); err == nil {
@@ -42,7 +48,10 @@ func StartTheme() style.ThemeOverride {
 	p := loadChromePrefs()
 	name := strings.TrimSpace(p.Theme)
 	if name == "" {
-		return style.ThemeOverride{}
+		// nothing picked: Breeze light, whatever look.json says (the
+		// owner, 2026-11-20); "Use the shared theme" keeps {} and look.json
+		// rules from then on
+		return style.ThemeOverride{Pack: DefaultThemePack}
 	}
 	t := style.ThemeOverride{Pack: name}
 	if style.SaveThemeOverride(path, t) == nil {

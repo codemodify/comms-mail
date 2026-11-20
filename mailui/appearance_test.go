@@ -93,13 +93,21 @@ func TestAppearanceTabGivesCommsMailItsOwnTheme(t *testing.T) {
 	}
 }
 
-// With no theme file comms-mail follows look.json; a pick an older
-// comms-mail kept in mailui.json ("theme") moves to the theme file once
-// and is worn at the start; a kept file wins from then on.
+// With no theme file comms-mail starts in Breeze light, over a dark
+// look.json too (the owner, 2026-11-20); a pick an older comms-mail kept
+// in mailui.json ("theme") moves to the theme file once and is worn at
+// the start; a kept file wins from then on, a kept shared theme ({})
+// following look.json.
 func TestStartThemeMovesTheOldPickOnce(t *testing.T) {
 	isolateConfig(t)
-	if got := StartTheme(); !got.Empty() {
+	if got := StartTheme(); got.Pack != DefaultThemePack {
 		t.Fatalf("no file, no old pick: %+v", got)
+	}
+	if err := style.SaveAppearance(style.Appearance{Theme: style.ThemeDark}); err != nil {
+		t.Fatal(err)
+	}
+	if a := ui.New(ui.Options{Theme: StartTheme(), Headless: true, Scale: 1}); a.Appearance().Name != DefaultThemePack || a.Appearance().Theme == style.ThemeDark {
+		t.Fatalf("no file over a dark look.json: %q (%s)", a.Appearance().Name, a.Appearance().Theme)
 	}
 	if _, err := os.Stat(ThemeFile()); err == nil {
 		t.Fatal("a theme file written with nothing to keep")
