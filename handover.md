@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-17: the TUI and web UI parity round; see the last section at the end)
+# Handover: comms-mail (as of 2026-11-20: destructive questions default to No; owntheme and the adoption round; see the last sections at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -1294,3 +1294,65 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   740c69b); pages rendered alike but for missing characters, the face's
   .notdef in place of the toolkit's box. vet on four systems; the gate
   PASS (2026-11-19).
+
+## The framework's own theme page and the adoption round (2026-11-19)
+- **R218 adopted (90679ce):** Settings › Appearance is
+  desktop-ui-widgets/owntheme's page (`prefsAppearance` is one line); the
+  pick is desktop-ui's application level of the theme cascade
+  (`ui.Options.Theme` at start, `Application.SetTheme` after), kept in
+  `~/.config/comms-mail/comms-mail-gui-theme.json` (`mailui.ThemeFile`,
+  `style.SaveThemeOverride`). With no file the window follows look.json,
+  as it did before (not breeze6: see "For the owner" below). A pick an
+  older comms-mail kept in mailui.json's `"theme"` moves to the file once
+  at the next start (`mailui.StartTheme`), and mailui.json's field is
+  cleared. Gone: effectiveAppearance, setOwnTheme, keepOwnTheme (the
+  OnLookChange re-apply), the page's own copy. cmd/comms-mail starts with
+  no Look of its own (the toolkit reads and watches look.json) unless
+  `-light`. The page adds owntheme's Icons picker under the shades and
+  Use the shared theme row. Tests: TestAppearanceTabGivesCommsMailItsOwnTheme
+  (on the file), TestStartThemeMovesTheOldPickOnce (no file, the move,
+  a kept "" wins, the start over a dark look.json), TestMailViewLightKeepsItsOwnTheme,
+  TestSettingsLayout (owntheme's "Icons" label allowed); vm.py's
+  Appearance step checks the new file.
+- **R102 (optional) adopted in mailui:** its TestMain runs
+  `platformtest.Isolate(dir)` and then `mailcore.IsolateTestEnv(dir)` (the
+  same folder layout; the mail variables, no bus, no resolver, no
+  secretvault over it). mailcore keeps IsolateTestEnv: it is mail-only and
+  mailcore links no desktop-ui. mailtui and mailwui link no desktop-ui.
+- Nothing to adopt: R135 (search.go is the message search dialog, no
+  command set or palette); R134 (the composer is a plain TextArea, no
+  format buttons); R282 (no restore action in Trash: Move to is the
+  way back); R248 (vm.py has no fits_or_resize-style workaround; the
+  first window is checked strictly by `gui.fits`); R196 (TestPrintJob*
+  pass).
+- **For the owner:** the suite rule says Breeze light (breeze6) is every
+  app's default; comms-mail with no pick kept still follows look.json, as
+  before this round. Making it breeze6 is a one-line default in
+  StartTheme (as comms-chat-team's gui.StartTheme), not done unasked.
+- Checks: vet on linux, windows, darwin, freebsd; `go test -race ./...`;
+  the pre-try gate (below).
+
+## Destructive questions default to No (goframework R211, 2026-11-20)
+- **3b21306**: in the GUI (mailui), Empty Trash?, Delete folder?, Remove
+  account?, Remove tag, Delete rule, Remove <key>? and Forget the saved
+  passwords? take `widgets.DefaultButton(widgets.ResultNo)`; in the TUI
+  (mailtui) the six of those it asks (all but Forget the saved
+  passwords), terminal-ui-widgets' `DefaultButton(1)` (No, or Keep it); in the page (mailwui/web/src),
+  `confirmChoice(..., def)` draws the default primary and focuses it,
+  `confirmLoss` for these. Left as they were: the write window's Save
+  as a draft? (Yes keeps the work), Open link?, the first run's
+  question, keys' place change (nothing is lost). Tests: mailui and
+  mailtui TestDestructiveQuestionsDefaultToNo; the gate's page step
+  opens Delete Folder… on Receipts, waits for No focused, Enter keeps
+  it. The bundle rebuilt with web/build.sh (the framework's TypeScript
+  client renamed some minified names since the last build).
+- Rechecked this round: R135 (no command palette; search.go is the
+  message search), R134 (the composer is a plain text area with no
+  format buttons), R282 (no restore action in Trash), R218/R102 as in
+  90679ce.
+- Checks: go test -race ./...; vet on linux, windows, darwin, freebsd;
+  the pre-try gate PASS. Its Settings › Appearance step (90679ce's)
+  failed at first: NeXTSTEP Night's row in owntheme's table, which
+  lists every theme, was clicked where its box said, out of view, and
+  nothing was picked; it is picked by its AT-SPI action now, as
+  office-calculator's gate does.
