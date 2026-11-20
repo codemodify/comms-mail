@@ -1,4 +1,4 @@
-# Handover: comms-mail (as of 2026-11-20: destructive questions default to No; owntheme and the adoption round; see the last sections at the end)
+# Handover: comms-mail (as of 2026-11-20: the w11 smoke in the gate; destructive questions default to No; owntheme and the adoption round; see the last sections at the end)
 
 For whoever picks this up next, a Claude session or a person: what this
 is, the rules the owner set, how to build and check it, where it stands,
@@ -1392,3 +1392,25 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
 - Seen once: e2e failed in a whole run beside a gate (passed alone).
 - Checks: go test -race ./...; vet on linux, windows, darwin, freebsd;
   pretry.py comms-mail PASS (gate16).
+
+## The Windows 11 smoke in the pre-try gate (2026-11-20)
+- `python3 ~/go/src/goframework.io/tools/pretry.py comms-mail --steps w11`
+  (or `--steps all`; the default stays tests, build, vm): smoke.json's
+  "w11" entry builds comms-maild, comms-mail and comms-mail-wui for
+  windows/amd64, and e2e/smoke/w11.py drives them in the w11 VM
+  (goframework's tools/pretry_w11.py: an agent in the desktop session,
+  UI Automation, keys, clicks, pictures). No mail server: the fresh
+  home's .config\comms-mail\mail.json holds one account (plain secret
+  store), so nothing is fetched. comms-maild starts (47784), the GUI
+  opens with the account listed and fits the screen; Settings (Ctrl+,) ›
+  Accounts › the account's row › Remove asks "Remove account?" with No
+  focused, Enter keeps the account (listed, still in mail.json); asked
+  again, No shows its focus (the Tab-diff: No 82, Yes 88 pixels) and No
+  keeps it; the web page opens in w11's Edge (headless). PASS.
+- Seen on Windows, not failures (notes in the report): the main window
+  opens 1200x700 where Windows cascades it (52,52 or 64,61), not centred,
+  its bottom up to 9 px under the taskbar (the VM's work area is 752
+  high); Settings opens 962x672 at 137,121, its bottom (and its Close
+  button's lower edge) about 40 px under the taskbar. Account Central's
+  Remove account… did not show on picking the account in the folders
+  while nothing was fetched, hence Settings.
