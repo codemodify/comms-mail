@@ -345,7 +345,6 @@ func (s *oauthSession) startLoopback() error {
 			s.fail(fmt.Errorf("oauth: %w", err))
 			return
 		}
-		acceptTenantIssuer(s.req.Provider, flow, query)
 		tok, err := config.Complete(s.ctx, flow, query)
 		if err != nil {
 			s.fail(oauthError(err))
@@ -354,21 +353,6 @@ func (s *oauthSession) startLoopback() error {
 		s.finishOK(tok)
 	}()
 	return nil
-}
-
-// acceptTenantIssuer: Microsoft's /common endpoint serves every tenant,
-// each its own issuer (https://login.microsoftonline.com/<tenant>/v2.0),
-// so the Server names none; should the answer carry one (RFC 9207), one
-// of Microsoft's own is taken as the flow's. A mix-up between servers
-// cannot happen here anyway: each sign-in has a loopback port of its own,
-// for one server.
-func acceptTenantIssuer(provider string, flow *oauth2.Flow, query url.Values) {
-	if provider != "microsoft" || flow.Issuer != "" {
-		return
-	}
-	if iss := query["iss"]; len(iss) == 1 && strings.HasPrefix(iss[0], "https://login.microsoftonline.com/") {
-		flow.Issuer = iss[0]
-	}
 }
 
 func (s *oauthSession) startDevice() error {
@@ -426,6 +410,10 @@ func oauthServer(provider string) *oauth2.Server {
 			AuthorizationEndpoint:       env(EnvOAuthMSAuth, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"),
 			TokenEndpoint:               env(EnvOAuthMSToken, "https://login.microsoftonline.com/common/oauth2/v2.0/token"),
 			DeviceAuthorizationEndpoint: env(EnvOAuthMSDevice, "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode"),
+			// /common serves every tenant, each its own issuer: the
+			// template takes any tenant's of Microsoft's, nobody else's
+			// (RFC 9207's iss; auth-oauth2's TenantID, goframework R213)
+			Issuer: "https://login.microsoftonline.com/" + oauth2.TenantID + "/v2.0",
 		}
 	}
 	server := &oauth2.Server{

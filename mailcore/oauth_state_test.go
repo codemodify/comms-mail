@@ -302,8 +302,10 @@ func TestOAuthProviderRefusal(t *testing.T) {
 	}
 }
 
-// Microsoft's /common serves every tenant: an iss of Microsoft's own in
-// the answer is taken, another refused.
+// Microsoft's /common serves every tenant: its Server's issuer is the
+// template https://login.microsoftonline.com/{tenantid}/v2.0 (goframework
+// R213), so any tenant's iss is taken, a Microsoft URL of another shape or
+// another server's refused, and an answer without iss taken.
 func TestOAuthMicrosoftTenantIssuer(t *testing.T) {
 	for _, c := range []struct {
 		iss string
@@ -311,6 +313,9 @@ func TestOAuthMicrosoftTenantIssuer(t *testing.T) {
 	}{
 		{"https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0", true},
 		{"https://evil.example.com", false},
+		{"https://login.microsoftonline.com/common/oauth2/v2.0/token", false},
+		{"https://login.microsoftonline.com/a/b/v2.0", false},
+		{"", true},
 	} {
 		isolateOAuth(t)
 		p := newFakeProvider(t, "microsoft")
