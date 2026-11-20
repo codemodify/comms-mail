@@ -151,7 +151,7 @@ func newDiscoverer() *discoverer {
 				return nil
 			},
 		},
-		dns:          newDNSAsker(resolverAddr()),
+		dns:          systemAsker(),
 		dial:         d.DialContext,
 		probeTimeout: 3 * time.Second,
 	}
@@ -159,7 +159,9 @@ func newDiscoverer() *discoverer {
 
 // DiscoverAccount finds address's servers (above), within ctx.
 func DiscoverAccount(ctx context.Context, address string) Discovery {
-	return discovererFor().discover(ctx, address)
+	dc := discovererFor()
+	defer dc.dns.Close()
+	return dc.discover(ctx, address)
 }
 
 // discovererFor makes DiscoverAccount's discoverer: a test's own servers
@@ -600,7 +602,7 @@ func (dc *discoverer) firstAnswering(ctx context.Context, cands []DiscoveredServ
 // srv is name's SRV records, through networking-dns's client (or Go's
 // lookups where there is no resolver to ask).
 func (q *dnsAsker) srv(ctx context.Context, name string) ([]dns.SRV, error) {
-	if q.server == "" {
+	if q.ex == nil {
 		_, recs, err := net.DefaultResolver.LookupSRV(ctx, "", "", name)
 		if err != nil {
 			return nil, notFound(err)

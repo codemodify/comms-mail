@@ -134,9 +134,9 @@ func checkDomainFully(t *testing.T, truncate bool) {
 			dns.TLSA{Usage: 3, Selector: 1, MatchingType: 1, Data: []byte{0xCD}}},
 		"_25._tcp.mx2.example.com/TLSA": {},
 	}, truncate)
-	was := resolverAddr
-	resolverAddr = func() string { return addr }
-	t.Cleanup(func() { resolverAddr = was })
+	was := systemAsker
+	systemAsker = func() *dnsAsker { return newDNSAsker(addr) }
+	t.Cleanup(func() { systemAsker = was })
 
 	r := CheckDomain("mail.example.com")
 	if len(r.Errors) > 0 {
@@ -165,9 +165,9 @@ func checkDomainFully(t *testing.T, truncate bool) {
 // A domain that publishes nothing, unsigned: none of it, and no DNSSEC.
 func TestCheckDomainWithNothing(t *testing.T) {
 	addr := fakeResolver(t, false, map[string][]dns.Data{})
-	was := resolverAddr
-	resolverAddr = func() string { return addr }
-	t.Cleanup(func() { resolverAddr = was })
+	was := systemAsker
+	systemAsker = func() *dnsAsker { return newDNSAsker(addr) }
+	t.Cleanup(func() { systemAsker = was })
 	r := CheckDomain("bare.example")
 	if len(r.MX) != 0 || r.SPF != "" || r.DMARC != "" || r.MTASTS != "" || r.BIMI != "" || r.DNSSEC || len(r.Errors) != 0 {
 		t.Fatalf("bare %+v", r)
@@ -181,5 +181,24 @@ func TestSPFAll(t *testing.T) {
 		if got := spfAll(rec); got != want {
 			t.Errorf("%q: %q, want %q", rec, got, want)
 		}
+	}
+}
+
+// COMMS_MAIL_DNS names the one server to ask (host:port, or a host at
+// 53); without it the system's resolvers are asked (networking-dns's
+// System, goframework R212), and where there are none Go's own lookups.
+func TestCheckDomainAsksCOMMS_MAIL_DNS(t *testing.T) {
+	addr := fakeResolver(t, true, map[string][]dns.Data{
+		"env.example/MX": {dns.MX{Preference: 10, Exchange: dns.MustName("mx.env.example.")}},
+	})
+	t.Setenv(EnvDNS, addr)
+	r := CheckDomain("env.example")
+	if strings.Join(r.MX, ",") != "mx.env.example" || !r.Checked {
+		t.Fatalf("through COMMS_MAIL_DNS: %+v", r)
+	}
+	if q := systemAsker(); q == nil {
+		t.Fatal("no asker")
+	} else {
+		q.Close()
 	}
 }

@@ -1,7 +1,6 @@
 package mailcore
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -87,29 +86,24 @@ func CachedDomain(domain string) (DomainReport, bool) {
 	return r, true
 }
 
-// resolverAddr is the DNS resolver to ask: COMMS_MAIL_DNS's, else the
-// first nameserver in /etc/resolv.conf, with its port ("" none). A
-// variable for tests.
-var resolverAddr = func() string {
+// systemAsker is the DNS asker for the checks and the discovery:
+// COMMS_MAIL_DNS's server where it is set (host or host:port), else the
+// system's resolvers (networking-dns's System: resolv.conf on Unix, the
+// adapters' servers on Windows, asked in order; goframework R212), else
+// none (Go's own lookups). A variable for tests.
+var systemAsker = func() *dnsAsker {
 	if v := strings.TrimSpace(os.Getenv(EnvDNS)); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
 			v = net.JoinHostPort(v, "53")
 		}
-		return v
+		return newDNSAsker(v)
 	}
-	f, err := os.Open("/etc/resolv.conf")
+	// Timeout(0): the caller's context bounds every exchange.
+	servers, err := dns.NewSystemClient(dns.Timeout(0))
 	if err != nil {
-		return ""
+		return &dnsAsker{}
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			return net.JoinHostPort(strings.Split(fields[1], "%")[0], "53")
-		}
-	}
-	return ""
+	return &dnsAsker{ex: servers, close: func() { servers.Close() }}
 }
 
 // CheckDomain looks domain up, and keeps what it found for an hour.
@@ -122,8 +116,9 @@ func CheckDomain(domain string) DomainReport {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	q := newDNSAsker(resolverAddr())
-	r.Checked = q.server != ""
+	q := systemAsker()
+	defer q.Close()
+	r.Checked = q.ex != nil
 	secure := true
 	note := func(what string, err error) {
 		if err != nil && !errors.Is(err, errNoRecord) {
@@ -183,7 +178,7 @@ func CheckDomain(domain string) DomainReport {
 			r.BIMI, r.BIMICert = tags["l"], tags["a"] != ""
 		}
 	}
-	if q.server != "" {
+	if q.ex != nil {
 		for i, host := range r.MX {
 			if i == 3 {
 				break
@@ -230,14 +225,36 @@ func readDMARC(r *DomainReport, rec string) {
 // errNoRecord: the name has none of what was asked.
 var errNoRecord = errors.New("no record")
 
-// dnsAsker asks one resolver, over UDP and — for a long answer — TCP,
-// with the DNSSEC flag set; or, with no resolver, Go's own lookups.
-type dnsAsker struct{ server string }
+// dnsAsker asks its resolvers (an Exchanger of networking-dns: one
+// server, or the system's in order), over UDP and — for a long answer —
+// TCP, with the DNSSEC flag set; or, with none, Go's own lookups.
+type dnsAsker struct {
+	ex    dns.Exchanger
+	close func()
+}
 
-func newDNSAsker(server string) *dnsAsker { return &dnsAsker{server: server} }
+// newDNSAsker asks the one server at host:port ("" none).
+func newDNSAsker(server string) *dnsAsker {
+	if server == "" {
+		return &dnsAsker{}
+	}
+	// Timeout(0): the caller's context bounds the exchange, as it did.
+	client, err := dns.NewClient("udp://"+server, dns.Timeout(0))
+	if err != nil {
+		return &dnsAsker{}
+	}
+	return &dnsAsker{ex: client, close: func() { client.Close() }}
+}
+
+// Close lets its resolvers' connections go.
+func (q *dnsAsker) Close() {
+	if q != nil && q.close != nil {
+		q.close()
+	}
+}
 
 func (q *dnsAsker) txt(ctx context.Context, name string) ([]string, bool, error) {
-	if q.server == "" {
+	if q.ex == nil {
 		recs, err := net.DefaultResolver.LookupTXT(ctx, name)
 		return recs, false, notFound(err)
 	}
@@ -253,7 +270,7 @@ func (q *dnsAsker) txt(ctx context.Context, name string) ([]string, bool, error)
 }
 
 func (q *dnsAsker) mx(ctx context.Context, name string) ([]string, bool, error) {
-	if q.server == "" {
+	if q.ex == nil {
 		mxs, err := net.DefaultResolver.LookupMX(ctx, name)
 		var out []string
 		for _, m := range mxs {
@@ -314,13 +331,10 @@ func (q *dnsAsker) ask(ctx context.Context, name string, t dns.Type) (*dns.Messa
 	if err != nil {
 		return nil, err
 	}
-	// Timeout(0): the caller's context bounds the exchange, as it did.
-	client, err := dns.NewClient("udp://"+q.server, dns.Timeout(0))
-	if err != nil {
-		return nil, err
+	if q.ex == nil {
+		return nil, errors.New("no DNS resolver to ask")
 	}
-	defer client.Close()
-	m, err := client.Exchange(ctx, &dns.Message{
+	m, err := q.ex.Exchange(ctx, &dns.Message{
 		RecursionDesired: true,
 		AuthenticData:    true,
 		Questions:        []dns.Question{{Name: fqdn, Type: t, Class: dns.ClassINET}},
