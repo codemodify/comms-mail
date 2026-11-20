@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"goframework.io/app-plugin/apptest"
+	"goframework.io/app-plugin/apptest/terminal"
 )
 
 // step runs one named step as a subtest, so a failure names what broke;
@@ -142,44 +143,41 @@ func (thisRef *mailServer) sentHolding(t *testing.T, want ...string) string {
 // button clicks word on the screen's line that holds row (a form's row of
 // buttons: "Find    Test    Cancel    Save"), where a word alone could be
 // in a note above it.
-func (thisRef *tty) button(t *testing.T, row, word string) {
+func button(t *testing.T, tui *terminal.Terminal, row, word string) {
 	t.Helper()
-	thisRef.waitFor(t, "the row "+row, smokeWait, row)
-	for y, line := range thisRef.screen.Screen() {
+	tui = tui.In(t)
+	tui.WaitFor("the row "+row, row)
+	for y, line := range tui.Screen() {
 		if at := strings.Index(line, row); at >= 0 {
 			if in := strings.Index(line[at:], word); in >= 0 {
-				x := len([]rune(line[:at+in])) + len([]rune(word))/2 + 1
-				thisRef.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", x, y+1))
-				time.Sleep(20 * time.Millisecond)
-				thisRef.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", x, y+1))
+				tui.ClickAt(len([]rune(line[:at+in]))+len([]rune(word))/2, y)
 				return
 			}
 		}
 	}
-	t.Fatalf("%s: no %q on the screen:\n%s", thisRef.name, row, thisRef.text())
+	t.Fatalf("no %q on the screen:\n%s", row, tui.Text())
 }
 
 // clickRight clicks text where the screen shows it right of column (a
 // menu over the list, where the folders on the left hold the same name).
-func (thisRef *tty) clickRight(t *testing.T, text string, column int) {
+func clickRight(t *testing.T, tui *terminal.Terminal, text string, column int) {
 	t.Helper()
+	tui = tui.In(t)
 	var x, y int
-	thisRef.waitUntil(t, text+" right of the folders", smokeWait, func(string) bool {
-		for row, line := range thisRef.screen.Screen() {
+	tui.WaitUntil(text+" right of the folders", func(string) bool {
+		for row, line := range tui.Screen() {
 			runes := []rune(line)
 			if len(runes) <= column {
 				continue
 			}
 			if at := strings.Index(string(runes[column:]), text); at >= 0 {
-				x, y = column+len([]rune(string(runes[column:])[:at]))+len([]rune(text))/2+1, row+1
+				x, y = column+len([]rune(string(runes[column:])[:at]))+len([]rune(text))/2, row
 				return true
 			}
 		}
 		return false
 	})
-	thisRef.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", x, y))
-	time.Sleep(20 * time.Millisecond)
-	thisRef.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", x, y))
+	tui.ClickAt(x, y)
 }
 
 func contains(list []string, want string) bool {
@@ -209,7 +207,7 @@ func TestSmoke(t *testing.T) {
 	places.Set("GOFRAMEWORK_SYSTEM_OPEN", "off") // no browser, ever
 	socket := filepath.Join(places.Runtime, "comms-maild.sock")
 	web, wui := "ws://"+apptest.Address(t)+"/clients", apptest.Address(t)
-	var tui *tty
+	var tui *terminal.Terminal
 
 	step(t, "mail server starts on the loopback interface (IMAP over TLS, SMTP with STARTTLS)", func(t *testing.T) {
 		apptest.Start(top, serverBinary, apptest.Options{Env: serverPlaces.Environ(), Args: []string{
@@ -225,9 +223,9 @@ func TestSmoke(t *testing.T) {
 			Addresses: []string{"unix://" + socket}})
 	})
 	step(t, "terminal UI: its first screen says there is no account", func(t *testing.T) {
-		tui = startTTY(top, "tui", tuiBinary, places.Environ(), "--socket", socket)
-		tui.waitFor(t, "no account", smokeWait, "No account yet")
-		tui.save("first")
+		tui = terminal.Start(top, "tui", tuiBinary, terminal.Options{Args: []string{"--socket", socket}, Env: places.Environ(), Timeout: smokeWait})
+		tui.In(t).WaitFor("no account", "No account yet")
+		tui.Save("first")
 	})
 	// (Test is left out here: on a port of no convention it tries the
 	// server in plain text, where the account saved uses TLS; the VM's
@@ -235,58 +233,58 @@ func TestSmoke(t *testing.T) {
 	// The terminal in memory speaks the kitty keyboard protocol: the
 	// window's own Ctrl+, and Ctrl+Enter are sent as it encodes them.
 	step(t, "terminal UI: Settings (Ctrl+,) › Accounts › Add opens the account form; name, address, servers, username, password typed", func(t *testing.T) {
-		tui.send(t, keyCtrlComma)
-		tui.waitFor(t, "Settings", smokeWait, "Accounts", "Signatures", "Filters", "Appearance")
-		tui.button(t, "Add  Edit", "Add")
-		tui.waitFor(t, "the form", smokeWait, "Add an account", "Server", "Sending", "Find settings", "Test connection")
-		tui.send(t, keyBackTab) // from the address up to the name
-		tui.typeText(t, "Ada Lovelace")
-		tui.send(t, keyTab)
-		tui.typeText(t, "ada@example.org")
-		tui.send(t, keyTab) // Find settings
-		tui.send(t, keyTab) // the protocol, IMAP
+		tui.In(t).Key("ctrl+,")
+		tui.In(t).WaitFor("Settings", "Accounts", "Signatures", "Filters", "Appearance")
+		button(t, tui, "Add  Edit", "Add")
+		tui.In(t).WaitFor("the form", "Add an account", "Server", "Sending", "Find settings", "Test connection")
+		tui.In(t).Key("shift+tab") // from the address up to the name
+		tui.In(t).Type("Ada Lovelace")
+		tui.In(t).Key("tab")
+		tui.In(t).Type("ada@example.org")
+		tui.In(t).Key("tab") // Find settings
+		tui.In(t).Key("tab") // the protocol, IMAP
 		for i, field := range []string{server.imap, server.smtp, "ada"} {
-			tui.send(t, keyTab)
+			tui.In(t).Key("tab")
 			if i == 1 {
-				tui.send(t, keyTab) // past Test connection
+				tui.In(t).Key("tab") // past Test connection
 			}
-			tui.send(t, ctrl('e'))
-			tui.send(t, ctrl('u')) // what was guessed from the address
-			tui.typeText(t, field)
+			tui.In(t).Key("ctrl+e")
+			tui.In(t).Key("ctrl+u") // what was guessed from the address
+			tui.In(t).Type(field)
 		}
-		tui.send(t, keyTab)
-		tui.typeText(t, "secret")
-		tui.waitFor(t, "the form filled", smokeWait, server.imap, server.smtp, "••••••")
-		tui.save("form")
+		tui.In(t).Key("tab")
+		tui.In(t).Type("secret")
+		tui.In(t).WaitFor("the form filled", server.imap, server.smtp, "••••••")
+		tui.Save("form")
 	})
 	step(t, "terminal UI: Save account asks where passwords are kept first (an encrypted file), then keeps the account", func(t *testing.T) {
-		tui.button(t, "Cancel    Save account", "Save account")
-		tui.waitFor(t, "the places for passwords", smokeWait, "Where passwords and sign-ins are kept", "an encrypted file")
-		tui.save("places")
-		tui.click(t, "an encrypted file")
-		tui.waitFor(t, "the passphrase form", smokeWait, "Once more")
-		tui.typeText(t, "a long passphrase")
-		tui.send(t, keyTab)
-		tui.typeText(t, "a long passphrase")
-		tui.send(t, keyEnter)
-		tui.waitFor(t, "the account saved", smokeWait, "Saved", "ada@example.org")
-		tui.save("saved")
-		tui.button(t, "mail.json", "Close")
-		tui.waitFor(t, "the Mail tab", smokeWait, "≡ Menu", "Folders")
+		button(t, tui, "Cancel    Save account", "Save account")
+		tui.In(t).WaitFor("the places for passwords", "Where passwords and sign-ins are kept", "an encrypted file")
+		tui.Save("places")
+		tui.In(t).Click("an encrypted file")
+		tui.In(t).WaitFor("the passphrase form", "Once more")
+		tui.In(t).Type("a long passphrase")
+		tui.In(t).Key("tab")
+		tui.In(t).Type("a long passphrase")
+		tui.In(t).Key("enter")
+		tui.In(t).WaitFor("the account saved", "Saved", "ada@example.org")
+		tui.Save("saved")
+		button(t, tui, "mail.json", "Close")
+		tui.In(t).WaitFor("the Mail tab", "≡ Menu", "Folders")
 	})
 	step(t, "terminal UI: the title bar's Fetch gets the mail: the Inbox lists the three messages", func(t *testing.T) {
-		tui.button(t, "≡ Menu  Fetch", "Fetch")
-		tui.waitFor(t, "the Inbox", smokeWait, "Inbox", "Lunch on Friday?", "Release notes", "Quarterly report")
-		tui.save("inbox")
+		button(t, tui, "≡ Menu  Fetch", "Fetch")
+		tui.In(t).WaitFor("the Inbox", "Inbox", "Lunch on Friday?", "Release notes", "Quarterly report")
+		tui.Save("inbox")
 	})
 	step(t, "terminal UI: a message shows in the reading pane; Return opens it in a tab, its file listed; Ctrl+W closes it", func(t *testing.T) {
-		tui.click(t, "Release notes")
-		tui.waitFor(t, "the reading pane", smokeWait, "Message", "Security", "Source", "notes.txt", "Save All")
-		tui.send(t, keyEnter)
-		tui.waitFor(t, "the message's tab", smokeWait, "Release notes", "The draft of the release notes is attached.", "notes.txt", "Save All")
-		tui.save("reader")
-		tui.send(t, ctrl('w'))
-		tui.waitFor(t, "the list", smokeWait, "Folders", "Quarterly report")
+		tui.In(t).Click("Release notes")
+		tui.In(t).WaitFor("the reading pane", "Message", "Security", "Source", "notes.txt", "Save All")
+		tui.In(t).Key("enter")
+		tui.In(t).WaitFor("the message's tab", "Release notes", "The draft of the release notes is attached.", "notes.txt", "Save All")
+		tui.Save("reader")
+		tui.In(t).Key("ctrl+w")
+		tui.In(t).WaitFor("the list", "Folders", "Quarterly report")
 	})
 	step(t, "terminal UI: Save All is the window's: a folder asked for, every attachment written there under its own name, over a file of that name", func(t *testing.T) {
 		downloads := filepath.Join(places.Home, "Downloads") // where the picker starts; no folders in it
@@ -297,101 +295,101 @@ func TestSmoke(t *testing.T) {
 		if err := os.WriteFile(old, []byte("an older notes.txt"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		tui.click(t, "Release notes")
-		tui.button(t, "Save All", "Save All")
-		tui.waitFor(t, "the folder picker", smokeWait, "Save all attachments in")
-		tui.save("save-all")
-		tui.send(t, ctrl('d')) // the folder shown
-		tui.waitFor(t, "saved", smokeWait, "Saved 1 attachment(s) to "+downloads)
+		tui.In(t).Click("Release notes")
+		button(t, tui, "Save All", "Save All")
+		tui.In(t).WaitFor("the folder picker", "Save all attachments in")
+		tui.Save("save-all")
+		tui.In(t).Key("ctrl+d") // the folder shown
+		tui.In(t).WaitFor("saved", "Saved 1 attachment(s) to "+downloads)
 		data, err := os.ReadFile(old)
 		if err != nil || string(data) == "an older notes.txt" {
-			t.Fatalf("notes.txt: %q %v\n%s", data, err, tui.text())
+			t.Fatalf("notes.txt: %q %v\n%s", data, err, tui.Text())
 		}
 		if _, err := os.Stat(filepath.Join(downloads, "notes-01.txt")); err == nil {
 			t.Fatal("Save All numbered notes.txt, where the window writes over it")
 		}
 	})
 	step(t, "terminal UI: r replies; Ctrl+Enter sends it through the SMTP server", func(t *testing.T) {
-		tui.click(t, "Lunch on Friday?")
-		tui.send(t, "r")
-		tui.waitFor(t, "the reply", smokeWait, "Send  Save  Attach  Close", "Re: Lunch on Friday?")
-		tui.typeText(t, "Yes, Friday works. ")
-		tui.save("reply")
-		tui.send(t, keyCtrlEnter)
+		tui.In(t).Click("Lunch on Friday?")
+		tui.In(t).Type("r")
+		tui.In(t).WaitFor("the reply", "Send  Save  Attach  Close", "Re: Lunch on Friday?")
+		tui.In(t).Type("Yes, Friday works. ")
+		tui.Save("reply")
+		tui.In(t).Key("ctrl+enter")
 		server.sentHolding(t, "Subject: Re: Lunch on Friday?", "Yes, Friday works.", "In-Reply-To:")
-		tui.waitFor(t, "the list again", smokeWait, "Folders", "Quarterly report")
+		tui.In(t).WaitFor("the list again", "Folders", "Quarterly report")
 	})
 	step(t, "terminal UI: c writes a new message with a file (Attach); it is sent with it", func(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(places.Home, "agenda.txt"), []byte("1. the release\n2. lunch\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		tui.send(t, "c")
-		tui.waitFor(t, "Write", smokeWait, "Send  Save  Attach  Close")
-		tui.typeText(t, "kai@example.org")
+		tui.In(t).Type("c")
+		tui.In(t).WaitFor("Write", "Send  Save  Attach  Close")
+		tui.In(t).Type("kai@example.org")
 		time.Sleep(300 * time.Millisecond)
-		tui.send(t, keyEscape) // the address book's suggestions, when there are
-		for range 3 {          // Cc, Bcc, Subject
-			tui.send(t, keyTab)
+		tui.In(t).Key("escape") // the address book's suggestions, when there are
+		for range 3 {           // Cc, Bcc, Subject
+			tui.In(t).Key("tab")
 		}
-		tui.typeText(t, "Agenda for Friday")
-		tui.send(t, keyTab)
-		tui.typeText(t, "The agenda is attached.")
-		tui.button(t, "Send  Save  Attach", "Attach")
-		tui.waitFor(t, "the file picker", smokeWait, "agenda.txt")
-		tui.save("picker")
-		tui.click(t, "agenda.txt")
-		tui.send(t, keyEnter)
-		tui.waitFor(t, "the file attached", smokeWait, "Attached  agenda.txt (")
-		tui.save("write")
-		tui.send(t, keyCtrlEnter)
+		tui.In(t).Type("Agenda for Friday")
+		tui.In(t).Key("tab")
+		tui.In(t).Type("The agenda is attached.")
+		button(t, tui, "Send  Save  Attach", "Attach")
+		tui.In(t).WaitFor("the file picker", "agenda.txt")
+		tui.Save("picker")
+		tui.In(t).Click("agenda.txt")
+		tui.In(t).Key("enter")
+		tui.In(t).WaitFor("the file attached", "Attached  agenda.txt (")
+		tui.Save("write")
+		tui.In(t).Key("ctrl+enter")
 		server.sentHolding(t, "Subject: Agenda for Friday", "The agenda is attached.", "agenda.txt")
-		tui.waitFor(t, "the list again", smokeWait, "Folders", "Quarterly report")
+		tui.In(t).WaitFor("the list again", "Folders", "Quarterly report")
 	})
 	step(t, "terminal UI: Ctrl+F is the window's Search (a word of a subject, in another case); Clear shows it whole again", func(t *testing.T) {
-		tui.send(t, ctrl('f'))
-		tui.waitFor(t, "the Search dialog", smokeWait, "All folders", "On the server too")
-		tui.typeText(t, "quarterly")
-		tui.send(t, keyEnter)
-		tui.waitUntil(t, "only the report", smokeWait, func(screen string) bool {
+		tui.In(t).Key("ctrl+f")
+		tui.In(t).WaitFor("the Search dialog", "All folders", "On the server too")
+		tui.In(t).Type("quarterly")
+		tui.In(t).Key("enter")
+		tui.In(t).WaitUntil("only the report", func(screen string) bool {
 			return strings.Contains(screen, "Quarterly report") && !strings.Contains(screen, "Release notes")
 		})
-		tui.save("search")
-		tui.send(t, ctrl('f'))
-		tui.button(t, "Clear", "Clear")
-		tui.waitFor(t, "the whole folder", smokeWait, "Quarterly report", "Release notes", "Lunch on Friday?")
+		tui.Save("search")
+		tui.In(t).Key("ctrl+f")
+		button(t, tui, "Clear", "Clear")
+		tui.In(t).WaitFor("the whole folder", "Quarterly report", "Release notes", "Lunch on Friday?")
 	})
 	step(t, "terminal UI: d deletes a message, Ctrl+Z undoes it", func(t *testing.T) {
-		tui.click(t, "Release notes")
-		tui.send(t, "d")
-		tui.waitUntil(t, "the message gone", smokeWait, func(screen string) bool { return !strings.Contains(screen, "Release notes") })
-		tui.send(t, ctrl('z'))
-		tui.waitFor(t, "the message back", smokeWait, "Release notes")
+		tui.In(t).Click("Release notes")
+		tui.In(t).Type("d")
+		tui.In(t).WaitUntil("the message gone", func(screen string) bool { return !strings.Contains(screen, "Release notes") })
+		tui.In(t).Key("ctrl+z")
+		tui.In(t).WaitFor("the message back", "Release notes")
 	})
 	step(t, "terminal UI: d deletes a message; it leaves the server's Inbox", func(t *testing.T) {
-		tui.click(t, "Quarterly report")
-		tui.send(t, "d")
-		tui.waitUntil(t, "the message gone", smokeWait, func(screen string) bool { return !strings.Contains(screen, "Quarterly report") })
+		tui.In(t).Click("Quarterly report")
+		tui.In(t).Type("d")
+		tui.In(t).WaitUntil("the message gone", func(screen string) bool { return !strings.Contains(screen, "Quarterly report") })
 		within(t, "the server's Inbox without it", 3*smokeWait, func() (bool, string) {
 			inbox := server.boxes(t)["INBOX"]
 			return !contains(inbox, "Quarterly report"), strings.Join(inbox, ", ")
 		})
 	})
 	step(t, "terminal UI: the message menu (Shift+F10) › Move to › Archive, on the server too", func(t *testing.T) {
-		tui.click(t, "Lunch on Friday?")
-		tui.send(t, keyShiftF10)
-		tui.waitFor(t, "the message menu", smokeWait, "Open in New Tab", "Move to", "Print…", "Save As…")
-		tui.click(t, "Move to")
-		tui.clickRight(t, "Archive", 31) // in the submenu of folders, over the list
-		tui.save("move")
+		tui.In(t).Click("Lunch on Friday?")
+		tui.In(t).Key("shift+f10")
+		tui.In(t).WaitFor("the message menu", "Open in New Tab", "Move to", "Print…", "Save As…")
+		tui.In(t).Click("Move to")
+		clickRight(t, tui, "Archive", 31) // in the submenu of folders, over the list
+		tui.Save("move")
 		within(t, "the server's Archive with it", 3*smokeWait, func() (bool, string) {
 			boxes := server.boxes(t)
 			return contains(boxes["Archive"], "Lunch on Friday?"), fmt.Sprint(boxes)
 		})
 	})
 	step(t, "terminal UI: the Archive folder shows the message moved", func(t *testing.T) {
-		tui.click(t, "Archive")
-		tui.waitFor(t, "Archive's list", smokeWait, "Archive  ·", "Lunch on Friday?")
-		tui.save("archive")
+		tui.In(t).Click("Archive")
+		tui.In(t).WaitFor("Archive's list", "Archive  ·", "Lunch on Friday?")
+		tui.Save("archive")
 	})
 	step(t, "web UI: its server gives the page, sign-in off", func(t *testing.T) {
 		apptest.Start(top, wuiBinary, apptest.Options{Env: places.Environ(),
@@ -436,13 +434,15 @@ func TestSmoke(t *testing.T) {
 		}
 	})
 	step(t, "terminal UI: Ctrl+L and Ctrl+C are not the terminal's redraw and quit; Alt+X quits", func(t *testing.T) {
-		tui.send(t, ctrl('l')+ctrl('c'))
+		tui.In(t).Key("ctrl+l", "ctrl+c")
 		time.Sleep(time.Second)
 		select {
-		case <-tui.ended:
+		case <-tui.Ended():
 			t.Fatal("Ctrl+L or Ctrl+C ended the terminal UI")
 		default:
 		}
-		tui.quit(t, keyAltX)
+		if code := tui.In(t).Quit("alt+x"); code != 0 {
+			t.Errorf("the terminal UI ended with %d", code)
+		}
 	})
 }
