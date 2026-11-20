@@ -483,12 +483,12 @@ func confirmRemoveAccount(from widget.Component, acct mailcore.Account, do func(
 	if from == nil || acct.ID == "" {
 		return
 	}
-	widgets.Confirm(from, "Remove account?",
+	confirmLoss(from, "Remove account?",
 		fmt.Sprintf("Remove %s <%s> (%s)?\n\nThis deletes the account from mail.json and the local cache. Messages on the server are not deleted.",
 			acct.Name, acct.Address, mailcore.ProtocolLabel(acct)),
 		func(yes bool) {
 			if yes && do != nil {
 				do()
 			}
-		}, widgets.DefaultButton(widgets.ResultNo))
+		})
 }

@@ -529,7 +529,7 @@ func openPassphraseFor(a *ui.Application, cli *mailcore.Client, mode passMode, f
 // forgotPassphrase offers to start over: without the passphrase the saved
 // secrets cannot be read, so they are deleted; accounts and mail stay.
 func forgotPassphrase(a *ui.Application, cli *mailcore.Client, win *ui.Window) {
-	widgets.Confirm(win.Content(), "Forget the saved passwords?",
+	confirmLoss(win.Content(), "Forget the saved passwords?",
 		"Without the passphrase nothing in the encrypted file can be read. Starting over deletes it: the saved passwords, every sign-in, "+
 			"and comms-mail's own keys if they are kept there — mail encrypted to those keys can then be opened only from a backup. "+
 			"Your accounts and mail stay, and each account needs its password again (the Accounts tab in Settings).",
@@ -546,7 +546,7 @@ func forgotPassphrase(a *ui.Application, cli *mailcore.Client, win *ui.Window) {
 					"Enter each account's password again on the Accounts tab in Settings; you will choose where to keep it then.",
 					func() { win.Close() })
 			})
-		}, widgets.DefaultButton(widgets.ResultNo))
+		})
 }
 
 // unlockStore opens the store in use for this run: the encrypted file

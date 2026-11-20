@@ -223,9 +223,10 @@ function mark(text: string): void {
 const note = mark;
 
 // confirmChoice asks, with buttons; it resolves to the index chosen, -1 on
-// Escape. The default button (drawn so, with the focus) is the first, or
-// the one at def.
-function confirmChoice(title: string, text: string, buttons: string[], def = 0): Promise<number> {
+// Escape. The default button (with the focus) is the first, or the one at
+// def; the one drawn as the main action is the default, or the one at
+// accent.
+function confirmChoice(title: string, text: string, buttons: string[], def = 0, accent = def): Promise<number> {
 	const dialog = $<HTMLDialogElement>("dlg-confirm");
 	$("confirm-title").textContent = title;
 	$("confirm-text").textContent = text;
@@ -233,7 +234,7 @@ function confirmChoice(title: string, text: string, buttons: string[], def = 0):
 	row.replaceChildren();
 	return new Promise((resolve) => {
 		buttons.forEach((label, i) => {
-			const b = el("button", { type: "button", textContent: label, className: i === def ? "primary" : "" });
+			const b = el("button", { type: "button", textContent: label, className: i === accent ? "primary" : "" });
 			b.addEventListener("click", () => {
 				dialog.close();
 				resolve(i);
@@ -247,8 +248,9 @@ function confirmChoice(title: string, text: string, buttons: string[], def = 0):
 }
 const confirmYes = async (title: string, text: string) => (await confirmChoice(title, text, ["Yes", "No"])) === 0;
 // confirmLoss asks before something is lost: No is the default (goframework
-// R211), so Return keeps it.
-const confirmLoss = async (title: string, text: string) => (await confirmChoice(title, text, ["Yes", "No"], 1)) === 0;
+// R211), so Return keeps it; Yes keeps the accent of the main action (the
+// owner, 2026-11-20).
+const confirmLoss = async (title: string, text: string) => (await confirmChoice(title, text, ["Yes", "No"], 1, 0)) === 0;
 const warn = (title: string, text: string) => confirmChoice(title, text, ["OK"]);
 
 // askPass asks for a passphrase (twice when twice), as the window's
@@ -1506,7 +1508,7 @@ async function emptyTrash(): Promise<void> {
 	if (!trash) return mark("No Trash");
 	const list = (await run("Empty Trash", (m) => all(m.Messages({ folderId: trash.id })))) ?? [];
 	if (!list.length) return mark("Trash is empty");
-	if ((await confirmChoice("Empty Trash?", `Permanently delete ${list.length} messages? (demo store only)`, ["Yes", "No"], 1)) !== 0) return mark("Kept trash");
+	if ((await confirmChoice("Empty Trash?", `Permanently delete ${list.length} messages? (demo store only)`, ["Yes", "No"], 1, 0)) !== 0) return mark("Kept trash");
 	mark("Emptying Trash…");
 	if (await done("Empty Trash", (m) => m.Delete(list.map((x) => x.ID)))) mark("Trash emptied");
 	selected = new Set();

@@ -214,14 +214,20 @@ func TestDestructiveQuestionsDefaultToNo(t *testing.T) {
 		if w.Overlay() == nil {
 			t.Fatalf("%s: no question", ask.what)
 		}
-		var primary []string
+		// No the default, Yes in the accent (the owner, 2026-11-20)
+		var defaults, accents []string
 		widget.Walk(w.Overlay(), func(c widget.Component) {
-			if b, ok := c.(*widgets.Button); ok && b.Primary {
-				primary = append(primary, b.Text)
+			if b, ok := c.(*widgets.Button); ok {
+				if b.Default() {
+					defaults = append(defaults, b.Text)
+				}
+				if b.Primary {
+					accents = append(accents, b.Text)
+				}
 			}
 		})
-		if len(primary) != 1 || primary[0] != "No" {
-			t.Fatalf("%s: the default button %q, not No", ask.what, primary)
+		if len(defaults) != 1 || defaults[0] != "No" || len(accents) != 1 || accents[0] != "Yes" {
+			t.Fatalf("%s: the default %q, not No; in the accent %q, not Yes", ask.what, defaults, accents)
 		}
 		w.Press(platform.KeyReturn, 0)
 		for i := 0; i < 5; i++ {

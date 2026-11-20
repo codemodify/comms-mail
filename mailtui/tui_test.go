@@ -842,4 +842,27 @@ func TestDestructiveQuestionsDefaultToNo(t *testing.T) {
 	if _, ok, _ := cli.GetFolder(mailcore.FolderAdaProjects); !ok {
 		t.Fatal("Enter on Delete folder? deleted it")
 	}
+
+	// the action keeps the main action's face, the safe answer the
+	// default (the owner, 2026-11-20)
+	var buttons []*widgets.Button
+	on(t, driver, func() {
+		d := keepActionAccent(widgets.Confirm(u.app, "Delete folder?", "Delete it?", []string{"Delete", "Keep it"}, func(int) {}, widgets.DefaultButton(1)))
+		var walk func(w ui.Widget)
+		walk = func(w ui.Widget) {
+			if b, ok := w.(*widgets.Button); ok {
+				buttons = append(buttons, b)
+			}
+			if parent, ok := w.(interface{ Children() []ui.Widget }); ok {
+				for _, child := range parent.Children() {
+					walk(child)
+				}
+			}
+		}
+		walk(d)
+		d.Close()
+	})
+	if len(buttons) != 2 || !buttons[0].Primary() || buttons[0].Default() || buttons[1].Primary() || !buttons[1].Default() {
+		t.Fatalf("the question's buttons: %d, Delete primary %v default %v", len(buttons), len(buttons) > 0 && buttons[0].Primary(), len(buttons) > 0 && buttons[0].Default())
+	}
 }
