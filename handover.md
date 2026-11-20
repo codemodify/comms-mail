@@ -1371,3 +1371,24 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
 - Checked: go test -race ./e2e/; vet on linux, windows, darwin, freebsd;
   the pre-try gate PASS (the password field was told offscreen, its box
   [12, 564, 556, 30] not showing, so Tab reached it; asked 1200x700).
+
+## The system's resolvers, Microsoft's issuer template, Empty Trash's focus (goframework R212, R213, R350/R352; 2026-11-20)
+- **R212 (53a9252)**: the DNS checks and the account discovery ask the
+  system's resolvers through networking-dns (dns.NewSystemClient:
+  resolv.conf on Unix, the adapters' servers on Windows, in order);
+  COMMS_MAIL_DNS still names one server; none, Go's own lookups.
+  resolverAddr went. TestCheckDomainAsksCOMMS_MAIL_DNS.
+- **R213 (8187850)**: Microsoft's Server names the issuer template
+  https://login.microsoftonline.com/{tenantid}/v2.0; acceptTenantIssuer
+  went. TestOAuthMicrosoftTenantIssuer (loopback provider only).
+- **Gate**: Empty Trash in the window's folder menu asks with No the
+  default; No shows its focus as the question opens (checked whatever the
+  look draws: No's pixels change when Tab takes the focus to Yes, and
+  Yes's then), No keeps the trash. The vault window's question
+  (mailui/vault.go, Forget the saved passwords?) is not reached by the
+  gate (its accounts keep passwords in a plain file).
+- R256: no test relied on the old menu-letter rule. R267: no caption
+  label of ours sets its own ink.
+- Seen once: e2e failed in a whole run beside a gate (passed alone).
+- Checks: go test -race ./...; vet on linux, windows, darwin, freebsd;
+  pretry.py comms-mail PASS (gate16).

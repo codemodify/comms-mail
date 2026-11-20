@@ -459,6 +459,43 @@ def smoke(s):
         click_in(s, gui, "Mail", "Archive", "tree item", exact=False)
         s.wait("the message", lambda: has_row(gui, "Lunch on Friday?"), timeout=10, seen=lambda: rows(gui))
         shoot(s, gui, "archive")
+    with s.step("GUI: Empty Trash asks, No the default with its focus ring (goframework R211, R350); No keeps the trash"):
+        click_in(s, gui, "Mail", "Trash", "tree item", exact=False, button="right")
+        s.wait("the folder menu", lambda: gui.find("Empty Trash"), timeout=8)
+        gui.press("Empty Trash")
+        s.wait("the question", lambda: gui.find("Empty Trash?") and gui.find("No"), timeout=8, seen=lambda: gui.texts()[-12:])
+        no = [n for n in gui.find("No") if n["box"][2] > 0][0]
+        yes = [n for n in gui.find("Yes") if n["box"][2] > 0][0]
+        s.wait("No focused", lambda: "focused" in ([n for n in gui.find("No") if n["box"][2] > 0] or [{"states": []}])[0]["states"], timeout=5,
+               seen=lambda: [(n["name"], n["states"]) for n in gui.find("No") + gui.find("Yes")])
+        time.sleep(0.5)  # the frame drawn
+        shoot(s, gui, "empty-trash-asked")
+
+        def drawn(frame, node):
+            """The button's pixels, in the main window (the question is a card over it)."""
+            x, y, w, h = node["box"]
+            cx, cy = gui.window()["client"][:2]
+            return [frame.rgba[((cy + py) * frame.width + cx + px) * 4:((cy + py) * frame.width + cx + px) * 4 + 3]
+                    for py in range(y - 2, y + h + 2) for px in range(x - 2, x + w + 2)]
+
+        def changed(before, after):
+            return sum(1 for a, b in zip(before, after) if sum(abs(i - j) for i, j in zip(a, b)) > 30)
+        try:
+            # the focus shown, whatever the look draws it as (a ring
+            # outside, Windows 95's dots inside): No's pixels change when
+            # Tab takes the focus to Yes, and Yes's then; so No showed it
+            # as the question opened, and Yes did not
+            first = s.session.shot()
+            key_in(s, gui, "Mail", "Tab")
+            time.sleep(0.5)
+            second = s.session.shot()
+            shown = {"No": changed(drawn(first, no), drawn(second, no)), "Yes": changed(drawn(first, yes), drawn(second, yes))}
+            s.note(f"gui: Empty Trash's focus, pixels changed by Tab {shown}")
+            s.check(shown["No"] > 20 and shown["Yes"] > 20, "No showed its focus as the question opened, Yes when Tab took it (R350)", shown)
+        finally:
+            gui.press("No")
+        s.wait("the question gone", lambda: not gui.find("Empty Trash?"), timeout=8, seen=lambda: gui.texts()[-8:])
+        s.check(gui.find("Trash (", exact=False), "the trash kept: Trash still counts its messages", [t for t in gui.texts() if "Trash" in t])
     with s.step("GUI: new mail: Fetch brings it into the Inbox", timeout=60):
         deliver("Fresh news", "Noah Okonkwo <noah@example.org>", "Something new arrived.")
         click_in(s, gui, "Mail", "Inbox", "tree item", exact=False)
