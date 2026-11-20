@@ -1356,3 +1356,18 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   lists every theme, was clicked where its box said, out of view, and
   nothing was picked; it is picked by its AT-SPI action now, as
   office-calculator's gate does.
+
+## The gate and the TUI smoke on the framework's helpers (goframework R254, R255, R236; 2026-11-20)
+- **R236 (2d03011)**: e2e/tty_test.go's copy went; the smoke drives the
+  TUI through goframework.io/app-plugin/apptest/terminal (started on the
+  parent test, each step through `tui.In(t)`, keys by name), button and
+  clickRight functions over it.
+- **R255 (a0162f9)**: the gate's first-window step checks `gui.asked`,
+  the size comms-mail asked for, within the screen, then the settled
+  window as before.
+- **R254 (a0162f9)**: the account form's password field is clicked where
+  its (now clipped) box shows, else reached by Tab when told offscreen;
+  its box and states are noted in the gate's report.
+- Checked: go test -race ./e2e/; vet on linux, windows, darwin, freebsd;
+  the pre-try gate PASS (the password field was told offscreen, its box
+  [12, 564, 556, 30] not showing, so Tab reached it; asked 1200x700).
