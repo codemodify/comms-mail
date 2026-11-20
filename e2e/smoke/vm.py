@@ -464,7 +464,10 @@ def smoke(s):
     with s.step("GUI: Settings › Appearance: a theme picked is kept"):
         click_in(s, gui, "Settings", "Appearance", "page tab")
         s.wait("the themes", lambda: nodes_in(gui, "Settings", "NeXTSTEP Night,", exact=False), timeout=10)
-        click_in(s, gui, "Settings", "NeXTSTEP Night,", exact=False)
+        # owntheme's table lists every theme: the row may be scrolled out of
+        # view, so it is picked by its action (as a screen reader does), not
+        # by a click where it would be drawn
+        gui.press(nodes_in(gui, "Settings", "NeXTSTEP Night,", exact=False)[0]["name"])
         own = ada.folder / ".config" / "comms-mail" / "comms-mail-gui-theme.json"
         s.wait("the theme in comms-mail-gui-theme.json", lambda: own.exists() and '"theme": "next-night"' in own.read_text(), timeout=10,
                seen=lambda: own.read_text()[:300] if own.exists() else "no comms-mail-gui-theme.json")
