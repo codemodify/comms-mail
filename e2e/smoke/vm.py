@@ -729,8 +729,8 @@ def smoke(s):
         # Delete Folder asks, No the default (goframework R211): it has the
         # focus, and Return on it keeps the folder
         page_pick(page, "Delete Folder…")
-        page.wait("asked, No focused", "document.querySelector('#dlg-confirm')?.open === true && "
-                  "document.activeElement?.textContent === 'No' && document.activeElement.classList.contains('primary')", timeout=10)
+        page.wait("asked, No focused, Yes in the accent", "document.querySelector('#dlg-confirm')?.open === true && "
+                  "document.activeElement?.textContent === 'No' && [...document.querySelectorAll('#confirm-buttons button')].some(b => b.textContent === 'Yes' && b.classList.contains('primary'))", timeout=10)
         page.shot("delete-folder-asked")
         page.key("Enter")  # Return on the question
         page.wait("still listed", "!document.querySelector('#dlg-confirm').open && "

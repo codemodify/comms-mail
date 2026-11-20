@@ -1414,3 +1414,17 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   button's lower edge) about 40 px under the taskbar. Account Central's
   Remove account… did not show on picking the account in the folders
   while nothing was fetched, hence Settings.
+
+## The owner's answers (2026-11-20, evening)
+- **Breeze light by default (7ccb99a):** with no theme picked comms-mail
+  starts in breeze6 (mailui.DefaultThemePack), a dark look.json
+  notwithstanding; a kept pick wins; "Use the shared theme" (a kept {})
+  follows look.json. This replaces the earlier "follows look.json"
+  default noted above.
+- **Destructive questions keep the action's accent (940b2e0):** No (or
+  Keep it) stays the default (focus, Return), Yes is drawn as the main
+  action: GUI confirmLoss (mailui/confirm.go), TUI keepActionAccent
+  (mailtui/folders.go), the page's confirmChoice(…, def, accent). The
+  framework's DefaultButton moves the accent to the default
+  (desktop-ui-widgets messagebox.go actionButtons; terminal-ui-widgets
+  Confirm): workaround kept, a framework row asked.
