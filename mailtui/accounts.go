@@ -42,7 +42,7 @@ func (u *UI) removeAccount(a mailcore.Account) {
 			if u.afterAccounts != nil {
 				u.afterAccounts()
 			}
-		})
+		}, widgets.DefaultButton(1))
 }
 
 // accountForm adds an account (base nil) or edits base: the hosts are

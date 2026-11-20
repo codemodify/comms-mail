@@ -89,7 +89,7 @@ func (u *UI) deleteFolder(f mailcore.Folder) {
 				u.reloadAll()
 				u.say("Deleted " + f.Name)
 			})
-		})
+		}, widgets.DefaultButton(1))
 }
 
 func (u *UI) compactFolder(f mailcore.Folder) {
@@ -136,7 +136,7 @@ func (u *UI) emptyTrash() {
 				u.picked = nil
 				u.reloadAll()
 			})
-		})
+		}, widgets.DefaultButton(1))
 }
 
 // removeCurrentAccount is Remove Account…: the account acted on.

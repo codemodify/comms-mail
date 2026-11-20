@@ -223,8 +223,9 @@ function mark(text: string): void {
 const note = mark;
 
 // confirmChoice asks, with buttons; it resolves to the index chosen, -1 on
-// Escape.
-function confirmChoice(title: string, text: string, buttons: string[]): Promise<number> {
+// Escape. The default button (drawn so, with the focus) is the first, or
+// the one at def.
+function confirmChoice(title: string, text: string, buttons: string[], def = 0): Promise<number> {
 	const dialog = $<HTMLDialogElement>("dlg-confirm");
 	$("confirm-title").textContent = title;
 	$("confirm-text").textContent = text;
@@ -232,7 +233,7 @@ function confirmChoice(title: string, text: string, buttons: string[]): Promise<
 	row.replaceChildren();
 	return new Promise((resolve) => {
 		buttons.forEach((label, i) => {
-			const b = el("button", { type: "button", textContent: label, className: i === 0 ? "primary" : "" });
+			const b = el("button", { type: "button", textContent: label, className: i === def ? "primary" : "" });
 			b.addEventListener("click", () => {
 				dialog.close();
 				resolve(i);
@@ -241,10 +242,13 @@ function confirmChoice(title: string, text: string, buttons: string[]): Promise<
 		});
 		dialog.addEventListener("cancel", () => resolve(-1), { once: true });
 		dialog.showModal();
-		(row.firstElementChild as HTMLElement | null)?.focus();
+		(row.children[def] as HTMLElement | undefined)?.focus();
 	});
 }
 const confirmYes = async (title: string, text: string) => (await confirmChoice(title, text, ["Yes", "No"])) === 0;
+// confirmLoss asks before something is lost: No is the default (goframework
+// R211), so Return keeps it.
+const confirmLoss = async (title: string, text: string) => (await confirmChoice(title, text, ["Yes", "No"], 1)) === 0;
 const warn = (title: string, text: string) => confirmChoice(title, text, ["OK"]);
 
 // askPass asks for a passphrase (twice when twice), as the window's
@@ -1502,7 +1506,7 @@ async function emptyTrash(): Promise<void> {
 	if (!trash) return mark("No Trash");
 	const list = (await run("Empty Trash", (m) => all(m.Messages({ folderId: trash.id })))) ?? [];
 	if (!list.length) return mark("Trash is empty");
-	if ((await confirmChoice("Empty Trash?", `Permanently delete ${list.length} messages? (demo store only)`, ["Yes", "No"])) !== 0) return mark("Kept trash");
+	if ((await confirmChoice("Empty Trash?", `Permanently delete ${list.length} messages? (demo store only)`, ["Yes", "No"], 1)) !== 0) return mark("Kept trash");
 	mark("Emptying Trash…");
 	if (await done("Empty Trash", (m) => m.Delete(list.map((x) => x.ID)))) mark("Trash emptied");
 	selected = new Set();
@@ -1520,7 +1524,7 @@ async function removeCurrentAccount(): Promise<void> {
 }
 
 async function confirmAccountRemoval(a: Account): Promise<boolean> {
-	return confirmYes("Remove account?", `Remove ${a.name} <${a.address}> (${protocolLabel(a)})?\n\nThis deletes the account from mail.json and the local cache. Messages on the server are not deleted.`);
+	return confirmLoss("Remove account?", `Remove ${a.name} <${a.address}> (${protocolLabel(a)})?\n\nThis deletes the account from mail.json and the local cache. Messages on the server are not deleted.`);
 }
 
 function protocolLabel(a: Account): string {
@@ -1562,7 +1566,7 @@ function folderMenuItems(f: Folder | undefined): MenuItem[] {
 				{ label: "Move Folder To", sub: () => folderMoveItems(f), id: "fm-move" },
 				{
 					label: "Delete Folder…", run: async () => {
-						if (!(await confirmYes("Delete folder?", `Delete “${f.name}” and its messages from the server? This cannot be undone.`))) return;
+						if (!(await confirmLoss("Delete folder?", `Delete “${f.name}” and its messages from the server? This cannot be undone.`))) return;
 						if (!(await done("Delete Folder", (m) => m.DeleteFolder(f.id)))) return;
 						mark("Deleted " + f.name);
 						folderID = "";
@@ -2032,7 +2036,7 @@ async function drawTagsTab(): Promise<void> {
 		const t = list[pick];
 		if (!t) return void warn("Tags", "Select a tag first.");
 		if (t.system || isSystemTag(t.name)) return void warn("Tags", t.name + " is a system tag and cannot be removed.");
-		if (!(await confirmYes("Remove tag", "Remove " + t.name + "?"))) return;
+		if (!(await confirmLoss("Remove tag", "Remove " + t.name + "?"))) return;
 		if (await done("Tags", (m) => m.DeleteTag(t.name))) await refresh();
 	}, { id: "tag-remove" });
 	const sync = () => {
@@ -2095,7 +2099,7 @@ async function drawFiltersTab(): Promise<void> {
 	const del = button("Delete", async () => {
 		const r = list[pick];
 		if (!r) return;
-		if (!(await confirmYes("Delete rule", `Delete “${r.rule.name}”?`))) return;
+		if (!(await confirmLoss("Delete rule", `Delete “${r.rule.name}”?`))) return;
 		if (await done("Filters", (m) => m.DeleteRule(r.rule.id))) await drawFiltersTab();
 	}, { id: "rule-delete" });
 	const sync = () => {
@@ -2569,7 +2573,7 @@ function backupButton(format: string, id: string): HTMLButtonElement {
 
 function removeButton(format: string, id: string, what: string): HTMLButtonElement {
 	return button("Remove…", async () => {
-		if (!(await confirmYes("Remove " + what + "?", "Its private half is deleted. Mail encrypted to it can no longer be opened, unless you have a backup."))) return;
+		if (!(await confirmLoss("Remove " + what + "?", "Its private half is deleted. Mail encrypted to it can no longer be opened, unless you have a backup."))) return;
 		if (await done(format === "smime" ? "S/MIME" : "OpenPGP", (m) => m.RemoveKey({ format, id, own: true }))) await drawKeys();
 	});
 }

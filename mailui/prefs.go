@@ -259,7 +259,7 @@ func prefsTags(a *ui.Application, win *ui.Window, cli *mailcore.Client, onChange
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 	})
 	syncRemove()
 	col := widgets.NewColumn(table, foldRow(add, edit, remove)).WithGap(8)

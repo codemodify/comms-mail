@@ -7,6 +7,7 @@ import (
 	"github.com/codemodify/comms-mail/mailcore"
 	"goframework.io/desktop-ui"
 	"goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 )
@@ -186,5 +187,51 @@ func TestFolderMoveMenu(t *testing.T) {
 	s.waitIdle()
 	if f, _, _ := s.cli.GetFolder(proj.ID); f.Parent != mailcore.FolderAdaArchives {
 		t.Fatalf("moved %+v", f)
+	}
+}
+
+// A question whose Yes loses something has No as its default (goframework
+// R211): drawn so, with the focus, and Return answers No.
+func TestDestructiveQuestionsDefaultToNo(t *testing.T) {
+	s, a, w, done := openMailLookSession(t, style.DarkLook(), false, AppOptions{})
+	defer done()
+	proj := mailcore.Folder{ID: mailcore.FolderAdaProjects, AccountID: mailcore.AcctAda, Name: "Projects", Kind: mailcore.FolderCustom}
+	accounts, _ := s.cli.Accounts()
+	if len(accounts) == 0 {
+		t.Fatal("no account")
+	}
+	acct := accounts[0]
+	removed := false
+	for _, ask := range []struct {
+		what string
+		open func()
+	}{
+		{"Delete folder?", func() { s.confirmDeleteFolder(proj) }},
+		{"Remove account?", func() { confirmRemoveAccount(w.Content(), acct, func() { removed = true }) }},
+	} {
+		ask.open()
+		a.PumpOnce()
+		if w.Overlay() == nil {
+			t.Fatalf("%s: no question", ask.what)
+		}
+		var primary []string
+		widget.Walk(w.Overlay(), func(c widget.Component) {
+			if b, ok := c.(*widgets.Button); ok && b.Primary {
+				primary = append(primary, b.Text)
+			}
+		})
+		if len(primary) != 1 || primary[0] != "No" {
+			t.Fatalf("%s: the default button %q, not No", ask.what, primary)
+		}
+		w.Press(platform.KeyReturn, 0)
+		for i := 0; i < 5; i++ {
+			a.PumpOnce()
+		}
+		if w.Overlay() != nil {
+			t.Fatalf("%s: Return left the question up", ask.what)
+		}
+	}
+	if _, ok, _ := s.cli.GetFolder(mailcore.FolderAdaProjects); !ok || removed {
+		t.Fatalf("Return said Yes: the folder there %v, the account removed %v", ok, removed)
 	}
 }

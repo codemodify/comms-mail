@@ -546,7 +546,7 @@ func forgotPassphrase(a *ui.Application, cli *mailcore.Client, win *ui.Window) {
 					"Enter each account's password again on the Accounts tab in Settings; you will choose where to keep it then.",
 					func() { win.Close() })
 			})
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 // unlockStore opens the store in use for this run: the encrypted file

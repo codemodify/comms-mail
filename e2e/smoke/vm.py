@@ -661,7 +661,7 @@ def smoke(s):
         page.click("#set-tab-appearance")
         page.click("#theme-light")
         page.click("#settings-close")
-    with s.step("web, as the window: the folder menu makes a folder and has Empty Trash; the Source tab; Mute Thread"):
+    with s.step("web, as the window: the folder menu makes a folder and has Empty Trash, Delete Folder asks with No the default; the Source tab; Mute Thread"):
         page_folder(page, "Junk")
         page.eval("(() => { const li = [...document.querySelectorAll('#folders li[role=treeitem]')].find(li => li.getAttribute('aria-label').split(',')[0] === 'Junk'); "
                   "const r = li.getBoundingClientRect(); li.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.x + 20, clientY: r.y + 5})); return true; })()")
@@ -675,7 +675,15 @@ def smoke(s):
         page.eval("(() => { const li = [...document.querySelectorAll('#folders li[role=treeitem]')].find(li => li.getAttribute('aria-label').split(',')[0].trim() === 'Receipts'); "
                   "const r = li.getBoundingClientRect(); li.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.x + 20, clientY: r.y + 5})); return true; })()")
         page.wait("a folder of yours has Move Folder To", "!!document.querySelector('#fm-move')", timeout=10)
-        page.eval("document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); true")  # a click elsewhere closes it
+        # Delete Folder asks, No the default (goframework R211): it has the
+        # focus, and Return on it keeps the folder
+        page_pick(page, "Delete Folder…")
+        page.wait("asked, No focused", "document.querySelector('#dlg-confirm')?.open === true && "
+                  "document.activeElement?.textContent === 'No' && document.activeElement.classList.contains('primary')", timeout=10)
+        page.shot("delete-folder-asked")
+        page.key("Enter")  # Return on the question
+        page.wait("still listed", "!document.querySelector('#dlg-confirm').open && "
+                  "[...document.querySelectorAll('#folders li')].some(li => li.textContent.includes('Receipts'))", timeout=10)
         page_folder(page, "Junk")
         page_select(page, "Fresh news")
         page.click("#r-tab-source")

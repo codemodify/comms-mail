@@ -490,5 +490,5 @@ func confirmRemoveAccount(from widget.Component, acct mailcore.Account, do func(
 			if yes && do != nil {
 				do()
 			}
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }

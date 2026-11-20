@@ -825,3 +825,21 @@ func TestThePickersStartInTheNamedDownloads(t *testing.T) {
 		}
 	}
 }
+
+// TestDestructiveQuestionsDefaultToNo: a question whose Yes loses something
+// has the safe answer as its default (goframework R211): Enter on it as it
+// opens keeps what it was about.
+func TestDestructiveQuestionsDefaultToNo(t *testing.T) {
+	u, cli, _, driver := newTestUI(t)
+	proj, ok, _ := cli.GetFolder(mailcore.FolderAdaProjects)
+	if !ok {
+		t.Fatal("no Projects folder")
+	}
+	on(t, driver, func() { u.deleteFolder(proj) })
+	wait(t, driver, shows(driver, "Delete folder?", "Keep it"))
+	driver.Press("enter")
+	wait(t, driver, func() bool { return !strings.Contains(driver.Screen(), "Delete folder?") })
+	if _, ok, _ := cli.GetFolder(mailcore.FolderAdaProjects); !ok {
+		t.Fatal("Enter on Delete folder? deleted it")
+	}
+}

@@ -161,7 +161,7 @@ func prefsFilters(a *ui.Application, win *ui.Window, cli *mailcore.Client) widge
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 	})
 	run := newButton("Run Now", func() {
 		n := 0

@@ -409,7 +409,7 @@ func (k *keysPage) removeButton(id, what string) *widgets.Button {
 				if yes {
 					k.work(b, func() error { return k.cli.RemoveKey(k.format, id, true) })
 				}
-			})
+			}, widgets.DefaultButton(widgets.ResultNo))
 	}
 	return b
 }

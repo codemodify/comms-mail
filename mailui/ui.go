@@ -2353,7 +2353,7 @@ func (s *session) emptyTrash() {
 				s.selected = nil
 				s.refreshAll()
 			})
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 // markFolderRead marks every message in a folder read, off the UI goroutine.
@@ -2394,7 +2394,7 @@ func (s *session) confirmDeleteFolder(f mailcore.Folder) {
 				s.refreshAll()
 				s.mark("Deleted " + f.Name)
 			})
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 // newFolder asks for a name and makes a top-level folder in the current

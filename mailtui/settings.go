@@ -291,7 +291,7 @@ func (s *settings) tagsTab() ui.Widget {
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(1))
 	})
 	return ui.Column(table, buttons(add, edit, remove))
 }
@@ -447,7 +447,7 @@ func (s *settings) filtersTab() ui.Widget {
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(1))
 	})
 	run := widgets.NewButton("Run Now", func() {
 		n := 0
@@ -1163,7 +1163,7 @@ func (u *UI) removeKey(format, id, what string, done func()) {
 				}
 				done()
 			})
-		})
+		}, widgets.DefaultButton(1))
 }
 
 // chooseFile asks for a file, from the home folder.
