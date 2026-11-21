@@ -3,7 +3,6 @@ package mailtui
 import (
 	"fmt"
 
-	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
 
 	"github.com/codemodify/comms-mail/mailcore"
@@ -76,7 +75,7 @@ func (u *UI) moveFolder(f mailcore.Folder, parent mailcore.FolderID) {
 }
 
 func (u *UI) deleteFolder(f mailcore.Folder) {
-	keepActionAccent(widgets.Confirm(u.app, "Delete folder?", fmt.Sprintf("Delete %q and its messages from the server? This cannot be undone.", f.Name),
+	widgets.Confirm(u.app, "Delete folder?", fmt.Sprintf("Delete %q and its messages from the server? This cannot be undone.", f.Name),
 		[]string{"Delete", "Keep it"}, func(i int) {
 			if i != 0 {
 				return
@@ -90,7 +89,7 @@ func (u *UI) deleteFolder(f mailcore.Folder) {
 				u.reloadAll()
 				u.say("Deleted " + f.Name)
 			})
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 }
 
 func (u *UI) compactFolder(f mailcore.Folder) {
@@ -117,7 +116,7 @@ func (u *UI) emptyTrash() {
 		u.say("Trash is empty")
 		return
 	}
-	keepActionAccent(widgets.Confirm(u.app, "Empty Trash?", fmt.Sprintf("Permanently delete %d messages? (demo store only)", len(list)),
+	widgets.Confirm(u.app, "Empty Trash?", fmt.Sprintf("Permanently delete %d messages? (demo store only)", len(list)),
 		[]string{"Yes", "No"}, func(i int) {
 			if i != 0 {
 				u.say("Kept trash")
@@ -137,7 +136,7 @@ func (u *UI) emptyTrash() {
 				u.picked = nil
 				u.reloadAll()
 			})
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 }
 
 // removeCurrentAccount is Remove Account…: the account acted on.
@@ -182,35 +181,4 @@ func (u *UI) addVIP() {
 		return
 	}
 	u.say("VIP: " + v.Address)
-}
-
-// keepActionAccent draws a destructive question's action (its first
-// button) as the dialog's main action while the safe answer (its second)
-// stays the default, focused and pressed by Enter (the owner, 2026-11-20:
-// "Delete keeps its accent colour"; goframework R211):
-// terminal-ui-widgets' DefaultButton(1) makes the safe one primary too
-// (dialog.go, Confirm), so the faces are set back here.
-func keepActionAccent(d *widgets.Dialog) *widgets.Dialog {
-	var buttons []*widgets.Button
-	var walk func(w ui.Widget)
-	walk = func(w ui.Widget) {
-		if b, ok := w.(*widgets.Button); ok {
-			buttons = append(buttons, b)
-		}
-		if parent, ok := w.(interface{ Children() []ui.Widget }); ok {
-			for _, child := range parent.Children() {
-				walk(child)
-			}
-		}
-	}
-	if d != nil {
-		walk(d)
-	}
-	if len(buttons) >= 2 {
-		buttons[0].SetPrimary(true)
-		buttons[0].SetDefault(false)
-		buttons[1].SetPrimary(false)
-		buttons[1].SetDefault(true)
-	}
-	return d
 }

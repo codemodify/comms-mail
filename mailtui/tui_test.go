@@ -847,7 +847,7 @@ func TestDestructiveQuestionsDefaultToNo(t *testing.T) {
 	// default (the owner, 2026-11-20)
 	var buttons []*widgets.Button
 	on(t, driver, func() {
-		d := keepActionAccent(widgets.Confirm(u.app, "Delete folder?", "Delete it?", []string{"Delete", "Keep it"}, func(int) {}, widgets.DefaultButton(1)))
+		d := widgets.Confirm(u.app, "Delete folder?", "Delete it?", []string{"Delete", "Keep it"}, func(int) {}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 		var walk func(w ui.Widget)
 		walk = func(w ui.Widget) {
 			if b, ok := w.(*widgets.Button); ok {

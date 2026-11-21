@@ -282,7 +282,7 @@ func (s *settings) tagsTab() ui.Widget {
 			u.warn("Tags", t.Name+" is a system tag and cannot be removed.")
 			return
 		}
-		keepActionAccent(widgets.Confirm(u.app, "Remove tag", "Remove "+t.Name+"?", []string{"Yes", "No"}, func(i int) {
+		widgets.Confirm(u.app, "Remove tag", "Remove "+t.Name+"?", []string{"Yes", "No"}, func(i int) {
 			if i != 0 {
 				return
 			}
@@ -291,7 +291,7 @@ func (s *settings) tagsTab() ui.Widget {
 				return
 			}
 			refresh()
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 	})
 	return ui.Column(table, buttons(add, edit, remove))
 }
@@ -438,7 +438,7 @@ func (s *settings) filtersTab() ui.Widget {
 		if !ok {
 			return
 		}
-		keepActionAccent(widgets.Confirm(u.app, "Delete rule", "Delete “"+r.Name+"”?", []string{"Yes", "No"}, func(i int) {
+		widgets.Confirm(u.app, "Delete rule", "Delete “"+r.Name+"”?", []string{"Yes", "No"}, func(i int) {
 			if i != 0 {
 				return
 			}
@@ -447,7 +447,7 @@ func (s *settings) filtersTab() ui.Widget {
 				return
 			}
 			refresh()
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 	})
 	run := widgets.NewButton("Run Now", func() {
 		n := 0
@@ -1152,7 +1152,7 @@ func (u *UI) saveBackup(data []byte, name string) {
 
 // removeKey forgets one of your keys, once asked.
 func (u *UI) removeKey(format, id, what string, done func()) {
-	keepActionAccent(widgets.Confirm(u.app, "Remove "+what+"?", "Its private half is deleted. Mail encrypted to it can no longer be opened, unless you have a backup.",
+	widgets.Confirm(u.app, "Remove "+what+"?", "Its private half is deleted. Mail encrypted to it can no longer be opened, unless you have a backup.",
 		[]string{"Yes", "No"}, func(i int) {
 			if i != 0 {
 				return
@@ -1163,7 +1163,7 @@ func (u *UI) removeKey(format, id, what string, done func()) {
 				}
 				done()
 			})
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 }
 
 // chooseFile asks for a file, from the home folder.

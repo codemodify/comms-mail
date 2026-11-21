@@ -27,7 +27,7 @@ func (u *UI) editAccount(a mailcore.Account) {
 }
 
 func (u *UI) removeAccount(a mailcore.Account) {
-	keepActionAccent(widgets.Confirm(u.app, "Remove "+accountTitle(a),
+	widgets.Confirm(u.app, "Remove "+accountTitle(a),
 		"comms-mail forgets this account and the mail it keeps of it. The mail on the server stays.",
 		[]string{"Remove", "Keep it"}, func(i int) {
 			if i != 0 {
@@ -42,7 +42,7 @@ func (u *UI) removeAccount(a mailcore.Account) {
 			if u.afterAccounts != nil {
 				u.afterAccounts()
 			}
-		}, widgets.DefaultButton(1)))
+		}, widgets.PrimaryButton(0), widgets.DefaultButton(1))
 }
 
 // accountForm adds an account (base nil) or edits base: the hosts are
