@@ -1433,3 +1433,9 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   went; the TUI's keepActionAccent stays until R363. Seen in the gate's
   gui-empty-trash-asked (Yes accented, No with its ring); pretry.py
   comms-mail PASS (gate18).
+- **R363 (de4088f):** the TUI's destructive questions take
+  terminal-ui-widgets' PrimaryButton(0) and DefaultButton(1);
+  keepActionAccent went. **R368:** the file pickers' "Replace it?" opens
+  on No now; no test or gate step of ours answers it with Return alone
+  (mailui's TestSave... presses Yes/No by name). pretry.py comms-mail
+  PASS, desk and w11 (gate19).
