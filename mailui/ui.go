@@ -2330,7 +2330,7 @@ func (s *session) emptyTrash() {
 		s.mark("Trash is empty")
 		return
 	}
-	confirmLoss(s.win.Content(), "Empty Trash?",
+	widgets.Confirm(s.win.Content(), "Empty Trash?",
 		fmt.Sprintf("Permanently delete %d messages? (demo store only)", len(list)),
 		func(yes bool) {
 			if !yes {
@@ -2353,7 +2353,7 @@ func (s *session) emptyTrash() {
 				s.selected = nil
 				s.refreshAll()
 			})
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 // markFolderRead marks every message in a folder read, off the UI goroutine.
@@ -2373,7 +2373,7 @@ func (s *session) markFolderRead(id mailcore.FolderID) {
 
 // confirmDeleteFolder asks before deleting a user folder and its messages.
 func (s *session) confirmDeleteFolder(f mailcore.Folder) {
-	confirmLoss(s.win.Content(), "Delete folder?",
+	widgets.Confirm(s.win.Content(), "Delete folder?",
 		fmt.Sprintf("Delete %q and its messages from the server? This cannot be undone.", f.Name),
 		func(yes bool) {
 			if !yes {
@@ -2394,7 +2394,7 @@ func (s *session) confirmDeleteFolder(f mailcore.Folder) {
 				s.refreshAll()
 				s.mark("Deleted " + f.Name)
 			})
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 }
 
 // newFolder asks for a name and makes a top-level folder in the current

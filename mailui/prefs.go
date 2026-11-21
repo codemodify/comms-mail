@@ -250,7 +250,7 @@ func prefsTags(a *ui.Application, win *ui.Window, cli *mailcore.Client, onChange
 			widgets.Warn(win.Content(), "Tags", t.Name+" is a system tag and cannot be removed.", nil)
 			return
 		}
-		confirmLoss(win.Content(), "Remove tag", "Remove "+t.Name+"?", func(yes bool) {
+		widgets.Confirm(win.Content(), "Remove tag", "Remove "+t.Name+"?", func(yes bool) {
 			if !yes {
 				return
 			}
@@ -259,7 +259,7 @@ func prefsTags(a *ui.Application, win *ui.Window, cli *mailcore.Client, onChange
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 	})
 	syncRemove()
 	col := widgets.NewColumn(table, foldRow(add, edit, remove)).WithGap(8)

@@ -403,13 +403,13 @@ func (k *keysPage) removeButton(id, what string) *widgets.Button {
 	b := newButton("Remove…", nil)
 	b.Icon = style.IconTrash
 	b.OnClick = func() {
-		confirmLoss(k.from, "Remove "+what+"?",
+		widgets.Confirm(k.from, "Remove "+what+"?",
 			"Its private half is deleted. Mail encrypted to it can no longer be opened, unless you have a backup.",
 			func(yes bool) {
 				if yes {
 					k.work(b, func() error { return k.cli.RemoveKey(k.format, id, true) })
 				}
-			})
+			}, widgets.DefaultButton(widgets.ResultNo))
 	}
 	return b
 }

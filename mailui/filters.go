@@ -152,7 +152,7 @@ func prefsFilters(a *ui.Application, win *ui.Window, cli *mailcore.Client) widge
 		if !ok {
 			return
 		}
-		confirmLoss(win.Content(), "Delete rule", "Delete “"+r.Name+"”?", func(yes bool) {
+		widgets.Confirm(win.Content(), "Delete rule", "Delete “"+r.Name+"”?", func(yes bool) {
 			if !yes {
 				return
 			}
@@ -161,7 +161,7 @@ func prefsFilters(a *ui.Application, win *ui.Window, cli *mailcore.Client) widge
 				return
 			}
 			refresh()
-		})
+		}, widgets.DefaultButton(widgets.ResultNo))
 	})
 	run := newButton("Run Now", func() {
 		n := 0
