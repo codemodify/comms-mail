@@ -20,6 +20,25 @@ ACCOUNT = {"id": "ada", "name": "Ada Lovelace", "address": "ada@example.org",
            "smtp": {"host": "127.0.0.1:47587", "user": "ada", "tlsMode": "starttls"}}
 
 
+
+def frame_checks(s, gui, window, what, owned=True):
+    """A window owned by the main one, without a title bar of its own
+    (goframework R370): one caption (the owner's frame) and no Windows
+    system menu in its UI Automation tree; noted with its frame. A window
+    of its own (owned=False: Settings) keeps Windows' frame, its icon left
+    out (R364) and its system menu still there for Alt+Space: noted."""
+    index = next(i for i, w in enumerate(gui.windows()) if w["id"] == window["id"])
+    mine = [n for n in gui.dump(what) if n["path"][0] == index]
+    bars = [n["name"] for n in mine if n["role"] == "titlebar"]
+    s.note(f"gui: {what}: {window['caption']!r} at {window['frame']}, its title bars {bars}")
+    menus = [(n["role"], n["name"]) for n in mine if n["role"] in ("menubar", "menuitem") and n["name"].startswith("System")]
+    if owned:
+        s.check(not menus, f"{what}: no system menu", menus)
+    else:
+        s.note(f"gui: {what}: a window of its own (no owner): Windows' frame, its system menu {menus}")
+    s.check(len(bars) <= 1, f"{what}: one caption", bars)
+    gui.fits(what)
+
 def smoke(s):
     ada = s.home("ada")
     config = rf"{ada.folder}\.config\comms-mail\mail.json"
@@ -77,6 +96,7 @@ def smoke(s):
     with s.step("GUI: Settings › Accounts: Remove asks, No focused; Enter keeps the account", timeout=90):
         w = ask()
         gui.shot("remove-asked", window="all")
+        frame_checks(s, gui, w, "settings", owned=False)
         gui.key("Return", window=w)
         kept("Enter")
     with s.step("GUI: Remove again: No shows its focus as the question opens (the Tab-diff: its pixels change when "
