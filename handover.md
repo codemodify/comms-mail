@@ -1428,3 +1428,8 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   framework's DefaultButton moves the accent to the default
   (desktop-ui-widgets messagebox.go actionButtons; terminal-ui-widgets
   Confirm): workaround kept, a framework row asked.
+- **R359 (decd598):** desktop-ui-widgets 0a6a569 keeps the accepting
+  button Primary with Default = No: the GUI's workaround (confirm.go)
+  went; the TUI's keepActionAccent stays until R363. Seen in the gate's
+  gui-empty-trash-asked (Yes accented, No with its ring); pretry.py
+  comms-mail PASS (gate18).
