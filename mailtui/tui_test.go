@@ -629,7 +629,7 @@ func TestSaveAllAndTheBackupAreTheWindows(t *testing.T) {
 	// There already: asked, then replaced.
 	backup([]byte("newer key"))
 	wait(t, driver, shows(driver, "key-backup.asc is there already. Replace it?"))
-	driver.Press("enter")
+	driver.Press("shift+tab", "enter") // No is the default (goframework R368): Yes chosen
 	wait(t, driver, func() bool { got, _ := os.ReadFile(path); return string(got) == "newer key" })
 }
 
@@ -779,7 +779,7 @@ func TestSaveAsAndPrintAreTheSaveDialog(t *testing.T) {
 	wait(t, driver, shows(driver, "Save message as"))
 	typeName("kept.eml")
 	wait(t, driver, shows(driver, "kept.eml is there already. Replace it?"))
-	driver.Press("enter")
+	driver.Press("shift+tab", "enter") // No is the default (goframework R368): Yes chosen
 	saved(filepath.Join(downloads, "kept.eml"), m.Subject)
 	// a full path typed
 	elsewhere := filepath.Join(home, "elsewhere")
