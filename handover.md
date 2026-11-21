@@ -1439,3 +1439,10 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   on No now; no test or gate step of ours answers it with Return alone
   (mailui's TestSave... presses Yes/No by name). pretry.py comms-mail
   PASS, desk and w11 (gate19).
+- **R370 (2026-11-21):** no owned dialog window without a title bar in
+  the GUI at its sizes: Settings and the other windows are windows of
+  their own (no owner), so Windows' frame (R364: no icon; UI Automation
+  still lists the system menu, for Alt+Space); the file chooser is an
+  overlay where it fits. The w11 smoke notes Settings' frame. R368: the
+  TUI tests that answered "Replace it?" with Enter now choose Yes
+  (Shift+Tab, Enter). pretry.py comms-mail PASS, desk and w11 (gate26).
