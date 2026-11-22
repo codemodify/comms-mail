@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/codemodify/comms-mail/mailcore"
@@ -34,12 +33,13 @@ var (
 	openManager = manage.Open
 	system      = manage.System
 	running     = daemonAnswers
+	// supportsIn tells what the system's manager does for a scope
+	// (manage.SupportsIn, R173; the system's name is the tests')
+	supportsIn = func(_ string, scope spec.Scope, feature spec.Feature) bool { return manage.SupportsIn(scope, feature) }
 )
 
 // userService is the user service that runs the program at exe at every
-// login, restarted 5 s after a failure, but not after ending because
-// another comms-maild answers on the socket (exit 3, ensure.ExitAnother:
-// restarting would only meet it again).
+// login, restarted 5 s after a failure (serviceOn says whether it can be).
 func userService(exe string) spec.Service {
 	return spec.Service{
 		Name:            mailcore.DaemonName,
@@ -50,23 +50,26 @@ func userService(exe string) spec.Service {
 		StartAtBoot:     true, // at login, for the user's scope
 		Restart:         spec.RestartOnFailure,
 		RestartDelaySec: 5,
-		Extras: map[string]map[string][]string{
-			"systemd": {"Service.RestartPreventExitStatus": {strconv.Itoa(ensure.ExitAnother)}},
-		},
 	}
 }
 
-// serviceOn is userService for the service manager named system (manage's
-// System: "systemd", "launchd", ...).
+// serviceOn is userService as the service manager named system (manage's
+// System: "systemd", "launchd", ...) can run it, asked of the manager
+// before anything is made (manage.SupportsIn, R173, R183): restarted
+// after a failure but not after ending because another comms-maild
+// answers on the socket (exit 3, ensure.ExitAnother: restarting would
+// only meet it again: RestartPreventExitStatus) where the manager can say
+// both; not restarted at all where it restarts nothing for a user's
+// service (the Windows Run key, cron's @reboot) or cannot tell exit 3 from
+// a failure (launchd's KeepAlive: it would restart into the clash).
 func serviceOn(system, exe string) spec.Service {
 	service := userService(exe)
-	if system == "launchd" {
-		// workaround (app-requests: exit statuses that prevent a restart,
-		// 2026-11-13): spec.Service has no portable RestartPreventExitStatus,
-		// and launchd's KeepAlive cannot tell exit 3 from a failure (it would
-		// restart into the clash every RestartDelaySec), so the launchd
-		// agent is not restarted at all.
+	switch {
+	case !supportsIn(system, spec.ScopeUser, spec.FeatureRestartOnFailure),
+		!supportsIn(system, spec.ScopeUser, spec.FeatureRestartPreventExitStatus):
 		service.Restart, service.RestartDelaySec = spec.RestartNever, 0
+	default:
+		service.RestartPreventExitStatus = []int{ensure.ExitAnother}
 	}
 	return service
 }
@@ -81,14 +84,6 @@ func installService(exe string) (string, error) {
 	name, _ := system()
 	wanted := serviceOn(name, exe)
 	manager, err := newManager(wanted)
-	if errors.Is(err, spec.ErrUnsupported) && wanted.Restart != spec.RestartNever {
-		// workaround (R173): a manager whose user services are not
-		// restarted (the Windows Run key) refuses Restart, and manage's
-		// Supports does not tell the scopes apart; one that starts at login
-		// all the same
-		wanted.Restart, wanted.RestartDelaySec = spec.RestartNever, 0
-		manager, err = newManager(wanted)
-	}
 	if err != nil {
 		return "", fmt.Errorf("a user service: %w", err)
 	}

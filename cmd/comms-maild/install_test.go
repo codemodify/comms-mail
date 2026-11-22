@@ -36,14 +36,38 @@ func (thisRef fakeManager) Uninstall() error {
 }
 func (thisRef fakeManager) Path() (string, error) { return thisRef.path, nil }
 
-// standIn replaces the service managers, the system's name and the
-// daemon's check for the test, and puts them back at its end.
+// standIn replaces the service managers, the system's name, what its
+// manager does for a user's service and the daemon's check for the test,
+// and puts them back at its end.
 func standIn(t *testing.T, systemName string, answering bool, newer func(spec.Service) (spec.Manager, error), opener func(string, spec.Scope) (spec.Manager, error)) {
 	oldNew, oldOpen, oldSystem, oldRunning := newManager, openManager, system, running
 	t.Cleanup(func() { newManager, openManager, system, running = oldNew, oldOpen, oldSystem, oldRunning })
 	newManager, openManager = newer, opener
 	system = func() (string, error) { return systemName, nil }
 	running = func() bool { return answering }
+	userFeatures(t)
+}
+
+// userFeatures stands in for manage.SupportsIn as each system's manager
+// answers for a user's service (R173, R183): systemd restarts on failure
+// and keeps exit 3 from restarting; launchd restarts but cannot tell exit
+// 3 apart; the Windows Run key and cron's @reboot (the BSDs, OpenRC, SysV)
+// restart nothing.
+func userFeatures(t *testing.T) {
+	old := supportsIn
+	t.Cleanup(func() { supportsIn = old })
+	supportsIn = func(system string, scope spec.Scope, feature spec.Feature) bool {
+		if scope != spec.ScopeUser {
+			t.Errorf("asked of scope %v", scope)
+		}
+		switch system {
+		case "systemd":
+			return feature == spec.FeatureRestartOnFailure || feature == spec.FeatureRestartPreventExitStatus
+		case "launchd":
+			return feature == spec.FeatureRestartOnFailure
+		}
+		return false
+	}
 }
 
 // install makes the user service the front ends' ensure starts
@@ -74,7 +98,7 @@ func TestInstallService(t *testing.T) {
 	made0 := made[0]
 	if made0.Name != "comms-maild" || made0.Executable != "/opt/comms mail/comms-maild" || made0.Scope != spec.ScopeUser ||
 		!made0.StartAtBoot || made0.Restart != spec.RestartOnFailure || made0.RestartDelaySec != 5 ||
-		made0.Extras["systemd"]["Service.RestartPreventExitStatus"][0] != "3" {
+		len(made0.RestartPreventExitStatus) != 1 || made0.RestartPreventExitStatus[0] != 3 || len(made0.Extras) != 0 {
 		t.Fatalf("the service: %+v", made0)
 	}
 	if strings.Join(calls, "|") != "install|start" || msg != "Installed "+unit+"; comms-maild starts at every login. Started it now." {
@@ -106,8 +130,9 @@ func TestInstallServiceWithADaemonRunning(t *testing.T) {
 	}
 }
 
-// A manager whose user services are not restarted (the Windows Run key
-// refuses Restart: R173) gets one without: it starts at login all the same.
+// A manager whose user services are not restarted (the Windows Run key:
+// R173) is asked for one without, as SupportsIn tells before anything is
+// made: it starts at login all the same, and nothing is tried twice.
 func TestInstallServiceWithoutRestarts(t *testing.T) {
 	var calls []string
 	var made []spec.Service
@@ -123,7 +148,7 @@ func TestInstallServiceWithoutRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := made[len(made)-1]
-	if len(made) != 2 || last.Restart != spec.RestartNever || last.RestartDelaySec != 0 || !last.StartAtBoot || strings.Join(calls, "|") != "install|start" {
+	if len(made) != 1 || last.Restart != spec.RestartNever || last.RestartDelaySec != 0 || !last.StartAtBoot || strings.Join(calls, "|") != "install|start" {
 		t.Fatalf("made %+v, calls %q", made, calls)
 	}
 	// no file to name: the service and the manager
@@ -156,9 +181,10 @@ func TestTheServiceOnLaunchd(t *testing.T) {
 	if len(made) != 1 || made[0].Restart != spec.RestartNever || made[0].RestartDelaySec != 0 || !made[0].StartAtBoot {
 		t.Fatalf("made %+v", made)
 	}
-	for _, name := range []string{"systemd", "openrc", "sysv", "windows", "freebsd", ""} {
-		if service := serviceOn(name, "/usr/bin/comms-maild"); service.Restart != spec.RestartOnFailure {
-			t.Errorf("%q: Restart %v", name, service.Restart)
+	for name, restarts := range map[string]bool{"systemd": true, "openrc": false, "sysv": false, "windows": false, "freebsd": false, "": false} {
+		service := serviceOn(name, "/usr/bin/comms-maild")
+		if (service.Restart == spec.RestartOnFailure) != restarts || restarts != (len(service.RestartPreventExitStatus) == 1) {
+			t.Errorf("%q: Restart %v, prevented by %v", name, service.Restart, service.RestartPreventExitStatus)
 		}
 	}
 
@@ -195,6 +221,7 @@ func TestTheSystemdUnit(t *testing.T) {
 	if ensure.ExitAnother != 3 {
 		t.Fatalf("ensure.ExitAnother is %d", ensure.ExitAnother)
 	}
+	userFeatures(t)
 	manager, err := systemd.New(serviceOn("systemd", "/opt/comms mail/comms-maild"))
 	if err != nil {
 		t.Fatal(err)
