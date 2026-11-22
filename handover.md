@@ -1452,3 +1452,13 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   own changed by GoFramework UI and Code. Its tests pass as they are and
   again with the bundled faces alone (GOFRAMEWORK_DESKTOP_UI_SYSTEM_FONTS=0
   in the env -i).
+
+## comms-maild install on SupportsIn (goframework R173, R183; 2026-11-22)
+- **5e52ea0:** the user service is asked as the system's manager can run
+  it, told by manage.SupportsIn(ScopeUser) before anything is made:
+  restarted after a failure but not after exit 3
+  (RestartPreventExitStatus []int{ensure.ExitAnother}) where both are
+  supported (systemd); not restarted where the manager restarts nothing
+  for a user (the Windows Run key, cron's @reboot) or cannot tell exit 3
+  apart (launchd). systemd's Extras, the launchd case and the retry after
+  ErrUnsupported went.
