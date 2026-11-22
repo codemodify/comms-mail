@@ -1,0 +1,35 @@
+{
+  "kind": "appkatalog/source",
+  "schema": 1,
+  "app": "codemodify.net/comms-mail",
+  "publisher": {"name": {"en": "codemodify"}, "url": "https://codemodify.net"},
+  "title": {"en": "Mail"},
+  "summary": {"en": "A mail client: IMAP, POP3 and SMTP, OAuth for Google and Microsoft, offline cache"},
+  "description": {"en": "A desktop mail client: folder tree, thread list and message preview over IMAP or POP3 for receiving and SMTP for sending, with OAuth for Google and Microsoft accounts and an on-disk cache, so the mailbox is there when the network is not.\n\nTags, filters, identities, smart folders, VIP senders, categories, the outbox and search. A message's HTML shows in a sandbox that runs nothing and loads nothing until you ask.\n\nA daemon owns the mail and syncs it; the window, the terminal UI (keyboard first) and the web page all show the same mailbox and may be open at once."},
+  "tags": ["mail", "email", "imap", "smtp"],
+  "license": {"spdx": "LicenseRef-The-Free-License", "url": "https://licenseplanet.net/the-free-license"},
+  "links": {"source": "https://github.com/codemodify/comms-mail"},
+  "channels": ["stable"],
+  "platforms": ["linux/amd64"],
+  "dist": "dist/{os}-{arch}",
+  "format": {"*": "tar.xz"},
+  "commands": [
+    {"name": "comms-mail", "main": true, "path": {"linux": "bin/comms-mail"},
+     "menu": {"title": {"en": "Mail"}, "comment": {"en": "Read and write mail"}, "icon": "icon", "categories": ["Network", "Email"]}},
+    {"name": "comms-mail-tui", "path": {"linux": "bin/comms-mail-tui"},
+     "menu": {"title": {"en": "Mail (terminal)"}, "comment": {"en": "Read and write mail in a terminal"}, "icon": "icon", "terminal": true, "categories": ["Network", "Email"]}},
+    {"name": "comms-mail-wui", "path": {"linux": "bin/comms-mail-wui"}},
+    {"name": "comms-maild", "path": {"linux": "bin/comms-maild"}}
+  ],
+  "media": {
+    "icon": "art/appkatalog/icon.png",
+    "screenshots": [
+      {"file": "art/appkatalog/screenshots/1-reading.png", "caption": {"en": "Folders, the threads and a message"}},
+      {"file": "art/appkatalog/screenshots/2-writing.png", "caption": {"en": "Writing a message"}},
+      {"file": "art/appkatalog/screenshots/3-terminal.png", "caption": {"en": "Reading in a terminal"}},
+      {"file": "art/appkatalog/screenshots/4-web.png", "caption": {"en": "The same mailbox in the browser"}}
+    ]
+  },
+  "permissions": ["network", "files-home", "notifications"],
+  "data": {"*": ["{home}/.config/comms-mail", "{home}/.data/comms-mail"]}
+}
