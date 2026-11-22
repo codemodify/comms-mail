@@ -1446,3 +1446,9 @@ The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-
   overlay where it fits. The w11 smoke notes Settings' frame. R368: the
   TUI tests that answered "Replace it?" with Enter now choose Yes
   (Shift+Tab, Enter). pretry.py comms-mail PASS, desk and w11 (gate26).
+
+## R179: the faces (the owner's "Yes, re-record", 2026-11-21)
+- Nothing of this app's to re-record: no golden or test screenshot of its
+  own changed by GoFramework UI and Code. Its tests pass as they are and
+  again with the bundled faces alone (GOFRAMEWORK_DESKTOP_UI_SYSTEM_FONTS=0
+  in the env -i).
