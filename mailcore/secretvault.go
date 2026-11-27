@@ -91,20 +91,27 @@ func svCode(err error) int {
 // documents for other programs (its docs/clients.md, svrpc.DefaultSocket):
 // $SECRETVAULT_SOCK; else secretvaultd.sock in secretvault's runtime
 // folder, goframework's UserPlaces("secretvault").Runtime; on Windows
-// %LOCALAPPDATA%\secretvault\run\secretvaultd.sock. No copy of
+// %LOCALAPPDATA%\secretvault\run\secretvaultd.sock; either folder where
+// the path fits a socket's, else vfs-source-disk's SocketFolder's. No copy of
 // secretvault's code: the framework's places rule, which both follow.
 func svSocket() string {
 	if p := os.Getenv("SECRETVAULT_SOCK"); p != "" {
 		return p
 	}
-	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("LOCALAPPDATA"), "secretvault", "run", "secretvaultd.sock")
+	folder := filepath.Join(os.Getenv("LOCALAPPDATA"), "secretvault", "run")
+	if runtime.GOOS != "windows" {
+		places, err := disk.UserPlaces("secretvault")
+		if err != nil {
+			return ""
+		}
+		folder = places.Runtime
 	}
-	places, err := disk.UserPlaces("secretvault")
-	if err != nil {
-		return ""
+	// where the path fits a socket's, else the short folder of the user's
+	// that secretvaultd takes (disk.SocketFolder, R411)
+	if short, err := disk.SocketFolder(folder, len("secretvaultd.sock")); err == nil {
+		folder = short
 	}
-	return filepath.Join(places.Runtime, "secretvaultd.sock")
+	return filepath.Join(folder, "secretvaultd.sock")
 }
 
 // The shapes comms-mail sends and reads (secretvault's svrpc/methods.go).

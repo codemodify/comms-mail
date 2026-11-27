@@ -28,13 +28,21 @@ const (
 // (vfs-source-disk's UserPlaces Runtime: $XDG_RUNTIME_DIR/comms-mail, else
 // a per-uid folder in the temp folder), its token and the web UI's key
 // beside it (RuntimeFile), never at the top of $XDG_RUNTIME_DIR (the
-// owner, 2026-11-26).
+// owner, 2026-11-26); where its path would not fit a socket's, a short
+// folder of the user's (disk.SocketFolder).
 func DefaultSocket() string {
 	if p := os.Getenv(EnvSock); p != "" {
 		return p
 	}
 	if places, err := disk.UserPlaces(PlacesName); err == nil {
-		return filepath.Join(places.Runtime, "comms-maild.sock")
+		// a folder where the socket's whole path fits (vfs-source-disk's
+		// SocketFolder, R411: Windows' %TEMP% and macOS' $TMPDIR may be
+		// too deep), the same for the daemon and every front end
+		folder, err := disk.SocketFolder(places.Runtime, len("comms-maild.sock"))
+		if err != nil {
+			folder = places.Runtime // listening there says why
+		}
+		return filepath.Join(folder, "comms-maild.sock")
 	}
 	return filepath.Join(os.TempDir(), "comms-mail-"+strconv.Itoa(os.Getuid()), "comms-maild.sock")
 }
