@@ -458,7 +458,7 @@ func accountFormOn(a *ui.Application, win *ui.Window, cli *mailcore.Client, base
 	signIn := foldRow(google, ms)
 	box := widgets.NewButtonBox().AddButton(cancel, widgets.RoleReject).AddButton(save, widgets.RoleAccept)
 	tools := widgets.NewPad(8, widgets.NewColumn(signIn, foldRow(find, device, test), box).WithGap(8))
-	chrome := widgets.NewTitleBar(title, "IMAP or POP3 · Test connection · typed password or OAuth · mail.json 0600")
+	chrome := widgets.NewTitleBar(title, "IMAP or POP3 · Test connection · typed password or OAuth")
 	scroll := widgets.NewScrollView(widgets.NewPad(12, form))
 	root := widgets.NewColumn(chrome, scroll, tools, status).WithGap(0)
 	root.AddFlex(scroll, 1)

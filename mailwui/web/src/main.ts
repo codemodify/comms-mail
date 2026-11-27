@@ -2924,7 +2924,7 @@ function passwordKeptNote(st: SecretsStatus): string {
 		case "plain": return "Its password is in a plain file, not encrypted: anyone who can read your files can read it.";
 	}
 	if (!st.supported) return "Its password is kept for this run only.";
-	return "Its password is in mail.json, readable: no place for passwords is chosen yet.";
+	return "Its password is in a plain file, readable: no place for passwords is chosen yet.";
 }
 
 // --- Import (the window's Import window) -----------------------------------------

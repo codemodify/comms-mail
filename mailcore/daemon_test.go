@@ -90,7 +90,7 @@ func TestEnsureDaemonAsks(t *testing.T) {
 	}
 	o := asked[0]
 	if o.Name != "comms-maild" || o.Address != custom || o.Service != nil || o.Lock != custom+".start.lock" ||
-		len(o.Env) != 1 || o.Env[0] != EnvSock+"="+custom || o.Output != filepath.Join(DataDir(), "logs", "comms-maild.out") {
+		len(o.Env) != 1 || o.Env[0] != EnvSock+"="+custom || o.Output != filepath.Join(DataDir(), "comms-maild.out") {
 		t.Fatalf("%+v", o)
 	}
 	t.Setenv(EnvSock, filepath.Join(t.TempDir(), "d.sock"))

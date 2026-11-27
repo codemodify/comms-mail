@@ -26,7 +26,7 @@ func PasswordKeptNote(st SecretsStatus) string {
 	if !st.Supported {
 		return "Its password is kept for this run only."
 	}
-	return "Its password is in mail.json, readable: no place for passwords is chosen yet."
+	return "Its password is in a plain file, readable: no place for passwords is chosen yet."
 }
 
 // ProbeFailure is a failed Test connection: the form's server (or, with

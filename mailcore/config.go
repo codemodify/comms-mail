@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	disk "goframework.io/vfs-source-disk"
@@ -89,7 +90,8 @@ func (a AccountConfig) Incoming() ServerConfig {
 
 // ServerConfig is a host + how to get the password.
 //
-//	"password" is stored in mail.json (mode 0600) — temporary plaintext
+//	"password" a password typed here by hand: the next save moves it to
+//	           D/secrets/passwords.json (0600), mail.json keeps none
 //	"passEnv": "COMMS_MAIL_PASS"  reads os.Getenv when password is empty
 //	"user" may differ from the From address
 //
@@ -174,15 +176,31 @@ func DataDir() string {
 	return filepath.Join(os.TempDir(), "comms-mail-data")
 }
 
-// SaveConfig writes mail.json with mode 0600 (owner-only). Inline
-// passwords are written as-is until a secret store exists.
+// SaveConfig writes mail.json with mode 0600 (owner-only). The passwords
+// cfg holds (the plain store's, and those from before a store was chosen)
+// are not written into it: they go to D/secrets/passwords.json, 0600
+// (plainPasswordsPath), which LoadConfig reads them from, so that
+// ~/.config holds no secret (the owner, 2026-11-26). That file is written
+// first, holding exactly cfg's passwords (removed when cfg has none), then
+// mail.json.
 func SaveConfig(cfg MailConfig) error {
+	cfg.Accounts = slices.Clone(cfg.Accounts) // the caller's keep their passwords
+	passwords := map[string]string{}
 	for i := range cfg.Accounts {
 		a, err := SanitizeAccountConfig(cfg.Accounts[i])
 		if err != nil {
 			return err
 		}
+		for _, which := range []string{"imap", "pop", "smtp"} {
+			if sc := serverOf(&a, which); sc.Pass != "" {
+				passwords[plainPasswordName(a, which)] = sc.Pass
+				sc.Pass = ""
+			}
+		}
 		cfg.Accounts[i] = a
+	}
+	if err := writePlainPasswords(passwords); err != nil {
+		return err
 	}
 	path := ConfigPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -428,7 +446,67 @@ func LoadConfig() (MailConfig, error) {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return MailConfig{}, fmt.Errorf("mail config %s: %w", path, err)
 	}
+	// The passwords kept apart (SaveConfig): a password typed into
+	// mail.json by hand is taken over them, and moves there at the next
+	// save.
+	passwords, err := readPlainPasswords()
+	if err != nil {
+		return cfg, err
+	}
+	for i := range cfg.Accounts {
+		a := &cfg.Accounts[i]
+		for _, which := range []string{"imap", "pop", "smtp"} {
+			if sc := serverOf(a, which); sc.Pass == "" {
+				sc.Pass = passwords[plainPasswordName(*a, which)]
+			}
+		}
+	}
 	return cfg, nil
+}
+
+// plainPasswordName is a server's password's name in passwords.json: its
+// account's id as SaveConfig writes it (SanitizeAccountConfig's), so that
+// the name read is the name written.
+func plainPasswordName(a AccountConfig, which string) string {
+	return passSecret(safeID(accountKeyID(a)), which)
+}
+
+// plainPasswordsPath is the plain file of the account passwords,
+// D/secrets/passwords.json (0600): their names are passSecret's.
+func plainPasswordsPath() string { return filepath.Join(SecretsDir(), "passwords.json") }
+
+func readPlainPasswords() (map[string]string, error) {
+	out := map[string]string{}
+	b, err := os.ReadFile(plainPasswordsPath())
+	if os.IsNotExist(err) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("%s: %w", plainPasswordsPath(), err)
+	}
+	return out, nil
+}
+
+// writePlainPasswords writes the passwords' file, 0600 in a 0700 folder,
+// or removes it when there are none.
+func writePlainPasswords(m map[string]string) error {
+	if len(m) == 0 {
+		if err := os.Remove(plainPasswordsPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(SecretsDir(), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(plainPasswordsPath(), b, 0o600)
 }
 
 // ConfigFromEnv builds a single-account config from COMMS_MAIL_* (no file).

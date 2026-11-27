@@ -17,6 +17,10 @@ app's rows in goframework's ledger (app-requests.md). The suite's rules are in
 > there (../CLAUDE.md, "The loop"). Read every "log a gap in
 > goframework-gaps.md" below that way.
 
+## 2026-11-26: the suite's one layout
+
+- The suite's one layout (the owner, 2026-11-26), mailcore.MigrateLayout at comms-maild's start: the logs from D/logs/ to D/comms-maild.log (.log.1, .out beside it); keys.json and oauth-tokens.json from ~/.config to D/secrets/; the plain store's (and the not-chosen-yet) passwords out of mail.json into D/secrets/passwords.json, 0600 (SaveConfig writes them there, LoadConfig reads them back; mail.json keeps the store choice and the accounts, by which each password is named); the socket in R(comms-mail), not the top of $XDG_RUNTIME_DIR; secretvault's socket by secretvault's documented rule on UserPlaces("secretvault").Runtime (no copy of its code). Wording: "a plain file" for mail.json; the WUI bundle rebuilt (that string only). Tests: mailcore TestTheOldLayoutMovesOnce, TestTheLayoutNeverWritesOver, TestTheSocketsAreInTheirAppsRuntimeFolders.
+
 ## What it is
 
 A desktop mail client for Linux in Go, Thunderbird-shaped: folder tree,

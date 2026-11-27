@@ -279,7 +279,8 @@ func TestChoosingSecretVaultInTheWindow(t *testing.T) {
 	}
 }
 
-// Choosing the plain file keeps the password where it was.
+// Choosing the plain file keeps the password readable, in the plain file
+// (D/secrets/passwords.json), never in mail.json (the owner, 2026-11-26).
 func TestChoosingThePlainFileKeepsMailJSON(t *testing.T) {
 	cli, _ := vaultDaemon(t)
 	a := ui.New(ui.Options{Look: style.LightLook(), Headless: true})
@@ -292,8 +293,11 @@ func TestChoosingThePlainFileKeepsMailJSON(t *testing.T) {
 	if st, _ := cli.SecretsStatus(); st.Store != mailcore.StorePlain {
 		t.Fatalf("store %+v", st)
 	}
-	if raw, _ := os.ReadFile(mailcore.ConfigPath()); !strings.Contains(string(raw), "imap-secret") {
+	if raw, _ := os.ReadFile(filepath.Join(mailcore.SecretsDir(), "passwords.json")); !strings.Contains(string(raw), "imap-secret") {
 		t.Fatal("the plain file lost the password")
+	}
+	if raw, _ := os.ReadFile(mailcore.ConfigPath()); strings.Contains(string(raw), "imap-secret") {
+		t.Fatal("the password is in mail.json")
 	}
 }
 
@@ -476,7 +480,7 @@ func TestPasswordsPageIsTheChoice(t *testing.T) {
 		return p
 	}
 	vaultPath := filepath.Join(dir, "secrets", "vault.json")
-	configPath, _ := filepath.Abs(mailcore.ConfigPath())
+	configPath, _ := filepath.Abs(filepath.Join(mailcore.SecretsDir(), "passwords.json"))
 	p := look()
 	// Each place: its name with what it is in brackets, and no more — a
 	// file's path as text that can be selected but not edited, why one

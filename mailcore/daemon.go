@@ -54,7 +54,7 @@ func EnsureDaemonFor(ctx context.Context, sock, name string, starting func()) (*
 		Name:    DaemonName,
 		Address: sock,
 		Env:     []string{EnvSock + "=" + sock},
-		Output:  filepath.Join(DataDir(), "logs", "comms-maild.out"), // comms-maild.log is the daemon's own
+		Output:  filepath.Join(DataDir(), "comms-maild.out"), // comms-maild.log, beside it, is the daemon's own
 		Lock:    sock + ".start.lock",
 		Timeout: 15 * time.Second,
 	}

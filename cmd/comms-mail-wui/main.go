@@ -63,7 +63,7 @@ type Flags struct {
 	Listen  string `flagName:"listen" flagDescription:"Where the page is served (default: 127.0.0.1:47785); give comms-maild the same with --wui"`
 	Daemon  string `flagName:"daemon" flagDescription:"comms-maild's WebSocket (default: ws://127.0.0.1:47784/clients)"`
 	Hosts   string `flagName:"hosts" flagDescription:"More names the page is reached by, comma-separated (mail.lan:47785); any other is refused; give comms-maild the same with --wui-hosts"`
-	Socket  string `flagName:"socket" flagDescription:"comms-maild's socket, beside which its token and the links' key are (default: comms-maild.sock in $XDG_RUNTIME_DIR)"`
+	Socket  string `flagName:"socket" flagDescription:"comms-maild's socket, beside which its token and the links' key are (default: comms-maild.sock in $XDG_RUNTIME_DIR/comms-mail)"`
 	Token   string `flagName:"token" flagDescription:"The token comms-maild admits this server by, for a comms-maild whose token file is not beside the socket (default: that file's)"`
 	Verbose bool   `flagName:"verbose" flagShortName:"v" flagDescription:"Log every problem passing a page's connection on"`
 	SignIn  bool   `flagName:"sign-in" flagDescription:"Turn on the launch link's sign-in: off by default, any user account on this machine reaches the page (\"signIn\": true in comms-mail-wui.json turns it on too)"`

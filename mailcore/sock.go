@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	disk "goframework.io/vfs-source-disk"
 )
 
 // Env vars for comms-maild / comms-mail.
@@ -21,17 +23,20 @@ const (
 	EnvName = "COMMS_MAIL_NAME"
 )
 
-// DefaultSocket is the comms-maild listen path.
-// COMMS_MAIL_SOCK overrides; else $XDG_RUNTIME_DIR/comms-maild.sock;
-// else /tmp/comms-maild-<uid>.sock.
+// DefaultSocket is the comms-maild listen path: COMMS_MAIL_SOCK
+// overrides; else comms-maild.sock in comms-mail's own runtime folder
+// (vfs-source-disk's UserPlaces Runtime: $XDG_RUNTIME_DIR/comms-mail, else
+// a per-uid folder in the temp folder), its token and the web UI's key
+// beside it (RuntimeFile), never at the top of $XDG_RUNTIME_DIR (the
+// owner, 2026-11-26).
 func DefaultSocket() string {
 	if p := os.Getenv(EnvSock); p != "" {
 		return p
 	}
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return filepath.Join(dir, "comms-maild.sock")
+	if places, err := disk.UserPlaces(PlacesName); err == nil {
+		return filepath.Join(places.Runtime, "comms-maild.sock")
 	}
-	return filepath.Join(os.TempDir(), "comms-maild-"+strconv.Itoa(os.Getuid())+".sock")
+	return filepath.Join(os.TempDir(), "comms-mail-"+strconv.Itoa(os.Getuid()), "comms-maild.sock")
 }
 
 // OpenStore selects the disk+IMAP/POP3 LocalStore, or MemoryStore when asked.

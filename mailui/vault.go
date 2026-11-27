@@ -33,11 +33,11 @@ func plainIntro(st mailcore.SecretsStatus) string {
 	switch {
 	case len(st.PlainAccounts) > 0:
 		now = "At the moment the passwords for " + strings.Join(st.PlainAccounts, ", ") + " are stored as readable text in " +
-			mailcore.ConfigPath() + ", where any program running as you can read them."
+			st.PlainFile + ", where any program running as you can read them."
 		if st.PlainTokens {
 			now += " So are your Google or Microsoft sign-ins."
 		}
-		next = "Choose where they should be kept. They all move there and leave mail.json (unless you keep the plain file). " +
+		next = "Choose where they should be kept. They all move there and leave the plain file (unless you keep it). " +
 			"Not now leaves everything as it is."
 	case st.PlainTokens:
 		now = "At the moment your Google or Microsoft sign-ins are saved in files whose key is kept right beside them, " +
@@ -593,7 +593,7 @@ func withVault(a *ui.Application, cli *mailcore.Client, win *ui.Window, intro st
 }
 
 // checkVault is the window starting: a locked store is unlocked, passwords
-// readable in mail.json are offered a better place, and a store that
+// readable in the plain file are offered a better place, and a store that
 // cannot be reached says why. It asks once per window.
 func (s *session) checkVault() {
 	if s.vaultAsked || s.cli == nil {

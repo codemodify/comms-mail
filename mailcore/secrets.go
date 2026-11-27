@@ -23,13 +23,17 @@ import (
 //     it asks before letting comms-mail read, and while it is locked
 //     comms-maild holds nothing and waits.
 //   - encrypted: a file only the owner's passphrase opens (vault.go).
-//   - plain: passwords in mail.json as they always were, OAuth tokens in
-//     oauth-tokens.json beside it; readable by anything running as the
-//     user.
+//   - plain: passwords in passwords.json and OAuth tokens in
+//     oauth-tokens.json, in D/secrets (0600; in and beside mail.json until
+//     2026-11-26, MigrateLayout moved them); readable by anything running
+//     as the user.
 //
 // The choice is "secretStore" in mail.json. Until one is made, secrets
-// are where older builds kept them — passwords in mail.json, tokens in
-// encrypted files with their key beside them — and the window asks.
+// are where older builds kept them — passwords readable (passwords.json
+// now, as the plain store's), tokens in encrypted files with their key
+// beside them — and the window asks. mail.json holds no secret: only the
+// choice, and each account and server, by which a store finds its
+// password (passSecret).
 
 // The stores.
 const (
@@ -49,9 +53,9 @@ func StoreLabel(kind string) string {
 	case StoreEncrypted:
 		return "an encrypted file"
 	case StorePlain:
-		return "a plain file (mail.json)"
+		return "a plain file (passwords.json)"
 	}
-	return "mail.json, readable (not chosen yet)"
+	return "a plain file, readable (not chosen yet)"
 }
 
 // secretStore is one place secrets can live. Names are "pass/<account>/
@@ -272,13 +276,14 @@ func keyringIndexRemove(name string) error { return keyringIndexEdit(name, false
 
 // ---- plain file ----
 
-// plainStore keeps passwords in mail.json, as comms-mail always did, and
-// OAuth tokens in oauth-tokens.json beside it (0600 both).
+// plainStore keeps passwords in D/secrets/passwords.json (through
+// LoadConfig and SaveConfig, which keep them out of mail.json) and OAuth
+// tokens in D/secrets/oauth-tokens.json (0600 both).
 type plainStore struct{}
 
 var plainMu sync.Mutex
 
-func plainTokensPath() string { return filepath.Join(filepath.Dir(ConfigPath()), "oauth-tokens.json") }
+func plainTokensPath() string { return filepath.Join(SecretsDir(), "oauth-tokens.json") }
 
 func (plainStore) Kind() string { return StorePlain }
 func (plainStore) Ready() error { return nil }
@@ -328,6 +333,9 @@ func writePlainTokens(m map[string]string) error {
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(SecretsDir(), 0o700); err != nil {
 		return err
 	}
 	return WriteFileAtomic(plainTokensPath(), b, 0o600)
@@ -456,7 +464,8 @@ func passNames(accounts []AccountConfig) []string {
 
 // ---- nothing chosen yet ----
 
-// legacyStore is where older builds kept secrets: passwords in mail.json,
+// legacyStore is where older builds kept secrets: passwords readable (in
+// mail.json then, passwords.json now),
 // tokens in encrypted files with their key (master.key) beside them.
 type legacyStore struct{}
 
@@ -526,7 +535,7 @@ type SecretsStatus struct {
 	Locked bool `json:"locked"`
 	// Problem says why the store is not ready, when it is not locked.
 	Problem string `json:"problem,omitempty"`
-	// PlainSecrets: secrets sit readable (passwords in mail.json, or token
+	// PlainSecrets: secrets sit readable (passwords in passwords.json, or token
 	// files with their key beside them); PlainAccounts are whose.
 	PlainSecrets  bool     `json:"plainSecrets"`
 	PlainAccounts []string `json:"plainAccounts,omitempty"`
@@ -548,7 +557,7 @@ type SecretsStatus struct {
 	// vault), SecretVaultDefault the name of secretvault's default vault.
 	SecretVault        string `json:"secretVault,omitempty"`
 	SecretVaultDefault string `json:"secretVaultDefault,omitempty"`
-	// PlainFile is where the plain store keeps the passwords (mail.json),
+	// PlainFile is where the plain store keeps the passwords (passwords.json),
 	// EncryptedFile the encrypted file: the daemon's own paths.
 	PlainFile     string `json:"plainFile,omitempty"`
 	EncryptedFile string `json:"encryptedFile,omitempty"`
@@ -654,11 +663,13 @@ func (s *LocalStore) storeFor(kind string) secretStore {
 	return legacyStore{}
 }
 
-// keepsPlainPasswords: the store in use keeps passwords in mail.json.
+// keepsPlainPasswords: the store in use keeps passwords readable, in
+// passwords.json (which LoadConfig reads into the accounts).
 func keepsPlainPasswords(kind string) bool { return kind == "" || kind == StorePlain }
 
-// saveConfig writes mail.json; it holds passwords only for the plain
-// store (and before a choice is made).
+// saveConfig writes mail.json (and passwords.json, SaveConfig); the
+// passwords are kept only for the plain store (and before a choice is
+// made).
 func (s *LocalStore) saveConfig(cfg MailConfig) error {
 	cfg.SecretStore = s.secretKind()
 	cfg.SecretVault = ""
@@ -707,7 +718,7 @@ func (s *LocalStore) SecretsStatus() SecretsStatus {
 	st := SecretsStatus{Supported: true, Store: kind, KeyringName: keyringName(), KeyringBackend: keyringBackend(),
 		SecretVault: s.secretVaultChoice(), KeysFile: absPath(plainKeysPath()),
 		EncryptedUsers: s.encryptedUsers(), EncryptedOpen: s.vaultOf().Exists() && s.vaultOf().Unlocked(),
-		PlainFile: absPath(ConfigPath()), EncryptedFile: absPath(s.vaultOf().path)}
+		PlainFile: absPath(plainPasswordsPath()), EncryptedFile: absPath(s.vaultOf().path)}
 	if err := s.storeFor(kind).Ready(); err == nil {
 		st.Ready = true
 	} else if errors.Is(err, ErrLocked) {
@@ -837,8 +848,8 @@ func (s *LocalStore) UseStoreIn(kind, passphrase, vault string) error {
 		}
 	}
 
-	// The choice is recorded; mail.json keeps passwords only for the
-	// plain store.
+	// The choice is recorded; passwords.json keeps passwords only for
+	// the plain store.
 	s.mu.Lock()
 	s.kind.Store(kind)
 	s.cfg.SecretStore, s.cfg.SecretVault = kind, vault

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	disk "goframework.io/vfs-source-disk"
 )
 
 // secretvault (codemodify/secretvault) is the owner's own secret store.
@@ -85,8 +87,12 @@ func svCode(err error) int {
 	return 0
 }
 
-// svSocket is secretvaultd's socket for this user, as secretvault
-// computes it (svrpc.DefaultSocket).
+// svSocket is secretvaultd's socket for this user, by the rule secretvault
+// documents for other programs (its docs/clients.md, svrpc.DefaultSocket):
+// $SECRETVAULT_SOCK; else secretvaultd.sock in secretvault's runtime
+// folder, goframework's UserPlaces("secretvault").Runtime; on Windows
+// %LOCALAPPDATA%\secretvault\run\secretvaultd.sock. No copy of
+// secretvault's code: the framework's places rule, which both follow.
 func svSocket() string {
 	if p := os.Getenv("SECRETVAULT_SOCK"); p != "" {
 		return p
@@ -94,12 +100,11 @@ func svSocket() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(os.Getenv("LOCALAPPDATA"), "secretvault", "run", "secretvaultd.sock")
 	}
-	if runtime.GOOS != "darwin" {
-		if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-			return filepath.Join(dir, "secretvault", "secretvaultd.sock")
-		}
+	places, err := disk.UserPlaces("secretvault")
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(os.TempDir(), "secretvault-"+strconv.Itoa(os.Getuid()), "secretvaultd.sock")
+	return filepath.Join(places.Runtime, "secretvaultd.sock")
 }
 
 // The shapes comms-mail sends and reads (secretvault's svrpc/methods.go).

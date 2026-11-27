@@ -283,13 +283,14 @@ func (s *LocalStore) intoEncrypted(purpose, passphrase string, values map[string
 
 // ---- comms-mail's own keys in a plain file ----
 
-// plainKeyStore keeps the keys readable, in keys.json beside mail.json
-// (0600): the plain file, for keys.
+// plainKeyStore keeps the keys readable, in D/secrets/keys.json (0600):
+// the plain file, for keys (beside mail.json in ~/.config until
+// 2026-11-26; MigrateLayout moves it).
 type plainKeyStore struct{}
 
 var plainKeysMu sync.Mutex
 
-func plainKeysPath() string { return filepath.Join(filepath.Dir(ConfigPath()), "keys.json") }
+func plainKeysPath() string { return filepath.Join(SecretsDir(), "keys.json") }
 
 func readPlainKeys() (map[string]string, error) {
 	out := map[string]string{}

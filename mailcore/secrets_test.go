@@ -8,11 +8,15 @@ import (
 	"testing"
 )
 
-// secretsIn reports where the fixture's secrets are now: in mail.json, in
-// the old token files, in the encrypted file.
+// secretsIn reports where the fixture's secrets are now: in the plain
+// file (passwords.json; mail.json never holds one once saved, the owner,
+// 2026-11-26), in the old token files, in the encrypted file.
 func secretsIn(t *testing.T, st *LocalStore, dir string) (inConfig, legacyFiles, vaultFile bool) {
 	t.Helper()
-	raw, _ := os.ReadFile(ConfigPath())
+	if raw, _ := os.ReadFile(ConfigPath()); strings.Contains(string(raw), "imap-secret") {
+		t.Fatalf("a password in mail.json: %s", raw)
+	}
+	raw, _ := os.ReadFile(plainPasswordsPath())
 	inConfig = strings.Contains(string(raw), "imap-secret")
 	_, err := os.Stat(filepath.Join(dir, "secrets", "home.tok"))
 	_, err2 := os.Stat(filepath.Join(dir, "secrets", "master.key"))
@@ -47,7 +51,7 @@ func TestChoosingTheEncryptedFile(t *testing.T) {
 	}
 	inConfig, legacy, vault := secretsIn(t, st, dir)
 	if inConfig || legacy || !vault {
-		t.Fatalf("after: in mail.json %v, old files %v, vault %v", inConfig, legacy, vault)
+		t.Fatalf("after: in the plain file %v, old files %v, vault %v", inConfig, legacy, vault)
 	}
 	if s := st.SecretsStatus(); s.Store != StoreEncrypted || !s.Ready || s.PlainSecrets {
 		t.Fatalf("status %+v", s)
@@ -65,20 +69,23 @@ func TestChoosingThePlainFile(t *testing.T) {
 	}
 	inConfig, legacy, vault := secretsIn(t, st, dir)
 	if !inConfig || legacy || vault {
-		t.Fatalf("after: in mail.json %v, old files %v, vault %v", inConfig, legacy, vault)
+		t.Fatalf("after: in the plain file %v, old files %v, vault %v", inConfig, legacy, vault)
 	}
 	if _, err := os.Stat(plainTokensPath()); err != nil {
 		t.Fatalf("tokens file: %v", err)
 	}
 	checkSecretsWork(t, st, "plain")
-	// A password saved from now on goes to mail.json.
+	// A password saved from now on goes to the plain file, never mail.json.
 	cfg, _ := st.accountCfg("home")
 	cfg.IMAP.Pass = "changed-secret"
 	if _, err := st.PutAccount(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(ConfigPath()); !strings.Contains(string(raw), "changed-secret") {
-		t.Fatal("the plain store did not keep the new password in mail.json")
+	if raw, _ := os.ReadFile(plainPasswordsPath()); !strings.Contains(string(raw), "changed-secret") {
+		t.Fatal("the plain store did not keep the new password in passwords.json")
+	}
+	if raw, _ := os.ReadFile(ConfigPath()); strings.Contains(string(raw), "changed-secret") {
+		t.Fatal("the new password is in mail.json")
 	}
 }
 
@@ -93,14 +100,14 @@ func TestSwitchingStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	if inConfig, _, vault := secretsIn(t, st, dir); !inConfig || vault {
-		t.Fatalf("to plain: in mail.json %v, vault %v", inConfig, vault)
+		t.Fatalf("to plain: in the plain file %v, vault %v", inConfig, vault)
 	}
 	checkSecretsWork(t, st, "plain")
 	if err := st.UseStore(StoreEncrypted, "another passphrase"); err != nil {
 		t.Fatal(err)
 	}
 	if inConfig, _, vault := secretsIn(t, st, dir); inConfig || !vault {
-		t.Fatalf("back to encrypted: in mail.json %v, vault %v", inConfig, vault)
+		t.Fatalf("back to encrypted: in the plain file %v, vault %v", inConfig, vault)
 	}
 	if _, err := os.Stat(plainTokensPath()); err == nil {
 		t.Fatal("the plain tokens file stayed")
