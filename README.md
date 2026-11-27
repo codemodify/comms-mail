@@ -6,6 +6,8 @@ receiving and SMTP for sending, with OAuth for Google and Microsoft
 accounts and an on-disk cache so the mailbox is there when the network is
 not.
 
+First steps for people using it: [guide.md](guide.md).
+
 ![comms-mail](docs/screenshots/mail.png)
 
 ## Two processes
