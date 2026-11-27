@@ -270,7 +270,7 @@ def smoke(s):
         s.check(sorted(boxes()["INBOX"]) == sorted(SEEDED), "the seeded Inbox", boxes())
     with s.step("comms-maild starts in an empty home", critical=True):
         s.program("maild", "comms-maild", home=ada, env=env)
-        s.wait_file(s.session.runtime / "comms-maild.sock")
+        s.wait_file(s.session.runtime / "comms-mail" / "comms-maild.sock")  # comms-mail's own runtime folder (2026-11-26)
         s.wait_port(47784)
 
     with s.step("GUI: the window opens; with no account it offers to add one", critical=True):
