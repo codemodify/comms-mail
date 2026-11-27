@@ -10,16 +10,16 @@
   "license": {"spdx": "LicenseRef-The-Free-License", "url": "https://licenseplanet.net/the-free-license"},
   "links": {"source": "https://github.com/codemodify/comms-mail"},
   "channels": ["stable"],
-  "platforms": ["linux/amd64"],
+  "platforms": ["linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64", "freebsd/amd64", "darwin/amd64", "darwin/arm64"],
   "dist": "dist/{os}-{arch}",
-  "format": {"*": "tar.xz"},
+  "format": {"*": "tar.xz", "windows": "zip"},
   "commands": [
-    {"name": "comms-mail", "main": true, "path": {"linux": "bin/comms-mail"},
+    {"name": "comms-mail", "ui": "gui", "main": true, "path": {"linux": "bin/comms-mail-gui", "freebsd": "bin/comms-mail-gui", "darwin": "bin/comms-mail-gui", "windows": "bin/comms-mail-gui.exe"},
      "menu": {"title": {"en": "Mail"}, "comment": {"en": "Read and write mail"}, "icon": "icon", "categories": ["Network", "Email"]}},
-    {"name": "comms-mail-tui", "path": {"linux": "bin/comms-mail-tui"},
+    {"name": "comms-mail-tui", "ui": "tui", "path": {"linux": "bin/comms-mail-tui", "freebsd": "bin/comms-mail-tui", "darwin": "bin/comms-mail-tui", "windows": "bin/comms-mail-tui.exe"},
      "menu": {"title": {"en": "Mail (terminal)"}, "comment": {"en": "Read and write mail in a terminal"}, "icon": "icon", "terminal": true, "categories": ["Network", "Email"]}},
-    {"name": "comms-mail-wui", "path": {"linux": "bin/comms-mail-wui"}},
-    {"name": "comms-maild", "path": {"linux": "bin/comms-maild"}}
+    {"name": "comms-mail-wui", "ui": "wui", "path": {"linux": "bin/comms-mail-wui", "freebsd": "bin/comms-mail-wui", "darwin": "bin/comms-mail-wui", "windows": "bin/comms-mail-wui.exe"}},
+    {"name": "comms-maild", "path": {"linux": "bin/comms-maild", "freebsd": "bin/comms-maild", "darwin": "bin/comms-maild", "windows": "bin/comms-maild.exe"}}
   ],
   "media": {
     "icon": "art/appkatalog/icon.png",

@@ -18,7 +18,7 @@ real mail.** The test suite must never touch a live IMAP or POP3 account.
    `COMMS_MAIL_HOST` / `_USER` / `_PASS` / `_SOCK`.
    `mailcore.IsDisposableMailSocket` refuses any socket that is not a
    `StartDemo` temp path (a `comms-maild-*` directory).
-5. `cmd/comms-mail` run against a daemon you started by hand is **not** a
+5. `cmd/comms-mail-gui` run against a daemon you started by hand is **not** a
    test entry point.
 
 ## How to run

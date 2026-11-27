@@ -100,7 +100,7 @@ func TestPasswordKeptNoteSaysTheStore(t *testing.T) {
 		{mailcore.SecretsStatus{Supported: true, Store: mailcore.StoreEncrypted}, "passphrase", "plain"},
 		{mailcore.SecretsStatus{Supported: true, Store: mailcore.StoreKeyring, KeyringName: "the GNOME keyring"}, "the GNOME keyring", "passphrase"},
 		{mailcore.SecretsStatus{Supported: true, Store: mailcore.StoreSecretVault}, "secretvault", "passphrase"},
-		{mailcore.SecretsStatus{Supported: true}, "mail.json", "passphrase"},
+		{mailcore.SecretsStatus{Supported: true}, "plain file", "passphrase"},
 	} {
 		got := passwordKeptNote(tc.st)
 		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {

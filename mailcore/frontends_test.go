@@ -22,7 +22,7 @@ func TestFrontEndsLinkNoSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, program := range []string{"cmd/comms-mail", "cmd/comms-mail-tui", "cmd/comms-mail-wui"} {
+	for _, program := range []string{"cmd/comms-mail-gui", "cmd/comms-mail-tui", "cmd/comms-mail-wui"} {
 		seen := map[string]bool{}
 		var walk func(pkg string, via []string)
 		walk = func(pkg string, via []string) {

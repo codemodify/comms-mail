@@ -18,7 +18,7 @@ owns the mail, and a UI process draws it.
 | Binary | What it does |
 | --- | --- |
 | **`comms-maild`** | Accounts, folders, messages, tags, filters, identities, smart folders, VIP, categories, the outbox and search. It is the only process that speaks IMAP, POP3, SMTP or OAuth, and the only one that touches the cache on disk. |
-| **`comms-mail`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
+| **`comms-mail-gui`** | The window. It calls comms-maild's API over a Unix socket and owns the tray item. It never opens a network connection to a mail server. |
 | **`comms-mail-tui`** | The terminal UI: folders, messages, reading (HTML as text), Write, search, accounts, keyboard first with the window's keys, and only those (`Alt` stands in where an older terminal cannot send a key; `Alt+X` or `Ctrl+Q` quits). The same API as the window: both may be open at once, and agree. |
 | **`comms-mail-wui`** | The web UI: its own program serving the page on the loopback interface and passing it on to comms-maild's WebSocket. Sign-in is off by default (any account on the machine can open the page; other sites' pages are refused either way); turned on, a launch link (good once, ten minutes) gives a browser a session. The page's policy is strict (its own scripts and styles only); a message's HTML shows in a sandboxed frame that runs nothing and loads nothing from the network, its remote images fetched by comms-maild only when asked. |
 | `comms-mail-demo` | The daemon and the window in one process, over a temp socket, against a seeded in-memory store. For trying it out, for screenshots, and for a quick look without an account. A development aid, not part of the release: `make demo` builds it. |
@@ -67,7 +67,7 @@ with `GOPROXY=off`.
 git clone https://github.com/codemodify/comms-mail
 cd comms-mail
 make workspace  # go.work, against ~/go/src/goframework.io
-make            # bin/comms-maild, bin/comms-mail, bin/comms-mail-tui, bin/comms-mail-wui
+make            # bin/comms-maild, bin/comms-mail-gui, bin/comms-mail-tui, bin/comms-mail-wui
 make demo       # bin/comms-mail-demo (not part of the release)
 ```
 
@@ -103,7 +103,7 @@ Or run it properly, in two terminals:
 go run ./cmd/comms-maild
 
 # Terminal 2 — the window. It offers to add an account on first run.
-go run ./cmd/comms-mail
+go run ./cmd/comms-mail-gui
 
 # or in a terminal (over ssh too): the window's keys; Alt+X quits
 go run ./cmd/comms-mail-tui
@@ -143,7 +143,7 @@ To install the binaries:
 make install    # into $GOBIN
 # or, without a checkout:
 go install github.com/codemodify/comms-mail/cmd/comms-maild@latest
-go install github.com/codemodify/comms-mail/cmd/comms-mail@latest
+go install github.com/codemodify/comms-mail/cmd/comms-mail-gui@latest
 ```
 
 `go install …@latest` works again once goframework.io publishes desktop-ui:
@@ -152,10 +152,10 @@ until then comms-mail builds only through a local go.work.
 ### Useful flags and variables
 
 ```bash
-go run ./cmd/comms-mail -light            # start in the light theme
-go run ./cmd/comms-mail -classic          # preview below the thread list
-go run ./cmd/comms-mail -headless         # render once to mail.png and exit
-go run ./cmd/comms-mail -socket /tmp/x    # a daemon somewhere else
+go run ./cmd/comms-mail-gui -light            # start in the light theme
+go run ./cmd/comms-mail-gui -classic          # preview below the thread list
+go run ./cmd/comms-mail-gui -headless         # render once to mail.png and exit
+go run ./cmd/comms-mail-gui -socket /tmp/x    # a daemon somewhere else
 
 COMMS_MAIL=memory  go run ./cmd/comms-maild   # seeded in-memory store
 COMMS_MAIL_SOCK=/tmp/mail.sock                # where the socket lives

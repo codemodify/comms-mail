@@ -195,7 +195,7 @@ func TestSmoke(t *testing.T) {
 	maildBinary := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-maild")
 	tuiBinary := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-tui")
 	wuiBinary := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-wui")
-	guiBinary := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail")
+	guiBinary := apptest.Build(t, "github.com/codemodify/comms-mail/cmd/comms-mail-gui")
 	server := &mailServer{imap: apptest.Address(t), smtp: apptest.Address(t), control: apptest.Address(t)}
 	serverPlaces := apptest.NewPlaces(t)
 	server.cert = filepath.Join(serverPlaces.Home, "mailtest.pem")

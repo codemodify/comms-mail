@@ -77,9 +77,9 @@ credentials. The demo store writes none.
 ```bash
 # By hand: the daemon (empty until you add an account), then the window
 go run ./cmd/comms-maild
-GOFRAMEWORK_DESKTOP_UI_SCENE=auto go run ./cmd/comms-mail
-go run ./cmd/comms-mail -classic -light
-go run ./cmd/comms-mail -headless    # writes mail.png
+GOFRAMEWORK_DESKTOP_UI_SCENE=auto go run ./cmd/comms-mail-gui
+go run ./cmd/comms-mail-gui -classic -light
+go run ./cmd/comms-mail-gui -headless    # writes mail.png
 
 # Seeded MemoryStore dogfood / screenshots only:
 COMMS_MAIL=memory go run ./cmd/comms-maild
@@ -230,7 +230,7 @@ Example `mail.json` (written mode `0600`). With the plain-file store (and before
 ```bash
 # File → Add Account, type the password, Save account
 go run ./cmd/comms-maild
-go run ./cmd/comms-mail
+go run ./cmd/comms-mail-gui
 ```
 
 Optional env fallback when `password` is omitted: `"passEnv": "COMMS_MAIL_PASS"` and `export COMMS_MAIL_PASS='…'`.
@@ -1222,7 +1222,7 @@ downloads, under the browser's own download permissions.
 
 ```bash
 COMMS_MAIL=memory go run ./cmd/comms-maild
-GOFRAMEWORK_DESKTOP_UI_SCENE=auto go run ./cmd/comms-mail
+GOFRAMEWORK_DESKTOP_UI_SCENE=auto go run ./cmd/comms-mail-gui
 ```
 
 - **VIP** — open a Kai / Thunderbird Team message → Message → Add sender to VIP (Menu → Notify can restrict alerts to VIP senders; no VIP folder in the tree).

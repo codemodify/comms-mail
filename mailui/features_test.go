@@ -319,8 +319,17 @@ func TestPutAccountWritesPasswordMode0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "super secret password!!") || !strings.Contains(string(raw), `"password"`) {
-		t.Fatalf("password missing: %s", raw)
+	if strings.Contains(string(raw), "super secret password!!") {
+		t.Fatalf("a password in mail.json: %s", raw)
+	}
+	// the password in the plain file, D/secrets/passwords.json (the owner,
+	// 2026-11-26: no secret in ~/.config), 0600 as well
+	passwords := filepath.Join(mailcore.SecretsDir(), "passwords.json")
+	if kept, err := os.ReadFile(passwords); err != nil || !strings.Contains(string(kept), "super secret password!!") {
+		t.Fatalf("password missing from %s: %v", passwords, err)
+	}
+	if st, err := os.Stat(passwords); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("passwords.json mode: %v %v", st, err)
 	}
 	file, err := mailcore.LoadConfig()
 	if err != nil || len(file.Accounts) != 1 {

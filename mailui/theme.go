@@ -74,7 +74,7 @@ func noWindowMenu(a *ui.Application) {
 }
 
 // newWindow opens every comms-mail window (the main one aside, which
-// cmd/comms-mail makes before Start), with no window-menu button however it
+// cmd/comms-mail-gui makes before Start), with no window-menu button however it
 // was reached: the choice is the application's, so saying it again is
 // free, and no window depends on Start or Open having run first.
 func newWindow(a *ui.Application, opts platform.WindowOptions) (*ui.Window, error) {

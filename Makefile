@@ -1,6 +1,6 @@
 # comms-mail's window is built on goframework.io's desktop-ui. What
 # uitoolkit chose with build tags, desktop-ui chooses by import, in
-# cmd/comms-mail and cmd/comms-mail-demo (and mailui's tests): every
+# cmd/comms-mail-gui and cmd/comms-mail-demo (and mailui's tests): every
 # window system (desktop-ui-platform-all), every theme engine
 # (desktop-ui-themes-all), so the window follows the theme chosen for all
 # desktop-ui apps (~/.config/goframework-desktop-ui/look.json) or its own
@@ -50,7 +50,7 @@ all: build
 
 build:
 	$(GO) build -ldflags "$(OAUTH_LDFLAGS)" -o $(BIN)/comms-maild ./cmd/comms-maild
-	$(GO) build -o $(BIN)/comms-mail ./cmd/comms-mail
+	$(GO) build -o $(BIN)/comms-mail-gui ./cmd/comms-mail-gui
 	$(GO) build -o $(BIN)/comms-mail-tui ./cmd/comms-mail-tui
 	$(GO) build -o $(BIN)/comms-mail-wui ./cmd/comms-mail-wui
 
@@ -62,7 +62,7 @@ demo:
 
 install:
 	$(GO) install -ldflags "$(OAUTH_LDFLAGS)" ./cmd/comms-maild
-	$(GO) install ./cmd/comms-mail ./cmd/comms-mail-tui ./cmd/comms-mail-wui
+	$(GO) install ./cmd/comms-mail-gui ./cmd/comms-mail-tui ./cmd/comms-mail-wui
 
 test:
 	$(GO) test ./...

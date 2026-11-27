@@ -1,7 +1,7 @@
 {
   "app": "comms-mail",
   "programs": [
-    {"name": "comms-mail", "dir": ".", "package": "./cmd/comms-mail"},
+    {"name": "comms-mail-gui", "dir": ".", "package": "./cmd/comms-mail-gui"},
     {"name": "comms-maild", "dir": ".", "package": "./cmd/comms-maild"},
     {"name": "comms-mail-tui", "dir": ".", "package": "./cmd/comms-mail-tui"},
     {"name": "comms-mail-wui", "dir": ".", "package": "./cmd/comms-mail-wui"},
@@ -11,5 +11,5 @@
     {"dir": ".", "go": "-race ./..."}
   ],
   "vm": {"timeout": 900, "screen": [1366, 768]},
-  "w11": {"driver": "w11.py", "timeout": 600, "programs": ["comms-maild", "comms-mail", "comms-mail-wui"]}
+  "w11": {"driver": "w11.py", "timeout": 600, "programs": ["comms-maild", "comms-mail-gui", "comms-mail-wui"]}
 }

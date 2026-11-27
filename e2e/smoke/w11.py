@@ -56,7 +56,7 @@ def smoke(s):
         s.program("maild", "comms-maild", home=ada, env=env)
         s.wait_port(47784, timeout=30)
     with s.step("GUI: the window opens, the account listed", critical=True, timeout=90):
-        gui = s.gui("gui", "comms-mail", home=ada, env=env)
+        gui = s.gui("gui", "comms-mail-gui", home=ada, env=env)
         s.wait("the account", lambda: gui.find("ada@example.org", exact=False), timeout=30, seen=lambda: gui.texts()[:40])
         gui.dump("first")
     with s.step("GUI: its window fits the screen"):

@@ -29,7 +29,7 @@ func main() {
 	sock := flag.String("socket", mailcore.DefaultSocket(), "comms-maild Unix socket")
 	flag.Parse()
 	if *version {
-		fmt.Println("comms-mail", mailcore.Version)
+		fmt.Println("comms-mail-gui", mailcore.Version)
 		return
 	}
 	if *shot != "" {

@@ -274,13 +274,13 @@ def smoke(s):
         s.wait_port(47784)
 
     with s.step("GUI: the window opens; with no account it offers to add one", critical=True):
-        gui = s.gui("gui", "comms-mail", home=ada, env=env)
+        gui = s.gui("gui", "comms-mail-gui", home=ada, env=env)
         s.wait("the offer", lambda: gui.find("There are no accounts, want to add one?"), timeout=20)
         gui.dump("first")
         shoot(s, gui, "first")
     with s.step("GUI: the first window fits the screen"):
         # as it opened and settled (sway may move it afterwards): it asks
-        # for 1200x700 (cmd/comms-mail), within the 1366x768 screen with
+        # for 1200x700 (cmd/comms-mail-gui), within the 1366x768 screen with
         # its frame; what is checked is the size it asked and the window
         # once settled, and that size is its first from here on
         seen = []

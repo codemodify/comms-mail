@@ -52,8 +52,8 @@ event, is governed by Prefs -> Notify instead.
 
 ```bash
 GOFRAMEWORK_DESKTOP_UI_TRAY=fake tools/testenv.sh go test ./mailui
-GOFRAMEWORK_DESKTOP_UI_TRAY=stub go run ./cmd/comms-mail
-GOFRAMEWORK_DESKTOP_UI_TRAY=fake go run ./cmd/comms-mail
+GOFRAMEWORK_DESKTOP_UI_TRAY=stub go run ./cmd/comms-mail-gui
+GOFRAMEWORK_DESKTOP_UI_TRAY=fake go run ./cmd/comms-mail-gui
 ```
 
 Headless and `CGO_ENABLED=0` builds get a stub item, so the tests need no

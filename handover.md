@@ -17,6 +17,10 @@ app's rows in goframework's ledger (app-requests.md). The suite's rules are in
 > there (../CLAUDE.md, "The loop"). Read every "log a gap in
 > goframework-gaps.md" below that way.
 
+## 2026-11-26: comms-mail-gui, the release's platforms, Run
+
+- The owner, 2026-11-26: the main window is comms-mail-gui (cmd/comms-mail-gui; the desktop entry's command name and the app IDs stay comms-mail); the release's platforms (linux/amd64, linux/arm64, windows/amd64, windows/arm64, freebsd/amd64, darwin/amd64 and darwin/arm64 as an unsigned preview) in appkatalog-app.json with each command's path per system (.exe and zip on Windows); `./build-all.sh` builds every release program into dist/<os>-<arch>/bin (footprint-apps.json's list); the ui roles (gui, tui, wui) in appkatalog-app.json; the WUI's `open` starts its server when nothing answers (serve.go, the suite's one shape: app-plugin/client/ensure at the page's address, this program, under a lock in the runtime folder, 10 s), then opens the signed link (test: TestOpenStartsTheServerFirst).
+
 ## 2026-11-26: the suite's one layout
 
 - The suite's one layout (the owner, 2026-11-26), mailcore.MigrateLayout at comms-maild's start: the logs from D/logs/ to D/comms-maild.log (.log.1, .out beside it); keys.json and oauth-tokens.json from ~/.config to D/secrets/; the plain store's (and the not-chosen-yet) passwords out of mail.json into D/secrets/passwords.json, 0600 (SaveConfig writes them there, LoadConfig reads them back; mail.json keeps the store choice and the accounts, by which each password is named); the socket in R(comms-mail), not the top of $XDG_RUNTIME_DIR; secretvault's socket by secretvault's documented rule on UserPlaces("secretvault").Runtime (no copy of its code). Wording: "a plain file" for mail.json; the WUI bundle rebuilt (that string only). Tests: mailcore TestTheOldLayoutMovesOnce, TestTheLayoutNeverWritesOver, TestTheSocketsAreInTheirAppsRuntimeFolders.
@@ -59,7 +63,7 @@ app's own, on the standard library and a few third-party modules (see
 
 | Path | What |
 | --- | --- |
-| `cmd/comms-maild`, `cmd/comms-mail`, `cmd/comms-mail-tui`, `cmd/comms-mail-wui`, `cmd/comms-mail-demo` | the binaries (`comms-maild install` / `uninstall`: the user service through goframework's system-service-all/manage, cmd/comms-maild/install.go; `comms-mail-wui link` / `open` give the page's link) |
+| `cmd/comms-maild`, `cmd/comms-mail-gui`, `cmd/comms-mail-tui`, `cmd/comms-mail-wui`, `cmd/comms-mail-demo` | the binaries (`comms-maild install` / `uninstall`: the user service through goframework's system-service-all/manage, cmd/comms-maild/install.go; `comms-mail-wui link` / `open` give the page's link) |
 | `mailcore/api.go`, `mail_stub.go`, `server.go`, `listen.go`, `client.go`, `pending.go`, `prepare.go`, `accountedit.go` | the API (`Mail`, its inputs, its events), the generated Go stub and method table (`go generate ./mailcore`, which also writes mailwui/web/src/mailapi.ts), the daemon's side of it, its listener (socket, WebSocket, Admit), the front ends' client, the undo window held by the daemon, replies and forwards started alike for every front end, account forms kept alike |
 | `mailtui/` | the terminal UI: index, reader, Write, accounts, help, the starting screen |
 | `mailwui/` | the web UI's server (`server.go`: Launch, Hosts, Origins, the proxy, /mail/html and /mail/part), the page's sources in `web/` (index.html, app.css, src/main.ts, src/mailapi.ts generated; `web/build.sh`, tsc and esbuild, into `frontend/`, which is embedded) |
@@ -174,7 +178,7 @@ Running, only when the owner asks (not done this session):
 
 ```sh
 COMMS_MAIL=memory bin/comms-maild &   # seeded in-memory store, Unix socket only
-bin/comms-mail                        # the window
+bin/comms-mail-gui                      # the window
 bin/comms-mail-demo                   # (make demo) both in one process, no account needed
 ```
 

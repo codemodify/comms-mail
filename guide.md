@@ -9,7 +9,7 @@ browser show the same mailbox and may be open at once.
 ## starting it
 
 - **In a window:** pick **Mail** in your desktop's menu, or run
-  `comms-mail`.
+  `comms-mail-gui`.
 - **In a terminal** (or over SSH): **Mail (terminal)** in the menu, or
   `comms-mail-tui`. `Ctrl+Q` or `Alt+X` quits it.
 - **In a browser:** run `comms-mail-wui &`, then `comms-mail-wui open`,
@@ -80,7 +80,7 @@ on `Alt` with the same key. In the terminal, `Alt+X` quits too.
 ## help
 
 - Each program prints its options with `--help`, for example
-  `comms-mail --help`.
+  `comms-mail-gui --help`.
 - [`README.md`](README.md), and [`docs/mail.md`](docs/mail.md) for
   every feature in detail.
 - The source: https://github.com/codemodify/comms-mail
