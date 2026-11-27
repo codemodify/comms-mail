@@ -10,6 +10,7 @@ import (
 	"github.com/codemodify/comms-mail/mailcore"
 	"goframework.io/cliflags"
 	httpserver "goframework.io/networking-http-server"
+	disk "goframework.io/vfs-source-disk"
 )
 
 // --sign-in, on the server or on link and open, turns sign-in on; so does
@@ -81,15 +82,15 @@ func TestTheLinkCommandsBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	var opened []string
-	saved := openAddress
-	openAddress = func(address string) error { opened = append(opened, address); return nil }
-	defer func() { openAddress = saved }()
+	saved := openBrowser
+	openBrowser = func(address string) error { opened = append(opened, address); return nil }
+	defer func() { openBrowser = saved }()
 
 	off := settings{Flags: Flags{Listen: "0.0.0.0:47785", Socket: socket}}
-	if got := captured(t, func() error { return give(false, off) }); got != "http://127.0.0.1:47785/\n" {
+	if got := captured(t, func() error { return give(false, off, disk.Places{}) }); got != "http://127.0.0.1:47785/\n" {
 		t.Errorf("link with sign-in off: %q", got)
 	}
-	if err := give(true, off); err != nil || len(opened) != 1 || opened[0] != "http://127.0.0.1:47785/" {
+	if err := give(true, off, disk.Places{}); err != nil || len(opened) != 1 || opened[0] != "http://127.0.0.1:47785/" {
 		t.Errorf("open with sign-in off: %v %q", err, opened)
 	}
 	if _, err := os.Stat(mailcore.RuntimeFile(socket, KeyName)); !os.IsNotExist(err) {
@@ -97,7 +98,7 @@ func TestTheLinkCommandsBothWays(t *testing.T) {
 	}
 
 	on := settings{Flags: Flags{Listen: "127.0.0.1:47785", Socket: socket, SignIn: true}}
-	if got := captured(t, func() error { return give(false, on) }); !strings.HasPrefix(got, "http://127.0.0.1:47785/?"+httpserver.LaunchParameter+"=") {
+	if got := captured(t, func() error { return give(false, on, disk.Places{}) }); !strings.HasPrefix(got, "http://127.0.0.1:47785/?"+httpserver.LaunchParameter+"=") {
 		t.Errorf("link with sign-in on: %q", got)
 	}
 	if _, err := os.Stat(mailcore.RuntimeFile(socket, KeyName)); err != nil {
